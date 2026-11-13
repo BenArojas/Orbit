@@ -29,7 +29,7 @@ import { useWebSocket } from "@/hooks/useWebSocket";
 import { useTriggerAlerts } from "@/hooks/useTriggerAlerts";
 import { useGatewayContext } from "@/context/GatewayContext";
 import { useRSLeaders } from "@/hooks/useRSLeaders";
-import { IbkrReconnectBanner } from "@/components/gateway/IbkrReconnectBanner";
+import { GatewayStatusPill } from "@/orbit/GatewayStatusPill";
 import { HealthStrip } from "@/components/ui/HealthStrip";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { AuthGuard } from "@/components/shell/AuthGuard";
@@ -149,7 +149,7 @@ function ActivePage() {
 /**
  * Connection status dot — reflects the Python sidecar (FastAPI backend),
  * NOT the IBKR gateway session. IBKR state is surfaced separately by
- * GatewaySetup and the IbkrReconnectBanner. We label it "Backend" to
+ * GatewayStatusPill. We label it "Backend" to
  * avoid the ambiguity of a plain "Connected" badge when a user's IBKR
  * session has actually dropped.
  */
@@ -180,34 +180,13 @@ function ConnectionStatus() {
 }
 
 /**
- * NavLogoutButton — soft IBKR logout, shown in the navbar only while
- * authenticated. Drops the IBKR session (JVM stays up); AuthGuard then
- * routes back to the Connection screen.
- */
-function NavLogoutButton() {
-  const { isAuthenticated, logout, actionLoading } = useGatewayContext();
-  if (!isAuthenticated) return null;
-  return (
-    <button
-      type="button"
-      onClick={logout}
-      disabled={actionLoading}
-      title="Log out of IBKR (gateway stays running)"
-      className="rounded-md border border-border px-2.5 py-[3px] text-[10px] font-medium text-[var(--text-3)] transition-colors hover:border-[var(--clr-red)] hover:text-[var(--clr-red)] disabled:cursor-not-allowed disabled:opacity-40"
-    >
-      {actionLoading ? "…" : "Logout"}
-    </button>
-  );
-}
-
-/**
  * AppShell — renders nav, reconnect banner, and active page.
  * Must be a child of GatewayProvider so it can read gateway context.
  */
 function AppShell() {
   const { activeScreen, navigate } = useNavigationStore();
   const gateway = useGatewayContext();
-  const { addHandler } = useGlobalEffects();
+  useGlobalEffects();
   useRSLeaders(gateway.isRunning && gateway.isAuthenticated, true);
 
   return (
@@ -245,13 +224,11 @@ function AppShell() {
         {/* Connection status + logout + theme toggle (top-right) */}
         <div className="flex items-center gap-3">
           <ConnectionStatus />
-          <NavLogoutButton />
+          <GatewayStatusPill />
           <ThemeToggle />
         </div>
       </nav>
 
-      {/* ── IBKR session-dropped banner (7.1) ── */}
-      <IbkrReconnectBanner addHandler={addHandler} />
 
       {/* ── Page content ── */}
       {/* min-h-0 lets <main> shrink below its content's intrinsic height in

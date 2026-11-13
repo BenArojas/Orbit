@@ -1,13 +1,5 @@
-import { GatewaySetup } from "@/components/gateway/GatewaySetup";
+import { GatewayStatusPill } from "@/orbit/GatewayStatusPill";
 
-/**
- * Connection front-page — the only screen shown while unauthenticated.
- *
- * Branded landing rather than a transplanted dashboard widget: the brand
- * mark + value line set the tone, and the gateway card carries the actual
- * connect flow. The Logout affordance is suppressed here (hideLogout) —
- * there's no session to drop pre-auth; Logout lives in the navbar once in.
- */
 export default function ConnectionPage() {
   return (
     <div className="relative flex h-screen flex-col items-center justify-center overflow-hidden bg-[var(--bg-0)] px-6">
@@ -26,12 +18,12 @@ export default function ConnectionPage() {
         <p className="mt-3 text-center text-[13px] leading-relaxed text-[var(--text-3)]">
           Scan, analyse, and track setups — all local, all yours.
           <br />
-          Connect your IBKR Client Portal Gateway to begin.
+          Connect IB Gateway or TWS in paper mode to begin.
         </p>
 
         {/* Gateway card */}
         <div className="mt-8 w-full rounded-xl border border-border bg-[var(--bg-2)]/80 p-5 shadow-[0_0_40px_rgba(0,0,0,0.35)] backdrop-blur">
-          <GatewaySetup hideLogout />
+          <GatewayStatusPill />
         </div>
 
         <p className="mt-5 text-center text-[10px] text-[var(--text-3)] opacity-70">

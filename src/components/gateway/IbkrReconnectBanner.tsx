@@ -1,3 +1,4 @@
+// Legacy Client Portal UI retained for reference; not mounted by Orbit.
 /**
  * IbkrReconnectBanner — mid-session disconnect prompt (Phase 7.1)
  *

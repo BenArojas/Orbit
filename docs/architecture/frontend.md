@@ -28,6 +28,9 @@ This is the canonical guide for Orbit's React/Tauri frontend.
 - The retained `/ws` product stream now receives TWS-derived updates through a
   backend compatibility bridge. Existing quote labels distinguish live, delayed,
   frozen, and unknown feeds; the backend alone decides entry-data eligibility.
+- The shared IBKR status menu connects only IB Gateway / TWS paper and reports
+  backend startup failures separately. Client Portal setup/login controls are
+  unmounted; retained legacy components are not app entry points.
 - Settings includes a paste-list watchlist import (D58). Every symbol must
   resolve to one USD stock via TWS or the whole import is rejected; all
   watchlist edits are local. Settings also holds owner sector-ETF overrides

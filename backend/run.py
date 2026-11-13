@@ -7,10 +7,8 @@ It sets up the user-data directory for SQLite, installs
 signal handlers so the IBKR Gateway is killed even on unusual
 exit paths, and starts the FastAPI server via uvicorn.
 
-Do NOT use this for development. Use instead:
-    cd backend && ./scripts/dev-backend.sh
-which traps signals and cleans up any stale gateway pid before
-exec-ing `uv run uvicorn main:app --reload --port 8000`.
+Tauri launches this entry point in both development and packaged builds with
+--native-session. Use `npm run tauri dev`; do not start a separate backend.
 """
 
 import logging

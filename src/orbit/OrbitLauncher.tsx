@@ -1,12 +1,3 @@
-/**
- * OrbitLauncher — route "/". Combined auth + launcher.
- *
- * Slim top bar (ORBIT wordmark + GatewayStatusPill) over four hero app tiles.
- * Tile enable/disable is driven by broker session mode from BrokerSessionContext:
- *   none           → all tiles disabled
- *   client_portal  → Parallax and MoonMarket enabled; TWS Assistant disabled
- *   tws            → TWS Assistant enabled; Client Portal modules disabled
- */
 import { useNavigate } from "react-router-dom";
 import { useBrokerSession } from "@/context/BrokerSessionContext";
 import { orbitModules } from "./moduleEntry";
@@ -19,9 +10,9 @@ export function OrbitLauncher() {
 
   const launcherHint =
     mode === "none"
-      ? "Use the IBKR status menu (top right) to connect Client Portal Web API or TWS / IB Gateway."
+      ? "Use the IBKR status menu (top right) to connect IB Gateway or TWS in paper mode."
       : mode === "tws"
-        ? "TWS mode active — Client Portal modules are disabled."
+        ? "IB Gateway / TWS connected — all modules available."
         : null;
 
   return (

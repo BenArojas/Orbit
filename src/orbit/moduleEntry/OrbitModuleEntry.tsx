@@ -2,12 +2,11 @@ import type { ReactElement } from "react";
 import type { LucideIcon } from "lucide-react";
 import { Activity, Briefcase, Terminal } from "lucide-react";
 import { BackToOrbitButton } from "@/components/ui/BackToOrbitButton";
-import { GatewaySetup } from "@/components/gateway/GatewaySetup";
+import { GatewayStatusPill } from "@/orbit/GatewayStatusPill";
 import { useBrokerSession } from "@/context/BrokerSessionContext";
 import { MoonMarketModule } from "@/modules/moonmarket/MoonMarketModule";
 import { ParallaxModule } from "@/modules/parallax/ParallaxModule";
 import { TwsExecutionAssistantModule } from "@/modules/tws-execution-assistant/TwsExecutionAssistantModule";
-import type { BrokerSessionMode } from "@/modules/tws-execution-assistant/api";
 
 export type OrbitModuleId =
   | "parallax"
@@ -50,13 +49,8 @@ export const orbitModules: Record<OrbitModuleId, OrbitModuleDefinition> = {
   },
 };
 
-function lockedMessage(moduleId: OrbitModuleId, mode: BrokerSessionMode): string {
-  if (moduleId === "tws-execution-assistant") {
-    return "Connect TWS or IB Gateway from the Execution Assistant to enter TWS mode.";
-  }
-  return mode === "tws"
-    ? `TWS mode is active. Disconnect from TWS / IB Gateway to use ${orbitModules[moduleId].label}.`
-    : `Connect IBKR to open ${orbitModules[moduleId].label}. Orbit keeps you on this route so the reason is visible before the module mounts.`;
+function lockedMessage(moduleId: OrbitModuleId): string {
+  return `Connect IB Gateway or TWS in paper mode to open ${orbitModules[moduleId].label}.`;
 }
 
 function ModuleLockedState({
@@ -95,7 +89,7 @@ function ModuleLockedState({
 
         {showSetup && (
           <aside className="w-full max-w-xl rounded-xl border border-border bg-[var(--bg-2)] p-4 shadow-[0_0_32px_rgba(0,0,0,0.2)]">
-            <GatewaySetup hideLogout />
+            <GatewayStatusPill />
           </aside>
         )}
       </div>
@@ -111,8 +105,8 @@ export function OrbitModuleEntry({ moduleId }: { moduleId: OrbitModuleId }) {
     return (
       <ModuleLockedState
         module={module}
-        message={lockedMessage(moduleId, mode)}
-        showSetup={mode === "none" && moduleId !== "tws-execution-assistant"}
+        message={lockedMessage(moduleId)}
+        showSetup={mode === "none"}
       />
     );
   }

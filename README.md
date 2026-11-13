@@ -8,8 +8,8 @@ database.
 Orbit was previously called **IBKR Hub** during planning. That name is kept
 only as historical context; Orbit is not affiliated with IBKR.
 
-Orbit connects to Interactive Brokers via the Client Portal Web API for live
-market data. It supports any instrument IBKR provides — stocks, ETFs, futures,
+Orbit connects to Interactive Brokers through the TWS API using IB Gateway
+or Trader Workstation for market data. It supports any instrument IBKR provides — stocks, ETFs, futures,
 forex, options.
 
 **Not a trading bot** — technical analysis, screening, and watchlists with
@@ -69,18 +69,10 @@ phase gates are in [`docs/design/2026-11-12-plan-agent/spec.md`](docs/design/202
 
 ## Architecture
 
-```
-┌─────────────┐       ┌─────────────────────────────┐       ┌──────────────┐
-│  Tauri v2    │──HTTP──▶  Python FastAPI sidecar     │──HTTP──▶  IBKR Client │
-│  React UI    │◀──WS───│  localhost:8000              │◀──WS───│  Portal      │
-└─────────────┘       │  Indicators · Triggers       │       │  Gateway     │
-                      └─────────────────────────────┘       │  :5001       │
-                                     │                       └──────────────┘
-                                     ▼
-                               ┌───────────────┐
-                               │    SQLite      │
-                               │  ~/.parallax/  │
-                               └───────────────┘
+```text
+Tauri / React → authenticated Python sidecar (127.0.0.1:8000)
+                         ├─ TWS API → IB Gateway / TWS paper
+                         └─ SQLite
 ```
 
 All data flows through the Python sidecar. The frontend never talks to IBKR
@@ -97,12 +89,15 @@ directly.
 - Rust (stable) — install via [rustup](https://rustup.rs/)
 - An Interactive Brokers account (paper or live)
 
-### IBKR Gateway Setup
+### IB Gateway / TWS setup
 
-Orbit communicates with IBKR through the Client Portal Gateway on
-`localhost:5001`. On first launch, click **"Set Up Gateway"** in the sidebar
-— the app downloads a portable Java 17 runtime and the Gateway automatically
-into `~/.parallax/gateway/`. No system Java required.
+Log into **IB Gateway paper** with API port **4002**, or **TWS paper** with API
+port **7497**. Enable socket API access in the broker application's API settings.
+In Orbit, open the **IBKR status menu**, select the matching paper port, and
+click **Connect**. Orbit owns client ID 1; close competing Orbit instances.
+
+Client Portal setup is no longer part of the app. Its old instructions are
+[archived](docs/archive/client-portal-setup.md).
 
 ### Running in Development
 
@@ -113,6 +108,7 @@ npm install
 
 # Tauri dev shell launches the authenticated Python sidecar through Rust.
 # Stop any manually launched backend on port 8000 before opening Orbit.
+# Do not also run scripts/dev-backend.sh.
 npm run tauri dev
 ```
 
@@ -126,16 +122,6 @@ Vite variables, URLs, browser storage, or console output.
 and one connected `DU` account. Client Portal order mutations and all legacy
 live-trading routes are disabled. The old order screens are being replaced;
 their blocked actions do not imply live trading is available.
-
-Authenticate with IBKR at `https://localhost:5001` when prompted.
-
-> **Why the wrapper?**  `uvicorn --reload` doesn't always propagate shutdown
-> signals to the worker — closing the terminal window in particular skips
-> lifespan shutdown, leaving the IBKR Gateway JVM running on `:5001` as an
-> orphan.  The wrapper traps `SIGINT/SIGTERM/SIGHUP` and kills any process
-> listed in `~/.parallax/gateway/gateway.pid` before exiting.  If the
-> wrapper itself is hard-killed, the next launch's pid-file recovery
-> picks up the orphan and either adopts or replaces it cleanly.
 
 ### Tests
 

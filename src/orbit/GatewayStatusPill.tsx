@@ -1,20 +1,7 @@
-/**
- * GatewayStatusPill — top-bar combined broker status pill + connect popover.
- *
- * Distinguishes three TWS states and two CP states, with TWS taking priority:
- *
- *   Orbit adapter connected    → green   "IBKR · TWS"
- *   API server reachable only  → green   "IBKR · TWS ready"
- *   CP Web API authenticated   → green   "IBKR · Web API"
- *   CP running, login needed   → amber   "IBKR · login required"
- *   CP error                   → red     "IBKR · error"
- *   none reachable             → red     "IBKR · disconnected"
- */
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useGatewayContext } from "@/context/GatewayContext";
 import { BROKER_SESSION_KEY } from "@/context/BrokerSessionContext";
-import { GatewaySetup } from "@/components/gateway/GatewaySetup";
+import { useSidecar } from "@/hooks/useSidecar";
 import { twsApi, TWS_CONNECT_DEFAULTS } from "@/modules/tws-execution-assistant/api";
 
 // Same key as TwsExecutionAssistantModule — shares TanStack Query cache.
@@ -22,9 +9,7 @@ const TWS_STATUS_KEY = ["tws-status"] as const;
 
 const PORT_PRESETS = [
   { port: 4002, label: "IB Gateway paper (4002)" },
-  { port: 4001, label: "IB Gateway live (4001)" },
   { port: 7497, label: "TWS paper (7497)" },
-  { port: 7496, label: "TWS live (7496)" },
 ] as const;
 
 type Tone = "green" | "amber" | "red";
@@ -39,10 +24,11 @@ function toneColor(tone: Tone): string {
 
 export function GatewayStatusPill() {
   const queryClient = useQueryClient();
-  const { status, isAuthenticated, needsLogin } = useGatewayContext();
+  const sidecar = useSidecar();
   const { data: twsStatus } = useQuery({
     queryKey: TWS_STATUS_KEY,
     queryFn: twsApi.getStatus,
+    enabled: sidecar.status === "ready",
     refetchInterval: 5000,
     staleTime: 2000,
   });
@@ -52,11 +38,10 @@ export function GatewayStatusPill() {
 
   const [port, setPort] = useState<number>(TWS_CONNECT_DEFAULTS.port);
 
-  // Connect/disconnect from the pill so TWS is managed from the top bar like
-  // the Web API — both mutations refresh the session mode that gates the tiles.
   const onSession = (result: Awaited<ReturnType<typeof twsApi.connect>>) => {
     queryClient.setQueryData(TWS_STATUS_KEY, result);
     queryClient.invalidateQueries({ queryKey: BROKER_SESSION_KEY });
+    queryClient.invalidateQueries({ queryKey: ["gateway-status"] });
   };
   const connectMutation = useMutation({
     mutationFn: () => twsApi.connect({ ...TWS_CONNECT_DEFAULTS, port }),
@@ -67,13 +52,13 @@ export function GatewayStatusPill() {
     onSuccess: onSession,
   });
 
-  const [open, setOpen] = useState(!isAuthenticated && !isTwsConnected && !isTwsReady);
+  const [open, setOpen] = useState(!isTwsConnected);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Close automatically once any broker is active.
+  // Close automatically once the broker is connected.
   useEffect(() => {
-    if (isAuthenticated || isTwsConnected) setOpen(false);
-  }, [isAuthenticated, isTwsConnected]);
+    if (isTwsConnected) setOpen(false);
+  }, [isTwsConnected]);
 
   // Click-outside + Escape close the popover.
   useEffect(() => {
@@ -97,10 +82,6 @@ export function GatewayStatusPill() {
   const { tone, label }: { tone: Tone; label: string } = (() => {
     if (isTwsConnected) return { tone: "green", label: "TWS" };
     if (isTwsReady) return { tone: "green", label: "TWS ready" };
-    const state = status?.state;
-    if (state === "running" && isAuthenticated) return { tone: "green", label: "Web API" };
-    if (state === "running" && needsLogin) return { tone: "amber", label: "login required" };
-    if (state === "error") return { tone: "red", label: "error" };
     return { tone: "red", label: "disconnected" };
   })();
 
@@ -114,13 +95,15 @@ export function GatewayStatusPill() {
   const twsHint = isTwsConnected
     ? null
     : isTwsReady
-      ? "TWS / IB Gateway is running. Connect Orbit to enter TWS mode."
+      ? "TWS / IB Gateway is running. Connect Orbit to use broker data."
       : "Start TWS or IB Gateway with the API enabled, then connect.";
-  const connectError =
-    connectMutation.error || disconnectMutation.error
-      ? "Connection failed — check the port and that the API is enabled in TWS."
-      : null;
-  const busy = connectMutation.isPending || disconnectMutation.isPending;
+  const actionError = connectMutation.error || disconnectMutation.error;
+  const connectError = sidecar.error
+    ?? (actionError instanceof Error ? actionError.message : null)
+    ?? (connectMutation.data?.adapter_state === "error"
+      ? `Could not connect to IB Gateway / TWS on port ${port}. Check the API port and that no other Orbit process is using client ID 1.`
+      : null);
+  const busy = sidecar.status !== "ready" || connectMutation.isPending || disconnectMutation.isPending;
 
   return (
     <div ref={containerRef} className="relative">
@@ -149,6 +132,9 @@ export function GatewayStatusPill() {
               {twsStatusLabel}
             </span>
           </div>
+          {sidecar.status === "starting" && (
+            <p role="status" className="mb-2 text-[11px]">Starting Orbit backend…</p>
+          )}
           {twsHint && (
             <p className="mb-2 text-[11px] text-[var(--text-3)]">{twsHint}</p>
           )}
@@ -160,11 +146,12 @@ export function GatewayStatusPill() {
               disabled={busy}
               className="mb-1 w-full rounded-md border border-border bg-[var(--bg-1)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-2)] transition-colors hover:border-[var(--clr-red)] disabled:opacity-50"
             >
-              {busy ? "Disconnecting…" : "Disconnect"}
+              {disconnectMutation.isPending ? "Disconnecting…" : "Disconnect"}
             </button>
           ) : (
             <div className="mb-1 flex items-center gap-2">
               <select
+                aria-label="Paper API port"
                 value={port}
                 onChange={(e) => setPort(Number(e.target.value))}
                 disabled={busy}
@@ -182,21 +169,15 @@ export function GatewayStatusPill() {
                 disabled={busy}
                 className="rounded-md border border-[var(--clr-cyan)] bg-[var(--bg-1)] px-3 py-1.5 text-[12px] font-medium text-[var(--clr-cyan)] transition-colors hover:bg-[var(--clr-cyan)]/10 disabled:opacity-50"
               >
-                {busy ? "Connecting…" : "Connect"}
+                {connectMutation.isPending ? "Connecting…" : "Connect"}
               </button>
             </div>
           )}
           {connectError && (
-            <p className="mb-2 text-[11px] text-[var(--clr-red)]">{connectError}</p>
+            <p role="alert" className="mb-2 text-[11px] text-[var(--clr-red)]">{connectError}</p>
           )}
 
-          <div className="my-3 border-t border-border" />
 
-          {/* Client Portal / Web API section */}
-          <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-3)]">
-            Client Portal · Web API
-          </p>
-          <GatewaySetup hideLogout={false} />
         </div>
       )}
     </div>

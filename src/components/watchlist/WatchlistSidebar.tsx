@@ -336,7 +336,7 @@ export default function WatchlistSidebar() {
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4">
           <span className="text-xs text-[var(--red)]">Failed to load watchlist</span>
           <span className="text-center text-[10px] text-[var(--text-3)]">
-            Make sure IBKR Client Portal is running and authenticated.
+            Connect IB Gateway or TWS in paper mode from the IBKR status menu.
           </span>
         </div>
       )}

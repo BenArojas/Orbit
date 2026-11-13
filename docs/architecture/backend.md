@@ -87,8 +87,8 @@ constants win when this document becomes stale.
   uses `TwsPortfolioReads`, which exposes no order mutations.
 - Pacing constants live in `backend/constants/ibkr_pacing.py`; human guidance
   and cold-start troubleshooting live in `docs/ibkr-pacing.md`.
-- Client Portal remains temporarily for data/import migration, but its order
-  mutation routes are disabled. Legacy TWS live routes are also disabled.
+- Client Portal is retained only for legacy dependencies; its setup UI is
+  unmounted and its old instructions are archived. Its order mutation routes are disabled. Legacy TWS live routes are also disabled.
 - TWS mutations require a recognized paper port and exactly one connected
   account matching `DU`, an optional single letter, then digits (for example
   `DU123456` or `DUQ123456`). Orders explicitly name that account.

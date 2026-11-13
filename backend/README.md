@@ -3,7 +3,7 @@
 Shared Python FastAPI sidecar for Orbit. Routes serve Parallax, MoonMarket, and the TWS Assistant through one backend.
 
 Python FastAPI server that sits between the Tauri frontend and external
-services (IBKR Client Portal Gateway). Runs on `localhost:8000`.
+services (IB Gateway / TWS through the TWS API). Runs on `localhost:8000`.
 The frontend never talks to IBKR directly — everything flows
 through this process.
 
@@ -12,14 +12,14 @@ through this process.
 | Path | Purpose |
 |------|---------|
 | `main.py` | FastAPI app + lifespan (startup/shutdown wiring for every service). |
-| `run.py` | PyInstaller / production entry point. Sets up `~/.parallax/`, installs `SIGHUP → SIGTERM` handler, then `uvicorn.run(app)`. |
+| `run.py` | Native development and packaged entry point. Sets up `~/.parallax/`, installs `SIGHUP → SIGTERM` handler, then `uvicorn.run(app)`. |
 | `config.py` | Environment-driven config (ports, paths, IBKR base URLs, gateway home). |
 | `state.py` | `IBKRState` — in-memory auth/session flags, mutated by services. |
 | `deps.py` | FastAPI dependency providers (`get_ibkr`, `get_gateway`, `get_db`, …). |
 | `exceptions.py` | Typed exception hierarchy. **Never `except Exception`** — see project rule 4. |
 | `cache.py` / `rate_control.py` | TTL cache + aiolimiter token-bucket for IBKR endpoints. |
-| `services/ibkr.py` | IBKR Client Portal HTTP + WebSocket integration (httpx, websockets, ibind). |
-| `services/gateway.py` | IBKR Gateway provisioning, JVM lifecycle, pid-file orphan recovery, `/v1/api/logout`. See [`docs/gateway-lifecycle.md`](docs/gateway-lifecycle.md). |
+| `services/ibkr.py` | Retained legacy Client Portal HTTP + WebSocket integration (httpx, websockets, ibind). |
+| `services/gateway.py` | Retained legacy Client Portal provisioning, JVM lifecycle, pid-file orphan recovery, `/v1/api/logout`. See [`docs/gateway-lifecycle.md`](docs/gateway-lifecycle.md). |
 | `services/indicators.py` | Indicator computation (Polars → pandas-ta bridge). |
 | `services/scanner.py` | Background trigger scanner (asyncio task, per-rule cadence, dedup). |
 | `services/screener.py` | IBKR scanner orchestration and deterministic filter handling. |

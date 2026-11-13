@@ -1,3 +1,4 @@
+// Legacy Client Portal UI retained for reference; not mounted by Orbit.
 /**
  * GatewaySetup — Gateway status indicator and provisioning UI.
  *

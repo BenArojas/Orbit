@@ -10,6 +10,8 @@ original rationale behind a shipped feature.
 > Shipped implementation history is recoverable from git. Product-specific plans
 > that no longer describe Orbit are deleted when their product surface is removed.
 
+Legacy [Client Portal setup](client-portal-setup.md) is retained for historical reference only.
+
 ## Contents
 
 | Feature | Plan | Spec |

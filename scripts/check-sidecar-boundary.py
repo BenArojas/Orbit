@@ -78,6 +78,14 @@ def smoke(binary: Path | None):
                         if time.monotonic() >= deadline:
                             raise RuntimeError("Sidecar did not become ready")
                         time.sleep(0.1)
+                    for origin in ("http://localhost:1420", "http://127.0.0.1:1420", "tauri://localhost"):
+                        preflight = Request(base + "/execution-assistant/connect", method="OPTIONS", headers={
+                            "Origin": origin,
+                            "Access-Control-Request-Method": "POST",
+                            "Access-Control-Request-Headers": "content-type,x-orbit-session",
+                        })
+                        with urlopen(preflight, timeout=2) as response:
+                            assert response.headers["Access-Control-Allow-Origin"] == origin
                     assert request(base, "PUT", "/settings/theme_mode", body={"value": "light"})[0] == 401
                     assert request(base, "GET", "/settings")[0] == 401
                     saved = request(base, "PUT", "/settings/theme_mode", secret, {"value": "light"})

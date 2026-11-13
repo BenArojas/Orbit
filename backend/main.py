@@ -222,7 +222,7 @@ async def session_status():
 # 127.0.0.1:1420) and in the packaged Tauri app (tauri://localhost).
 # Using a set to dedup in case FRONTEND_ORIGIN is already one of the aliases.
 _cors_origins = list({
-    FRONTEND_ORIGIN, TAURI_ORIGIN, "http://127.0.0.1:1420",
+    FRONTEND_ORIGIN, TAURI_ORIGIN, "http://localhost:1420", "http://127.0.0.1:1420",
     "http://tauri.localhost", "https://tauri.localhost",
 })
 
