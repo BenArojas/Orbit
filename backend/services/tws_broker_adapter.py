@@ -1418,6 +1418,7 @@ class TwsBrokerAdapter:
             "exchange": contract.exchange,
             "industry": industry or None, "category": category or None,
             "subcategory": subcategory or None, "sector_etf": sector_etf,
+            "sector_etf_source": "ibkr" if sector_etf else None,
             "sector_mapping_status": "mapped" if sector_etf else "unknown",
             "multiplier": contract.multiplier or None,
             "strike": contract.strike if contract.secType in ("OPT", "FOP") else None,
@@ -1429,17 +1430,49 @@ class TwsBrokerAdapter:
     async def contract_metadata(self, conid: int) -> dict:
         self._require_data_connection()
         if conid in self._contract_metadata_cache:
-            return dict(self._contract_metadata_cache[conid])
-        async with self._data_semaphore:
-            details = await self._await_data(
-                self._ib.reqContractDetailsAsync(Contract(conId=conid))
-            )
-        exact = [item for item in details if item.contract.conId == conid]
-        if len(exact) != 1:
-            raise IBKRRequestError(422, "Contract identity is missing or ambiguous")
-        metadata = self._contract_metadata(exact[0])
-        self._contract_metadata_cache[conid] = metadata
-        return dict(metadata)
+            metadata = dict(self._contract_metadata_cache[conid])
+        else:
+            async with self._data_semaphore:
+                details = await self._await_data(
+                    self._ib.reqContractDetailsAsync(Contract(conId=conid))
+                )
+            exact = [item for item in details if item.contract.conId == conid]
+            if len(exact) != 1:
+                raise IBKRRequestError(422, "Contract identity is missing or ambiguous")
+            self._contract_metadata_cache[conid] = self._contract_metadata(exact[0])
+            metadata = dict(self._contract_metadata_cache[conid])
+        # D57: an owner override wins over IBKR's own category mapping (e.g.
+        # IREN belongs to WGMI, not the XLF IBKR derives from its category).
+        override = (await self._sector_etf_overrides()).get(str(metadata.get("symbol") or "").upper())
+        if override:
+            metadata["sector_etf"] = override
+            metadata["sector_etf_source"] = "override"
+            metadata["sector_mapping_status"] = "override"
+        return metadata
+
+    async def _sector_etf_overrides(self) -> dict[str, str]:
+        """Owner sector-ETF overrides from settings (D57). Read on every call:
+        a local SQLite lookup is cheap and changes must take effect at once."""
+        if self._storage is None:
+            return {}
+        raw = await self._storage.get_setting("orbit.sector_etf_overrides")
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            log.warning("Ignoring invalid orbit.sector_etf_overrides setting")
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        overrides = {}
+        for key, value in data.items():
+            symbol, etf = str(key).strip().upper(), str(value).strip().upper()
+            if re.fullmatch(r"[A-Z][A-Z.]{0,9}", symbol) and re.fullmatch(r"[A-Z][A-Z.]{0,9}", etf):
+                overrides[symbol] = etf
+            else:
+                log.warning("Ignoring invalid sector-ETF override %r -> %r", key, value)
+        return overrides
 
     async def search_contract_metadata(self, symbol: str, sec_type: str = "") -> list[dict]:
         self._require_data_connection()

@@ -54,14 +54,15 @@ constants win when this document becomes stale.
 - `get_product_data` is the transitional data dependency. Legacy test/reuse
   callers can still inject `IBKRService`, but production always selects TWS.
   The adapter never forwards a product request to Client Portal.
-- `IBKRService` remains the Client Portal HTTP transport for the one-time
-  watchlist import and retained explicit legacy lifecycle controls. Startup no
-  longer auto-starts its Gateway or tickle loop. Do not delete it before owner
-  parity verification.
+- `IBKRService` remains the Client Portal HTTP transport for retained
+  explicit legacy lifecycle controls only. Startup no longer auto-starts its
+  Gateway or tickle loop. Phase 8 retires it formally.
 - Watchlists and optional alert-driven moves are now local SQLite operations.
-  Settings exposes the one-time import. It reads all source lists before
-  atomically committing any, preserves row order/headers, refuses incomplete
-  source responses or conflicts, and never modifies Client Portal.
+  Settings exposes a repeatable paste-list import (D58): every symbol resolves
+  to exactly one USD stock via TWS before any list is created (all-or-nothing),
+  duplicate names conflict, and imports are capped at 20 lists / 200 symbols.
+- Sector ETF mapping defaults to IBKR's classification; owner per-symbol
+  overrides in settings win (D57) and metadata reports `sector_etf_source`.
 - Quotes carry market-data type, UTC receipt time, age, freshness, and
   `entry_data_eligible`. Receipt time is not an exchange trade timestamp.
   Paper entry and place-override routes independently require a fresh live

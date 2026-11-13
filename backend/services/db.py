@@ -1884,33 +1884,6 @@ class DatabaseService:
         ))
         return [json.loads(row["data_json"]) for row in rows]
 
-    async def import_watchlists(self, lists: list[dict]) -> bool:
-        """Commit one complete, validated source snapshot, never a partial import."""
-        def _import() -> bool:
-            assert self._conn is not None
-            with self._conn:
-                if self._fetchone("SELECT value FROM settings WHERE key='orbit.watchlists.imported'"):
-                    return False
-                position = self._conn.execute(
-                    "SELECT COALESCE(MAX(position), -1)+1 FROM orbit_watchlists"
-                ).fetchone()[0]
-                for offset, item in enumerate(lists):
-                    self._conn.execute(
-                        "INSERT INTO orbit_watchlists VALUES (?, ?, ?)",
-                        (item["id"], item["name"], position + offset),
-                    )
-                    self._conn.executemany(
-                        "INSERT INTO orbit_watchlist_rows VALUES (?, ?, ?)",
-                        [(item["id"], i, json.dumps(row, allow_nan=False))
-                         for i, row in enumerate(item["rows"])],
-                    )
-                self._conn.execute(
-                    "INSERT INTO settings (key, value) VALUES ('orbit.watchlists.imported', ?)",
-                    (datetime.now(timezone.utc).isoformat(),),
-                )
-            return True
-        return await self._run_write(_import)
-
     async def create_local_watchlist(self, name: str) -> dict:
         from uuid import uuid4
         item = {"id": f"local:{uuid4().hex}", "name": name}
@@ -1921,6 +1894,28 @@ class DatabaseService:
                     "INSERT INTO orbit_watchlists VALUES (?, ?, "
                     "(SELECT COALESCE(MAX(position), -1)+1 FROM orbit_watchlists))",
                     (item["id"], name),
+                )
+        await self._run_write(_create)
+        return item
+
+    async def create_local_watchlist_with_rows(self, name: str, rows: list[dict]) -> dict:
+        """Create one local watchlist with all rows atomically (D58)."""
+        from uuid import uuid4
+        item = {"id": f"local:{uuid4().hex}", "name": name}
+        def _create() -> None:
+            assert self._conn is not None
+            with self._conn:
+                position = self._conn.execute(
+                    "SELECT COALESCE(MAX(position), -1)+1 FROM orbit_watchlists"
+                ).fetchone()[0]
+                self._conn.execute(
+                    "INSERT INTO orbit_watchlists VALUES (?, ?, ?)",
+                    (item["id"], name, position),
+                )
+                self._conn.executemany(
+                    "INSERT INTO orbit_watchlist_rows VALUES (?, ?, ?)",
+                    [(item["id"], i, json.dumps(row, allow_nan=False))
+                     for i, row in enumerate(rows)],
                 )
         await self._run_write(_create)
         return item
@@ -2418,6 +2413,10 @@ class DatabaseService:
             "default_period": "3M",           # Default chart period
             "notifications_enabled": "true",  # Phase 6.5: global desktop notification toggle
             "theme_mode": "dark",             # Phase 8.9+: 'dark' | 'light'
+            # D57: owner sector-ETF overrides (JSON {symbol: ETF}). IBKR maps
+            # IREN to XLF from its category; the owner classifies it as a
+            # neocloud, so WGMI wins.
+            "orbit.sector_etf_overrides": '{"IREN": "WGMI"}',
         }
         for key, value in defaults.items():
             existing = await self.get_setting(key)

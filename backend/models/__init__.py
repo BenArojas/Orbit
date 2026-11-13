@@ -1131,6 +1131,12 @@ class WatchlistCreateRequest(BaseModel):
     name: str
 
 
+class WatchlistTickerImportRequest(BaseModel):
+    """Create a local watchlist from pasted ticker symbols (D58)."""
+    name: str
+    tickers: list[str]
+
+
 class WatchlistMembershipResponse(BaseModel):
     """Watchlist IDs that contain the queried conid."""
     conid: int

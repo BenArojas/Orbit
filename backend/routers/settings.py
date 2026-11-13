@@ -31,6 +31,7 @@ _ALLOWED_SETTINGS: frozenset[str] = frozenset({
     "default_period",       # Default chart period
     "notifications_enabled",  # Global toggle for desktop notifications
     "theme_mode",           # Phase 8.9+: 'dark' | 'light'
+    "orbit.sector_etf_overrides",  # D57: owner sector-ETF overrides (JSON {symbol: ETF})
 })
 
 

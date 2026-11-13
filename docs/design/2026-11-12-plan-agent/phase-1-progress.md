@@ -1,6 +1,20 @@
 # Phase 1 progress
 
-Status: in progress. Phase 0 is complete and approved. No Phase 2 work is enabled.
+Status: complete and owner-approved (2026-11-13). Phase 0 is complete and approved. No Phase 2 work is enabled.
+
+Follow-up decisions after the approval (D57, D58 — see decision.md):
+
+- D57: sector ETF mapping keeps IBKR's classification as the default and adds
+  owner per-symbol overrides in settings (`orbit.sector_etf_overrides`, seeded
+  `{"IREN": "WGMI"}`). Overrides win and are validated as plain tickers;
+  contract metadata reports `sector_etf_source` (`override`/`ibkr`) and marks
+  `sector_mapping_status: "override"` when one applies.
+- D58: the one-time Client Portal watchlist import is dropped in favor of a
+  repeatable paste-list import (`POST /watchlist/import-tickers`, Settings →
+  Watchlists). Every pasted symbol must resolve to exactly one USD stock
+  through TWS or the whole import is rejected and nothing is created;
+  duplicate names conflict; caps are 20 lists / 200 symbols per import.
+  Client Portal retirement no longer depends on a gateway watchlist read.
 
 ## Dependency inventory
 

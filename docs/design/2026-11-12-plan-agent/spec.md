@@ -1,6 +1,6 @@
 # Orbit plan agent: build spec
 
-Status: approved by the user, including position sharing off by default; Phase 0 complete, Phase 1 in progress. Updated 2026-11-13. Inputs: [brief](brief.md),
+Status: approved by the user, including position sharing off by default; Phase 0 and Phase 1 complete and owner-approved (2026-11-13); Phase 2 pending owner go-ahead. Updated 2026-11-13. Inputs: [brief](brief.md),
 [scenarios](scenarios.md), [decisions](decision.md), and the approved [prototype](mockups/prototype/README.md).
 The prototype is a behavioral and visual reference only. Its JavaScript math, simulated prices, scripted agent text,
 and unverified broker order shapes are not production contracts.

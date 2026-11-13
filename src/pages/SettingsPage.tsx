@@ -29,6 +29,7 @@ import {
 import { toast } from "sonner";
 import PulseConfigSection from "@/components/settings/PulseConfigSection";
 import WatchlistImportSection from "@/components/settings/WatchlistImportSection";
+import SectorOverrideSection from "@/components/settings/SectorOverrideSection";
 
 // ── Timeframe options (matches chart store / IBKR bar sizes) ─────────────────
 
@@ -380,8 +381,11 @@ export default function SettingsPage() {
         </div>
 
         {/* Market Pulse (Phase 8.9+) */}
-        <SettingsCard title="Watchlist migration">
+        <SettingsCard title="Watchlists">
           <WatchlistImportSection />
+        </SettingsCard>
+        <SettingsCard title="Sector ETF overrides">
+          <SectorOverrideSection />
         </SettingsCard>
         <SettingsCard title="Market Pulse">
           <PulseConfigSection />

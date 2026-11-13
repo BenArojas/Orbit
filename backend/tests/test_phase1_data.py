@@ -125,27 +125,9 @@ class FakeIB:
         return NS(order=order, advancedError="", orderStatus=NS(status="Submitted"))
 
 
-class ImportSource:
-    stopped = False
-    incomplete = False
-
-    async def get_watchlists(self):
-        assert not self.stopped, "Client Portal must not be used after import"
-        return [{"id": "42", "name": "Ideas"}, {"id": "43", "name": "Alerts"}]
-
-    async def get_watchlist_items(self, watchlist_id):
-        assert not self.stopped
-        return [{"H": "Semiconductors"}, {"conid": 1, "symbol": "NVDA"}] if watchlist_id == "42" else []
-
-    async def get_watchlist_raw(self, watchlist_id):
-        if self.incomplete and watchlist_id == "43":
-            return {}
-        return {"data": {"instruments": await self.get_watchlist_items(watchlist_id)}}
-
-
-def application(db, adapter, source):
+def application(db, adapter):
     app = FastAPI()
-    app.state.db, app.state.tws_adapter, app.state.ibkr = db, adapter, source
+    app.state.db, app.state.tws_adapter, app.state.ibkr = db, adapter, None
     app.state.product_data = TwsDataService(adapter, db)
     app.state.execution_plan_service = ExecutionPlanService()
     app.state.tws_live_policy = TwsLivePolicyService()
@@ -176,22 +158,27 @@ async def setup(tmp_path, monkeypatch):
     adapter._state, adapter._connected_port = "connected", 4002
     db = DatabaseService(str(tmp_path / "orbit.db"))
     await db.initialize()
+    await db.seed_defaults()
     adapter.attach_storage(db)
-    source = ImportSource()
-    return db, adapter, source
+    return db, adapter
 
 
 async def test_tws_data_import_and_broker_records_survive_restart_without_cp(tmp_path, monkeypatch):
-    db, adapter, source = await setup(tmp_path, monkeypatch)
-    app = application(db, adapter, source)
+    db, adapter = await setup(tmp_path, monkeypatch)
+    app = application(db, adapter)
     headers = {"X-Orbit-Session": "a" * 64}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test", headers=headers) as client:
-        source.incomplete = True
-        assert (await client.post("/watchlist/import-client-portal")).status_code == 422
-        assert (await client.get("/watchlist/import-status")).json() == {"imported": False, "local_list_count": 0}
-        source.incomplete = False
-        imported = await client.post("/watchlist/import-client-portal")
-        assert imported.json() == {"imported": True, "list_count": 2}
+        # D58: a pasted list resolves every symbol through TWS first; one
+        # unresolved symbol rejects the whole import and creates nothing.
+        failed = await client.post("/watchlist/import-tickers", json={"name": "Ideas", "tickers": ["NVDA", "NOPE"]})
+        assert failed.status_code == 422
+        assert failed.json()["detail"]["unresolved"] == ["NOPE"]
+        assert (await client.get("/watchlist/lists")).json() == []
+        created = await client.post("/watchlist/import-tickers", json={"name": "Ideas", "tickers": ["NVDA"]})
+        assert created.status_code == 201 and created.json()["row_count"] == 1
+        list_id = created.json()["id"]
+        # A duplicate name conflicts; the import is repeatable otherwise.
+        assert (await client.post("/watchlist/import-tickers", json={"name": "Ideas", "tickers": ["NVDA"]})).status_code == 409
         await db.execute("INSERT INTO settings (key, value) VALUES ('theme', 'light')")
         await db.execute("INSERT INTO trigger_rules (name, conid) VALUES ('alert', 1)")
         await db.execute("UPDATE trigger_rules SET conid=NULL, watchlist_name='Ideas'")
@@ -222,6 +209,17 @@ async def test_tws_data_import_and_broker_records_survive_restart_without_cp(tmp
         adapter._ib.reqMatchingSymbolsAsync = search
         contract = (await client.get("/data/contracts/1")).json()
         assert contract["sector_etf"] == "SMH"
+        assert contract["sector_etf_source"] == "ibkr"
+        # D57: the seeded owner override maps IREN to WGMI (IBKR says XLF),
+        # and any owner override wins over IBKR's classification at once.
+        assert await db.get_setting("orbit.sector_etf_overrides") == '{"IREN": "WGMI"}'
+        await db.set_setting("orbit.sector_etf_overrides", '{"NVDA": "WGMI", "BAD SYMBOL!": "X", "OK": "NOT_AN_ETF_TICKER_"}')
+        overridden = (await client.get("/data/contracts/1")).json()
+        assert overridden["sector_etf"] == "WGMI"
+        assert overridden["sector_etf_source"] == "override"
+        assert overridden["sector_mapping_status"] == "override"
+        await db.set_setting("orbit.sector_etf_overrides", '{"IREN": "WGMI"}')
+        assert (await client.get("/data/contracts/1")).json()["sector_etf"] == "SMH"
         position = (await client.get("/data/holdings")).json()["positions"][0]
         assert (position["account"], position["sec_type"], position["multiplier"], position["strike"],
                 position["right"], position["expiry"]) == ("DU12345", "OPT", "100", 150, "C", "20270115")
@@ -272,15 +270,13 @@ async def test_tws_data_import_and_broker_records_survive_restart_without_cp(tmp
             sync_client.post("/test-stream/tick", headers=headers)
             assert ws.receive_json()["market_data_type"] == "live"
     await db.close()
-    source.stopped = True
     db = DatabaseService(str(tmp_path / "orbit.db"))
     await db.initialize()
     adapter.attach_storage(db)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(application(db, adapter, source)),
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(application(db, adapter)),
                                 base_url="http://test", headers=headers) as client:
-        assert (await client.post("/watchlist/import-client-portal")).json()["imported"] is False
-        assert (await client.get("/watchlist/lists")).json() == [{"id": "42", "name": "Ideas"}, {"id": "43", "name": "Alerts"}]
-        assert (await client.get("/watchlist/42/instruments")).json()["items"][0]["symbol"] == "NVDA"
+        assert (await client.get("/watchlist/lists")).json() == [{"id": list_id, "name": "Ideas"}]
+        assert (await client.get(f"/watchlist/{list_id}/instruments")).json()["items"][0]["symbol"] == "NVDA"
         assert (await client.get("/data/executions")).json()["items"] == records
         assert await db.get_setting("theme") == "light"
         assert len(await db.get_trigger_rules()) == 1
@@ -297,9 +293,9 @@ async def test_tws_data_import_and_broker_records_survive_restart_without_cp(tmp
 @pytest.mark.parametrize("data_type,age", [(2, 0), (4, 0), (0, 0), (1, 6), (1, -6), (3, 6)])
 async def test_unusable_quotes_cannot_authorize_paper_entry(tmp_path, monkeypatch, data_type, age):
 
-    db, adapter, source = await setup(tmp_path, monkeypatch)
+    db, adapter = await setup(tmp_path, monkeypatch)
     adapter._ib.data_type, adapter._ib.age = data_type, age
-    app = application(db, adapter, source)
+    app = application(db, adapter)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test",
                                 headers={"X-Orbit-Session": "a" * 64}) as client:
         draft = (await client.post("/execution-assistant/plans/draft", json={
@@ -323,9 +319,9 @@ async def test_unusable_quotes_cannot_authorize_paper_entry(tmp_path, monkeypatc
 async def test_snapshot_falls_back_when_delayed_frozen_has_no_data(tmp_path, monkeypatch):
     # Options never answer a delayed-frozen snapshot; the quote path must fall
     # through to live rather than returning an empty snapshot.
-    db, adapter, source = await setup(tmp_path, monkeypatch)
+    db, adapter = await setup(tmp_path, monkeypatch)
     adapter._ib.fail_first_snapshot = True
-    app = application(db, adapter, source)
+    app = application(db, adapter)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test",
                                 headers={"X-Orbit-Session": "a" * 64}) as client:
         quote = (await client.get("/market/quote/2")).json()
@@ -339,9 +335,9 @@ async def test_fresh_delayed_quote_authorizes_paper_entry(tmp_path, monkeypatch)
 
     # D54: delayed streaming data is acceptable for paper entries and carries a
     # visible delayed label; only frozen/stale/unknown data is refused.
-    db, adapter, source = await setup(tmp_path, monkeypatch)
+    db, adapter = await setup(tmp_path, monkeypatch)
     adapter._ib.data_type = 3
-    app = application(db, adapter, source)
+    app = application(db, adapter)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test",
                                 headers={"X-Orbit-Session": "a" * 64}) as client:
         quote = (await client.get("/market/quote/1")).json()

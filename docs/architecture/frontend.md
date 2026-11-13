@@ -28,8 +28,10 @@ This is the canonical guide for Orbit's React/Tauri frontend.
 - The retained `/ws` product stream now receives TWS-derived updates through a
   backend compatibility bridge. Existing quote labels distinguish live, delayed,
   frozen, and unknown feeds; the backend alone decides entry-data eligibility.
-- Settings includes a one-time Client Portal watchlist import. All later
-  watchlist edits are local. An import failure leaves local data unchanged.
+- Settings includes a paste-list watchlist import (D58). Every symbol must
+  resolve to one USD stock via TWS or the whole import is rejected; all
+  watchlist edits are local. Settings also holds owner sector-ETF overrides
+  (D57), which win over IBKR's classification.
 - Market posture is `healthy`, `selective`, or `defensive`. RS notices explicitly
   limit coverage to 30 leaders; an omitted name has unknown RS, not a lagging rank.
 - React Router owns top-level Orbit module routes. Parallax's internal screens

@@ -5,7 +5,8 @@ Watchlists are managed entirely in IBKR (not stored locally).
 We fetch them fresh each time — IBKR is the source of truth.
 
 Endpoints:
-  GET  /watchlist/lists                         — List all IBKR watchlists
+  GET  /watchlist/lists                         — List all local watchlists
+  POST /watchlist/import-tickers                — Create a local watchlist from pasted tickers (D58)
   GET  /watchlist/{watchlist_id}/instruments    — Instruments only (fast, no snapshot)
   GET  /watchlist/{watchlist_id}/quotes         — Live quotes for a set of conids
 
@@ -21,12 +22,12 @@ import asyncio
 import logging
 import sqlite3
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from constants import DEFAULT_QUOTE_FIELDS_STR
 from deps import get_product_data as get_ibkr, get_instrument_identity, get_db
-from exceptions import IBKRAuthError, IBKRConnectionError, IBKRRateLimitError, IBKRRequestError
-from models import WatchlistAddRequest, WatchlistCreateRequest
+from exceptions import IBKRAuthError, IBKRConnectionError, IBKRRateLimitError, IBKRRequestError, SymbolNotFoundError
+from models import WatchlistAddRequest, WatchlistCreateRequest, WatchlistTickerImportRequest
 from services.ibkr import IBKRService, _safe_float
 from services.instrument_identity import InstrumentIdentityService
 
@@ -35,51 +36,62 @@ log = logging.getLogger("parallax.routers.watchlist")
 router = APIRouter(prefix="/watchlist", tags=["watchlist"])
 
 
-@router.get("/import-status")
-async def import_status(db=Depends(get_db)):
-    return {
-        "imported": await db.get_setting("orbit.watchlists.imported") is not None,
-        "local_list_count": len(await db.local_watchlists()),
-    }
+# Owner-pasted list import caps (D58): keeps one import and the local
+# watchlist store bounded, and resolution work per request predictable.
+_MAX_IMPORTED_LISTS = 20
+_MAX_IMPORT_SYMBOLS = 200
 
 
-@router.post("/import-client-portal")
-async def import_client_portal_watchlists(request: Request, db=Depends(get_db)):
-    """Read CP once; commit only after every list was fetched and validated."""
-    if await db.get_setting("orbit.watchlists.imported") is not None:
-        return {"imported": False, "reason": "already_imported"}
-    source = request.app.state.ibkr
-    lists = await source.get_watchlists()
-    if not lists:
-        raise HTTPException(422, "Client Portal returned no watchlists; import was not marked complete")
-    snapshot = []
-    for item in lists:
-        if not item.get("id") or not isinstance(item.get("name"), str) or not item["name"].strip():
-            raise HTTPException(422, "Client Portal returned an invalid watchlist")
-        raw = await source.get_watchlist_raw(str(item["id"]))
-        content = raw.get("data", raw) if isinstance(raw, dict) else None
-        if not isinstance(content, dict) or "instruments" not in content:
-            raise HTTPException(422, "Client Portal did not confirm the watchlist contents")
-        rows = content["instruments"]
-        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-            raise HTTPException(422, "Client Portal returned invalid watchlist rows")
-        for row in rows:
-            value = row.get("conid") or row.get("C")
-            if value is not None:
-                try:
-                    valid = int(value) > 0
-                except (TypeError, ValueError):
-                    valid = False
-                if not valid:
-                    raise HTTPException(422, "Client Portal returned an invalid contract ID")
-            elif not any(key in row for key in ("H", "header", "name")):
-                raise HTTPException(422, "Client Portal returned an unsupported watchlist row")
-        snapshot.append({"id": str(item["id"]), "name": item["name"], "rows": rows})
+@router.post("/import-tickers", status_code=201)
+async def import_ticker_watchlist(
+    body: WatchlistTickerImportRequest,
+    db=Depends(get_db),
+    ibkr: IBKRService = Depends(get_ibkr),
+):
+    """Create one local watchlist from pasted ticker symbols (D58).
+
+    Repeatable: not gated on a one-time marker and writes none. All-or-
+    nothing — every symbol must resolve to exactly one USD stock contract
+    through TWS; any failure rejects the import and creates nothing.
+    """
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Watchlist name is required")
+    symbols = list(dict.fromkeys(
+        symbol.strip().upper() for symbol in body.tickers if symbol.strip()
+    ))
+    if not symbols:
+        raise HTTPException(status_code=422, detail="No ticker symbols were provided")
+    if len(symbols) > _MAX_IMPORT_SYMBOLS:
+        raise HTTPException(status_code=422, detail=f"At most {_MAX_IMPORT_SYMBOLS} symbols per import")
+    if len(await db.local_watchlists()) >= _MAX_IMPORTED_LISTS:
+        raise HTTPException(status_code=422, detail=f"At most {_MAX_IMPORTED_LISTS} local watchlists are supported")
+
+    rows: list[dict] = []
+    unresolved: list[str] = []
+    for symbol in symbols:
+        try:
+            conid = await ibkr.get_conid(symbol)
+            info = await ibkr.contract_info(conid)
+        except (SymbolNotFoundError, IBKRRequestError):
+            unresolved.append(symbol)
+            continue
+        rows.append({
+            "conid": conid,
+            "symbol": info.get("symbol") or symbol,
+            "name": info.get("companyHeader") or "",
+        })
+    if unresolved:
+        raise HTTPException(status_code=422, detail={
+            "error": "symbols_not_resolved",
+            "message": "Unresolved: " + ", ".join(unresolved),
+            "unresolved": unresolved,
+        })
     try:
-        imported = await db.import_watchlists(snapshot)
+        item = await db.create_local_watchlist_with_rows(name, rows)
     except sqlite3.IntegrityError as exc:
-        raise HTTPException(409, "Watchlist names or IDs conflict; no lists were imported") from exc
-    return {"imported": imported, "list_count": len(snapshot)}
+        raise HTTPException(status_code=409, detail="A watchlist with that name already exists") from exc
+    return {"id": item["id"], "name": name, "row_count": len(rows)}
 
 
 # Keep the per-request snapshot batch aligned with IBKR's practical limit.
