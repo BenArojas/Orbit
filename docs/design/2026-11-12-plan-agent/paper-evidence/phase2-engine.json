@@ -1,0 +1,128 @@
+{
+  "checked_at": "2026-11-14T13:13:16.675992+00:00",
+  "read_only": true,
+  "identity": {
+    "connected": true,
+    "paper_port": true,
+    "account_count": 1,
+    "matching_du_account_count": 1,
+    "single_paper_account": true
+  },
+  "order_calls": 0,
+  "preview": {
+    "quantity": 5,
+    "eligible": false,
+    "blocks": [
+      "quote_not_eligible",
+      "outside_regular_hours"
+    ]
+  },
+  "daily_bars": 752,
+  "weekly_bars": 157,
+  "indicators": {
+    "ema_9": {
+      "value": 754.2629025960853,
+      "needs_bars": 27,
+      "has_bars": 752,
+      "status": "available"
+    },
+    "ema_21": {
+      "value": 758.0851707011392,
+      "needs_bars": 63,
+      "has_bars": 752,
+      "status": "available"
+    },
+    "ema_50": {
+      "value": 761.2348647626493,
+      "needs_bars": 150,
+      "has_bars": 752,
+      "status": "available"
+    },
+    "ema_200": {
+      "value": 734.5106458991914,
+      "needs_bars": 600,
+      "has_bars": 752,
+      "status": "available"
+    },
+    "sma_50": {
+      "value": 764.4277999999999,
+      "needs_bars": 50,
+      "has_bars": 752,
+      "status": "available"
+    },
+    "sma_200": {
+      "value": 731.91755,
+      "needs_bars": 200,
+      "has_bars": 752,
+      "status": "available"
+    },
+    "weekly_ema_8": {
+      "value": 756.5845280448796,
+      "needs_bars": 24,
+      "has_bars": 157,
+      "status": "available"
+    },
+    "weekly_ema_9": {
+      "value": 757.0920576952813,
+      "needs_bars": 27,
+      "has_bars": 157,
+      "status": "available"
+    },
+    "rsi_14": {
+      "value": 47.08435990279829,
+      "needs_bars": 15,
+      "has_bars": 752,
+      "status": "available"
+    },
+    "atr_14": {
+      "value": 11.036066126213893,
+      "needs_bars": 15,
+      "has_bars": 752,
+      "status": "available"
+    },
+    "session_vwap": {
+      "value": null,
+      "needs_bars": 1,
+      "has_bars": 0,
+      "status": "unavailable"
+    }
+  },
+  "compare_periods": {
+    "1M": {
+      "status": "available",
+      "from": "2026-10-13",
+      "to": "2026-11-13",
+      "stock_return": -3.0385213557666324,
+      "benchmark_return": -8.564089460306368,
+      "point_difference": 5.525568104539736,
+      "verdict": "leading"
+    },
+    "3M": {
+      "status": "available",
+      "from": "2026-08-13",
+      "to": "2026-11-13",
+      "stock_return": -3.0223170668997823,
+      "benchmark_return": -7.127733686669313,
+      "point_difference": 4.10541661976953,
+      "verdict": "leading"
+    },
+    "6M": {
+      "status": "available",
+      "from": "2026-05-13",
+      "to": "2026-11-13",
+      "stock_return": 1.624658161684489,
+      "benchmark_return": -4.871906087783861,
+      "point_difference": 6.49656424946835,
+      "verdict": "leading"
+    },
+    "1Y": {
+      "status": "available",
+      "from": "2025-11-13",
+      "to": "2026-11-13",
+      "stock_return": 12.250758883399815,
+      "benchmark_return": 11.750493096646952,
+      "point_difference": 0.5002657867528626,
+      "verdict": "in_line"
+    }
+  }
+}

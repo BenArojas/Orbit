@@ -44,7 +44,8 @@ from typing import Any
 _ET = ZoneInfo("America/New_York")
 
 from config import SQLITE_DB_PATH
-from services.db_migrations import broker_records, execute_schema, local_watchlists, migrate_database
+from services.db_migrations import broker_records, execute_schema, local_watchlists, migrate_database, plan_engine
+from services.plan_store import PlanStore
 from services.setup_evidence import US_EXTENDED, US_RTH, evidence_is_current, setup_timestamps
 
 log = logging.getLogger("parallax.db")
@@ -84,7 +85,7 @@ DEFAULT_PULSE_ITEMS: tuple[tuple[str, str, str], ...] = (
 )
 
 
-class DatabaseService:
+class DatabaseService(PlanStore):
     """
     Async-friendly SQLite service.
 
@@ -128,7 +129,7 @@ class DatabaseService:
         conn = self._connect()
         try:
             backup = migrate_database(
-                conn, self.db_path, (self._baseline_schema, local_watchlists, broker_records)
+                conn, self.db_path, (self._baseline_schema, local_watchlists, broker_records, plan_engine)
             )
             self.migration_backup_path = str(backup) if backup else None
             conn.execute("PRAGMA journal_mode=WAL")

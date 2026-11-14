@@ -42,6 +42,19 @@ def broker_records(conn: sqlite3.Connection) -> None:
     """)
 
 
+def plan_engine(conn: sqlite3.Connection) -> None:
+    execute_schema(conn, """
+        CREATE TABLE engine_plans (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, payload TEXT NOT NULL);
+        CREATE TABLE engine_revisions (plan_id TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(plan_id, revision));
+        CREATE TABLE engine_bindings (plan_id TEXT PRIMARY KEY REFERENCES engine_plans(id), account_hash TEXT NOT NULL);
+        CREATE TABLE engine_orders (order_ref TEXT PRIMARY KEY, plan_id TEXT NOT NULL REFERENCES engine_plans(id), revision INTEGER NOT NULL, payload TEXT NOT NULL, submitted INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE engine_trades (plan_id TEXT PRIMARY KEY REFERENCES engine_plans(id), payload TEXT NOT NULL);
+        CREATE TABLE engine_events (event_id TEXT PRIMARY KEY, plan_id TEXT NOT NULL REFERENCES engine_plans(id), kind TEXT NOT NULL, payload TEXT NOT NULL);
+        CREATE TABLE engine_guard_state (id INTEGER PRIMARY KEY CHECK(id=1), cooldown_until TEXT);
+        INSERT INTO engine_guard_state VALUES (1, NULL);
+    """)
+
+
 def execute_schema(conn: sqlite3.Connection, script: str) -> None:
     """Unlike executescript(), preserve the caller's transaction."""
     statement = ""

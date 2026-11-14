@@ -60,7 +60,7 @@ async def test_numbered_migration_preserves_data_backup_and_restart(tmp_path):
             assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert await svc.get_setting("theme_mode") == "light"
         assert (await svc.get_pulse_config())[0]["resolve"] == "BTC"
-        assert (await svc.fetch_all("PRAGMA user_version"))[0]["user_version"] == 3
+        assert (await svc.fetch_all("PRAGMA user_version"))[0]["user_version"] == 4
         await svc.close()
     reopened = DatabaseService(str(path))
     await reopened.initialize()

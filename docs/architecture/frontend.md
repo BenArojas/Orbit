@@ -37,8 +37,9 @@ This is the canonical guide for Orbit's React/Tauri frontend.
   (D57), which win over IBKR's classification.
 - Market posture is `healthy`, `selective`, or `defensive`. RS notices explicitly
   limit coverage to 30 leaders; an omitted name has unknown RS, not a lagging rank.
-- React Router owns top-level Orbit module routes. Parallax's internal screens
-  remain in its existing Zustand navigation until an approved change says otherwise.
+- React Router defaults to the plan-agent shell: Ideas, Plans, Live, Review,
+  and Settings. Each screen is lazy-loaded. Retained module routes lazy-load
+  their existing providers; Parallax keeps its internal Zustand navigation.
 - Reuse existing `src/components/ui` primitives and Tailwind/CSS tokens.
 - Keep pages/layouts thin; put reusable stateful behavior in hooks and domain
   behavior in the Python sidecar.
@@ -62,6 +63,32 @@ npm test -- <focused-file>
 ```
 
 Use `docs/testing.md` before adding or reading tests.
+
+## Phase 3 UI foundation
+
+- `src/orbit/foundation/` owns the UI SDK shell, persistent agent dock,
+  command palette, test action workspace, and trusted-input controls.
+  The SDK/core versions are pinned together. Concrete and Warm Graphite tokens
+  follow `docs/design/2026-11-12-plan-agent/mockups/theme.css`.
+- Risk-adding test controls require a trusted pointer or Enter/Space hold of
+  at least 400 ms, independent of reduced motion. Release, focus loss, price
+  changes, and plan revisions invalidate it. Risk reduction uses a single
+  trusted click/key; trade shortcuts ignore editable fields and synthetic events.
+- `agentBridge.ts` defaults to deny, allowing only navigation to Ideas, Plans,
+  Live, Review and setting idea notes. Trade controls and private regions use
+  `data-agent-hidden`; secret fields must use `data-agent-secret`. The sidecar
+  launch credential remains exclusively in the existing in-memory transport.
+- No provider or broker submission is connected to this shell. The unavailable
+  agent never blocks navigation or test actions. Position-sharing consent
+  defaults off; only consent and Pro details persist in `orbit.ui-preferences`
+  browser storage. Theme continues to use the existing settings API.
+- Initial settings hydration shares a query-client read and retries startup
+  network failures once per second, up to 120 retries, without blocking the
+  shell. HTTP/auth errors and settings mutations are not retried. The command
+  palette explicitly focuses its search input when opened.
+- Run `npm test` and `npm run build`, then `npm run test:ui` against the built
+  output. The colocated browser test launches a bounded static fixture and
+  Chrome, then closes both; no development server or broker is required.
 
 ## Detailed Decision
 

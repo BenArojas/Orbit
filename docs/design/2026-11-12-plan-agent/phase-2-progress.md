@@ -1,0 +1,108 @@
+# Phase 2: engine and paper order evidence
+
+Status: **implementation in progress; phase acceptance is not complete** (2026-11-14).
+The owner authorized Phase 2 and paper-order experiments after verifying paper
+identity. Phase 3 is not authorized by this work.
+
+## Implemented
+
+- Authenticated `/engine` API: persistent drafts, explicitly accepted immutable
+  revisions, revision checks, decimal/tick-aware sizing, and package previews.
+  The approved $500 / ($18.90 - $18.05) fixture yields 588 shares / $499.80.
+- Migration 4 adds plan/revision, account-binding, order-reference, trade/event,
+  and cooldown tables through the existing backup/rehearsal/atomic migration path.
+  Only temporary databases have been migrated during this work.
+- Entry preflight checks paper identity, account binding, fresh quotes (D54),
+  spread, chase limits, risk, freshly observed buying power, RTH/early closes,
+  expiry, existing positions, daily realized losses, and persisted cooldowns.
+- Executions reconcile by registered order reference, account binding, conid,
+  and execution ID. Commissions are joined once; unknown data blocks new risk.
+  Unrelated fills stay unmatched; unaccounted current-day activity blocks new
+  risk rather than understating daily loss. Closed losing trades contribute their net loss
+  including fees; winning trades do not offset that accumulated loss.
+- Long single-leg option sizing uses full premium × 100, with no bracket legs.
+- Completed daily/native-weekly indicators, session VWAP, the five playbook rule
+  evaluations and editable D59 parameters, and aligned stock/market/sector/peer
+  Compare calculations. Missing history/RS/news evidence remains unavailable.
+
+No Phase 2 endpoint submits, modifies, or cancels orders. The new engine's preview
+is not authorization to trade. Phase 5 must wire human-confirmed submission and
+rerun guards at the send boundary. Existing legacy execution behavior is not
+silently converted to the new engine.
+
+## Broker experiment result
+
+Runnable experiment: `scripts/check-phase2-paper.py`. Sanitized receipts are in
+[paper-evidence/phase2-orders.jsonl](paper-evidence/phase2-orders.jsonl).
+Every connected run checked port 4002 plus exactly one DU-format account.
+No pre-existing SPY position or order was present; only experiment orders were
+changed. Completed runs verified no remaining test shares/orders.
+
+| Check | Observed result |
+|---|---|
+| Explicit OCA fields on stop modification | Error **10326**, including canceled-status transitions. Unsupported; do not ship this modification path. |
+| Parent-linked bracket without explicit OCA group | Stop-limit parent, attached GTC limit target and GTC protective stop accepted. |
+| Tighten / widen / stop-to-entry | Acknowledged on the parent-linked bracket; subsequent broker read retained linkage. |
+| Target fill | Filled and canceled the sibling stop. |
+| Pending and filled reconnect | Order identity and filled-position protection recovered. |
+| Unfilled cancellation / GTD expiry | Accepted; expiry acknowledgment varied and required a bounded wait. |
+| Partially filled package | One lot filled, another remained pending. Canceling the pending lot preserved the filled lot's stop. |
+| Filled GTD parent's expiry | GTC protection remained after the entry's expiry. |
+| Short broker time condition | Market exit filled; remaining sibling exits canceled. |
+| Exact 15:55 ET exit, API disconnected | On 2026-11-13, broker execution time was **20:55:00 UTC / 15:55:00 ET**. Reconnect at 15:55:05 found zero test shares and zero active test orders. |
+
+The supported candidate graph has one independent parent per target lot. Every
+child references that parent; do not assign explicit `ocaGroup`/`ocaType` fields.
+Stage parent/target/stop with `transmit=False`, then transmit the final child of
+**that parent**. Swing protection is GTC and independent of entry expiry.
+Intraday packages use a broker time-conditioned MKT child; MOC is not substituted.
+A 15:55 execution in one test does not guarantee a precise future fill time.
+
+## Open acceptance evidence
+
+1. A partial fill **inside one multi-share parent** has not been verified. The
+   101-share experiment was not executed because automatic approval review hit
+   its usage limit; regular hours subsequently ended. This is distinct from the
+   successful partial-package test. Do not infer single-parent partial protection
+   or cancellation behavior from it.
+
+The reopened Gateway passed the read-only engine check on November 14 with
+exactly one DU paper account. The historical close supplied a draft reference.
+The preview sized five shares and blocked entry on quote quality and regular
+hours. Buying power passed the freshness and currency checks. Analysis used
+752 completed daily and 157 weekly SPY bars and returned all four SPY/QQQ
+comparison periods. The diagnostic made zero order calls. See the
+[engine receipt](paper-evidence/phase2-engine.json).
+
+Run the read-only engine check with Orbit closed:
+
+```bash
+backend/.venv/bin/python scripts/check-phase2-engine.py
+```
+
+During a regular session, with Orbit closed and the same approved paper scope:
+
+```bash
+backend/.venv/bin/python scripts/check-phase2-paper.py --confirm-paper-orders --scenario parent-partial --output docs/design/2026-11-12-plan-agent/paper-evidence/phase2-orders.jsonl
+```
+
+The explicit `parent-partial` scenario caps the position at 101 SPY shares and
+closes only its own test position. Other scenarios retain their smaller cap.
+A `not_observed` result is not proof of partial-fill safety.
+
+## Local validation (2026-11-14)
+
+- Full backend suite: **498 passed** (existing pandas-ta/Starlette deprecations).
+- Subsequent targeted engine gate: **14 passed**, including the added early-close
+  package check. No second full-suite run was needed for those isolated changes.
+- Full frontend suite: **190 passed**.
+- Frontend production build, policy drift, and `git diff --check`: passed.
+- Isolated native-sidecar diagnostic: both launches passed HTTP/WebSocket
+  authentication, origin checks, credential rotation, and legacy-route lockdown.
+- Public API regressions cover decimal sizing, options premium risk, stale
+  revisions, account binding, quote/buying-power gates, restart recovery,
+  commission deduplication, cooldowns, and unknown evidence.
+- Analysis fixtures cover hand-calculated indicator values, warm-up refusal,
+  completed-bar filtering, date-aligned Compare, and unavailable playbook sources.
+- No claim of native desktop verification, packaged-release verification, or
+  single-parent partial-fill safety follows from these local checks.

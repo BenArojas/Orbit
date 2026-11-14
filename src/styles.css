@@ -18,6 +18,7 @@
  * Fonts: Inter (UI), JetBrains Mono (data/numbers)
  * ────────────────────────────────────────────────────────────────────────── */
 
+@layer ui-sdk;
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";

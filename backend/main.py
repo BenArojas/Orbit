@@ -411,6 +411,8 @@ from routers.tws_stream import router as tws_stream_router
 app.include_router(tws_stream_router)
 from routers.product_data import router as product_data_router
 app.include_router(product_data_router)
+from routers.plan_engine import router as plan_engine_router
+app.include_router(plan_engine_router)
 
 # Routers exposed for in-process reuse (the read-only MCP server + its tests).
 ALL_ROUTERS = [

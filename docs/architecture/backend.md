@@ -128,3 +128,28 @@ actually run.
 - `docs/superpowers/specs/2026-06-06-client-portal-execution-adapter-design.md`
 - `docs/superpowers/specs/2026-06-06-instrument-identity-module-design.md`
 - `docs/superpowers/specs/2026-06-06-trading-safety-module-design.md`
+
+## Phase 2 plan engine
+
+- `models/plan_engine.py`, `services/plan_engine.py`, and `routers/plan_engine.py`
+  own the authenticated `/engine` draft/revision, preview, guardrail, analysis,
+  and Compare contracts. Money uses Decimal and serializes as strings.
+- `DatabaseService` composes `PlanStore` for migration-4 tables under its existing
+  connection lock. Plans retain immutable revisions; changing the instrument
+  requires a new plan. Order references bind a plan to one paper account.
+- Reconciliation joins registered references to deduplicated executions and
+  commissions. Unknown/mismatched evidence blocks new risk; unrelated executions
+  remain unmatched; unaccounted current-day activity blocks new risk. Cooldown
+  deadlines survive restart. Daily losses use the
+  America/New_York trading date and fees once per execution.
+- Entry preflight requests fresh observed buying-power fields with a bounded
+  account-summary request and cancels that subscription afterward. Cached values
+  with unknown freshness cannot satisfy it. A preview never sends an order.
+- `services/plan_analysis.py` evaluates completed daily/native-weekly evidence,
+  exposes warm-up counts, and leaves unavailable sources explicitly unknown.
+  Opening-range news/earnings confirmation has no source and cannot pass.
+- The Phase 2 API is not added to the read-only MCP router collection. No new
+  agent order/session/guardrail tool is exposed. Submission remains a later
+  human-controlled slice with fresh send-time validation.
+- Paper graph evidence and unresolved acceptance checks:
+  [`phase-2-progress.md`](../design/2026-11-12-plan-agent/phase-2-progress.md).

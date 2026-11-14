@@ -1,6 +1,6 @@
 # Orbit plan agent: build spec
 
-Status: approved by the user, including position sharing off by default; Phase 0 and Phase 1 complete and owner-approved (2026-11-13); Phase 2 pending owner go-ahead. Updated 2026-11-13. Inputs: [brief](brief.md),
+Status: approved by the user, including position sharing off by default; Phase 0 and Phase 1 complete and owner-approved (2026-11-13). Phase 2 acceptance remains open for the single-parent partial-fill test (see [evidence](phase-2-progress.md#open-acceptance-evidence)). The owner approved the Phase 3 implementation, native smoke check, and its two follow-up fixes on 2026-11-14. Both fixes now pass browser regression and packaged native verification; Phase 3 is complete. Phase 4 has not begun. Updated 2026-11-14. Inputs: [brief](brief.md),
 [scenarios](scenarios.md), [decisions](decision.md), and the approved [prototype](mockups/prototype/README.md).
 The prototype is a behavioral and visual reference only. Its JavaScript math, simulated prices, scripted agent text,
 and unverified broker order shapes are not production contracts.
@@ -54,7 +54,7 @@ Tauri + React UI ── authenticated local HTTP/WS ── FastAPI sidecar ─�
 | Agent process | API-key provider runs with only the Orbit tools required. Before enabling Codex or Antigravity plan CLIs, prove with OS-level tests that the child process cannot reach IBKR API ports, Orbit's sidecar, Orbit files, or other programs. A prompt or tool allowlist alone is not a sandbox. |
 | Position sharing | A visible, persisted runtime setting controls whether positions/P&L are sent to the selected model; it must not be a build-time environment switch. Default is off (approved), disclose provider terms, and omit holdings when off. |
 
-The sidecar must also reject expired/stale quotes, delayed or frozen market data, unhealthy Gateway state, and non-RTH
+The sidecar must also reject expired/stale quotes, frozen or unknown market data, unhealthy Gateway state, and non-RTH
 entry attempts. Read-only status and recovery actions remain available while trading is locked.
 
 ## 3. Persistent state and reconciliation
@@ -78,7 +78,7 @@ entry attempts. Read-only status and recovery actions remain available while tra
 
 | Need | Source and rule |
 |---|---|
-| Quotes/depth | TWS `reqMktData`; record market-data type and timestamp. Delayed/frozen or stale quotes may be displayed with a clear label but cannot authorize an order. |
+| Quotes/depth | TWS `reqMktData`; record market-data type and timestamp. Fresh streaming-delayed data is allowed with a label (D54); frozen, stale, and unknown quotes cannot authorize an order. |
 | Bars | TWS `reqHistoricalData`; the current path has returned about 1 year of daily and 3 years of weekly bars. Test longer requests on representative symbols. Request indicator warm-up, at least 3× EMA length and full SMA length. Weekly EMA uses completed `1 week` bars, not resampled daily bars. |
 | All-time high | Request sufficiently long history and compare with listing/history coverage. If coverage cannot be verified for a symbol, report ATH as unknown and disable ATH-specific conclusions; do not relabel a 1-year high as an ATH. |
 | Positions/account | `reqPositions`, portfolio updates, `reqAccountSummary`, `reqPnL`/`reqPnLSingle`. Include account, currency, security type, multiplier, option strike/right/expiry, and market-data freshness. |
@@ -179,7 +179,7 @@ Phase 10 approval.
 |---|---|---|
 | 0. Groundwork and sidecar closure | Add repo `AGENTS.md` rules for money math and design records; remove README references to missing skills; inventory all routes and packaged Tauri capabilities; generate and pass a per-launch secret for every mutation and WebSocket; disable legacy live-order routes; enforce paper port **and** `DU` account prefix; move client ID ownership to the sidecar. | Backend tests prove unauthenticated/wrong-secret mutations and WebSockets fail, old live routes are disabled, paper identity is accepted, and either live-port or non-`DU` identity fails closed. Packaged-app capability review confirms the trusted webview is the only holder of its secret and no agent can invoke generic shell/file/network capabilities. |
 | 1. One connection and transition | TWS/IB Gateway supplies current product data; port watchlists/alerts/settings, market posture, RS, and holdings; versioned DB migration with backup/rollback; retire Client Portal only after parity checks. | With Client Portal stopped: watchlist import and alerts survive restart; posture has the three approved states; the day-trade rule status is reported on paper (D55); frozen/stale/unknown data cannot authorize an order and delayed data is labeled (D54); bar/ATH coverage (D56), RS universe limits, SMH mapping, option fields/Greeks, executions, and commissions have documented pass/fail results. Unknown data is explicitly marked unavailable. |
-| 2. Paper order-shape spike, then engine | First verify the stock package and stop-change semantics described above. Then implement persistent plan/revision state, sizing, guardrails, order package, indicators, playbooks, and Compare. | Paper evidence approves an exact order graph; fixtures match hand calculations including 588-share sizing; guardrail, restart, reconciliation, PDT, cooldown, and commission tests pass. Unsupported broker behavior remains disabled, not simulated. |
+| 2. Paper order-shape spike, then engine | First verify the stock package and stop-change semantics described above. Then implement persistent plan/revision state, sizing, guardrails, order package, indicators, playbooks, and Compare. | Paper evidence approves an exact order graph; fixtures match hand calculations including 588-share sizing; guardrail, restart, reconciliation, cooldown, and commission tests pass (D55 removes the old PDT gate). Unsupported broker behavior remains disabled, not simulated. |
 | 3. UI foundation | UI SDK shell, approved theme, nav, dock, command palette, toasts, hold, shortcuts, agent bridge, and lazy loading. | Trusted-event and 400 ms hold behavior, revision invalidation, hidden controls, secret handling, and bridge refusal pass at the UI boundary. |
 | 4. Ideas and charts | Market strip, playbook setups, Leaders, local watchlists, alerts, thesis, charts/drawings, Compare, and Playbooks. | Scenarios 1, 2, 4, and 18 work on TWS-derived data. Charts resize, zoom, and pan; labels never cover price action; text and controls do not overflow at 1024/1280/1440/1920px in both themes. Insufficient history and incomplete RS/sector data are visible and never fabricated. |
 | 5. Plans and placing | Stock plan cards, risk slider, watch list, console, pre-arm, place, and slip handling. Options remain long single-leg, premium-risked, without automated brackets/targets. | Scenarios 5–9 work on the paper account with the proven order graph, exact revision, current quote, and all guards. Option UI does not imply an unshipped bracket. |
@@ -190,6 +190,36 @@ Phase 10 approval.
 | 10. Live trading | Only after paper results and separate explicit user approval, add a live-account gate and update `docs/architecture/modules.md` Trading Safety to match the implemented D14/D15 backend policy. | Live account is still rejected before approval; approval is an explicit backend setting/action and is covered by tests. |
 
 Update `docs/architecture/modules.md` when the new safety behavior is implemented, not earlier than the code.
+
+### Phase 3 native smoke evidence (2026-11-14)
+
+The current checkout's sidecar and release `.app` were rebuilt. Native checks
+used WKWebView with a separate smoke bundle identifier and a temporary SQLite
+database; the original databases retained their pre-test SHA-256 fingerprints.
+No broker was connected and only the labeled test actions were exercised.
+
+Passed: all five screens, both theme renderings, persistent dock draft across
+navigation, unavailable-agent operation, a rejected 120 ms pointer hold, an
+accepted 650 ms pointer hold and keyboard hold, immediate Exit, Shift+E/Shift+F,
+typing exclusions, toasts, palette filtering/navigation after focusing its input,
+authenticated theme writes to the temporary database, and sidecar shutdown.
+The earlier automated UI tests remain the evidence for the precise 399/400 ms
+boundary, reduced motion, revision invalidation, and agent bridge restrictions.
+
+Native follow-ups resolved and rechecked on 2026-11-14:
+
+1. The palette now explicitly focuses the command input. Cmd+K → type → Enter
+   navigates without a click in both the browser regression and native WKWebView.
+2. Settings hydration now retries startup network failures through the shared
+   query client, once per second for up to 120 retries; HTTP/auth errors and
+   mutations are excluded. The shell stays usable while loading. The browser
+   regression restores `light` after two failed reads, and the rebuilt native
+   app restores its saved Concrete selection after a cold startup.
+
+Validation after the fixes: `npm test` passed 191 tests; `npm run test:ui`,
+`npm run build`, and the isolated native release build/check passed. Existing
+tests were retained and the browser workflow was extended; no tests were removed.
+The Phase 2 single-parent partial-fill evidence remains open independently.
 
 ## 8. Known risks and non-goals
 

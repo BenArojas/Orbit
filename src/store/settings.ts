@@ -16,6 +16,7 @@
 
 import { create } from "zustand";
 import { sidecarRequest } from "@/lib/sidecarClient";
+import { queryClient } from "@/lib/query";
 
 export type ThemeMode = "dark" | "light";
 
@@ -87,7 +88,14 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
 
   loadSettings: async () => {
     try {
-      const settings = await sidecarRequest<Record<string, string>>("GET", "/settings");
+      const settings = await queryClient.fetchQuery({
+        queryKey: ["settings"],
+        queryFn: () => sidecarRequest<Record<string, string>>("GET", "/settings"),
+        staleTime: 0,
+        // Packaged sidecar extraction can outlast the first settings request.
+        retry: (failureCount, error) => error instanceof TypeError && failureCount < 120,
+        retryDelay: 1000,
+      });
       const rawTheme = settings["theme_mode"] ?? "dark";
       const themeMode: ThemeMode = rawTheme === "light" ? "light" : "dark";
 

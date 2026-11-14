@@ -194,6 +194,7 @@ class TwsBrokerAdapter:
         self._pnl_singles: dict[int, PnLSingle] = {}
         self._account_pnl: PnL | None = None
         self._data_semaphore = asyncio.Semaphore(4)
+        self._entry_account_lock = asyncio.Lock()
         self._storage = None
         self._storage_tasks: set[asyncio.Task] = set()
         self._storage_error: str | None = None
@@ -1322,6 +1323,31 @@ class TwsBrokerAdapter:
     async def flush_storage(self) -> None:
         if self._storage_tasks:
             await asyncio.gather(*list(self._storage_tasks), return_exceptions=True)
+
+    async def entry_account_snapshot(self) -> dict:
+        """Fresh observed margin fields for entry preflight, with no cached fallback."""
+        account = self.assert_paper_identity()
+        async with self._entry_account_lock:
+            values = {}
+            def observed(row):
+                if row.account == account and row.tag in {"BuyingPower", "AvailableFunds"}:
+                    values[row.tag] = {"value": row.value, "currency": row.currency or None}
+            request_id = self._ib.client.getReqId()
+            future = self._ib.wrapper.startReq(request_id)
+            self._ib.accountSummaryEvent += observed
+            try:
+                self._ib.client.reqAccountSummary(request_id, "All", "BuyingPower,AvailableFunds")
+                await self._await_data(future)
+                if self.assert_paper_identity() != account:
+                    raise TwsPlaceOrderGuardError("account_changed")
+                return {"summary": values, "summary_freshness": "fresh" if values else "unknown",
+                        "received_at": datetime.now(timezone.utc).isoformat()}
+            finally:
+                self._ib.accountSummaryEvent -= observed
+                try:
+                    self._ib.client.cancelAccountSummary(request_id)
+                finally:
+                    self._ib.wrapper._endReq(request_id)
 
     async def data_account(self) -> dict:
         self._require_data_connection()

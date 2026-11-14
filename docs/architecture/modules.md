@@ -57,3 +57,11 @@ display-identity cache.
 - `docs/superpowers/specs/2026-06-06-instrument-identity-module-design.md`
 - `docs/superpowers/specs/2026-06-06-orbit-module-entry-seam-design.md`
 - `docs/superpowers/specs/2026-06-06-trading-safety-module-design.md`
+
+## Phase 2 boundary
+
+The new persistent Python plan engine owns decimal sizing, revision identity,
+package previews, and guardrail evidence. It exposes no order mutation route;
+Phase 5 integrates human-confirmed submission. The paper experiment CLI is a
+separate owner-authorized development diagnostic, not an app-agent capability.
+The approved redesign's Phase 10 gate continues to govern live trading.
