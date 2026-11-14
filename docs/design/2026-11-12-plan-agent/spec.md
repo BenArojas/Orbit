@@ -1,6 +1,6 @@
 # Orbit plan agent: build spec
 
-Status: approved by the user, including position sharing off by default; Phase 0 and Phase 1 complete and owner-approved (2026-11-13). Phase 2 acceptance remains open for the single-parent partial-fill test (see [evidence](phase-2-progress.md#open-acceptance-evidence)). The owner approved the Phase 3 implementation, native smoke check, and its two follow-up fixes on 2026-11-14. Both fixes now pass browser regression and packaged native verification; Phase 3 is complete. Phase 4 has not begun. Updated 2026-11-14. Inputs: [brief](brief.md),
+Status: approved by the user, including position sharing off by default; Phase 0 and Phase 1 complete and owner-approved (2026-11-13). Phase 2 acceptance remains open for the single-parent partial-fill test (see [evidence](phase-2-progress.md#open-acceptance-evidence)). The owner approved the Phase 3 implementation, native smoke check, and its two follow-up fixes on 2026-11-14. Both fixes now pass browser regression and packaged native verification; Phase 3 is complete. Phase 4 is implemented with fixture and earlier Gateway evidence below; owner acceptance and the final Gateway cold-start recheck remain open. Phase 5 has not begun. Updated 2026-11-14. Inputs: [brief](brief.md),
 [scenarios](scenarios.md), [decisions](decision.md), and the approved [prototype](mockups/prototype/README.md).
 The prototype is a behavioral and visual reference only. Its JavaScript math, simulated prices, scripted agent text,
 and unverified broker order shapes are not production contracts.
@@ -220,6 +220,40 @@ Validation after the fixes: `npm test` passed 191 tests; `npm run test:ui`,
 `npm run build`, and the isolated native release build/check passed. Existing
 tests were retained and the browser workflow was extended; no tests were removed.
 The Phase 2 single-parent partial-fill evidence remains open independently.
+
+### Phase 4 Ideas and charts evidence (2026-11-14)
+
+Implemented on `feature/phase-4-ideas-charts` from `9dd18fb`. Owner acceptance is
+pending. Phase 5 has not begun; no broker orders were placed, modified, or
+cancelled. All verification writes used temporary SQLite databases; no migration
+was needed. Thesis remains an in-memory note until the later agent/plans phases.
+
+| Journey | Fixture evidence | Gateway evidence and limits |
+|---|---|---|
+| 1. Morning look | Selective posture, qualifying setups, and the off-today group work through the public Python endpoints. | Successful run showed selective posture, 33 candidates, 6/11 sectors available, and no confirmed matches among the first ten evaluated names. Five missing sectors and top-30-only RS coverage remained explicit. RS came from an isolated copy of the saved Fred snapshot, not a fresh source fetch. |
+| 2. Is it diverging? | Leading/lagging verdicts, peers, sector benchmark, common starts, and insufficient aligned history pass. | NVDA lagged SPY by 24.70 points over 3M, 2026-08-13 to 2026-11-13. SMH resolution was unavailable; the SPY comparison stayed usable. A public API regression covers that exception. |
+| 4. Chart work | Resize, zoom, pan, drawing persistence and failed saves, daily/weekly warm-up, and an empty intraday session pass. Final indicator/drawing labels stay outside price action, with drawing levels available below the chart. | Successful run rendered 752 completed NVDA daily bars and 157 native weekly bars, saved a local level, and zoomed. Short-history and empty-session edge cases used fixtures. Final external-label polish was rechecked with fixtures; the fresh Gateway rerun was blocked at connection startup. |
+| 18. Tune a playbook | RS 90 → 85 changes qualification; enabling Breakout in selective markets changes the posture gate. Settings survive reopening the temporary DB. | The RS threshold of 85 reached the real evaluator. NVDA's unpublished RS stayed unknown and did not become a fabricated match. |
+
+- Final checks passed: `npm test` (191), `backend/.venv/bin/python -m pytest
+  backend/tests -q` (501), `npm run build`, `npm run typecheck`, `npm run test:ui`
+  (both the foundation safety journey and Ideas journey), and `npm run
+  check:policy-drift`.
+- Concrete and Warm Graphite at 1024/1280/1440/1920px passed overflow checks
+  across all six Ideas views, plus chart/Compare layout checks and screenshots.
+  The earlier successful `ORBIT_IDEAS_GATEWAY=1 npm run test:ui --
+  src/orbit/foundation/ideas/Ideas.browser.spec.ts` run also captured both chart
+  and Compare at the eight theme/width combinations.
+- Remaining verification: the final Gateway cold-start rerun could not make
+  its data server ready. A separate production-adapter read connection timed out
+  after 20 seconds. The owner should restore Gateway responsiveness and rerun
+  the opt-in check before accepting the phase. Test shutdown is bounded and
+  leaves no test client attached. Packaged WKWebView smoke and real alert firing
+  were not rerun. Local alert creation, local-list import, notes across navigation,
+  and saved playbook behavior were checked in the browser workflow.
+- Evidence artifacts for this session are in
+  `/private/tmp/orbit-phase4-evidence/` (screenshots and `gateway-responses.json`).
+  The Phase 2 single-parent partial-fill experiment remains separate and open.
 
 ## 8. Known risks and non-goals
 

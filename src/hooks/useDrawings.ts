@@ -57,6 +57,8 @@ export function useCreateDrawing(conid: number) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (req: CreateDrawingRequest) => parallaxApi.createDrawing(req),
+    mutationKey: ["drawings", conid, "create"],
+    onError: () => toast.error("Drawing was not saved. Reconnect and try again."),
     onSuccess: () => {
       // Soft-cap warning: check before invalidation so the cached count
       // still reflects what was there before this new drawing.
@@ -100,9 +102,11 @@ export function useUpdateDrawing(conid: number) {
       if (ctx?.prev) {
         qc.setQueryData(drawingsKey(conid), ctx.prev);
       }
+      toast.error("Drawing change was not saved. The previous drawing was restored.");
     },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: drawingsKey(conid) });
+      toast.error("Drawing was not deleted. Reconnect and try again.");
     },
   });
 }

@@ -10,6 +10,9 @@ from services.plan_engine import PlanEngine
 from services.plan_store import PlanConflict
 from services.tws_broker_adapter import TwsPlaceOrderGuardError
 from services.plan_analysis import completed_bars, indicator_evidence, compare, playbook_evidence, session_bars
+from services.ideas_chart import chart_evidence, history_or_empty
+from exceptions import IBKRError, SymbolNotFoundError
+from typing import Literal
 
 router = APIRouter(prefix="/engine", tags=["plan-engine"])
 
@@ -91,20 +94,25 @@ async def analysis(conid: int, data=Depends(get_product_data), rs=Depends(get_rs
                    assessment=Depends(get_market_assessment), db=Depends(get_db)):
     now = datetime.now(timezone.utc)
     daily_history, weekly_history, intraday_history, posture = await asyncio.gather(
-        data.history(conid, "3y", "1d"), data.history(conid, "3y", "1w"), data.history(conid, "2d", "5min"), assessment.get_assessment())
+        history_or_empty(data, conid, "3y", "1d"), history_or_empty(data, conid, "3y", "1w"),
+        history_or_empty(data, conid, "2d", "5min"), assessment.get_assessment())
     daily, weekly = completed_bars(daily_history, now), completed_bars(weekly_history, now, weekly=True)
     intraday = session_bars(intraday_history, now)
     indicators = indicator_evidence(daily, weekly, intraday)
     raw = await db.get_setting("orbit.engine.playbooks")
     settings = PlaybookSettings.model_validate_json(raw) if raw else PlaybookSettings()
-    quote = await data.adapter.get_quote(conid)
-    spread = quote.ask - quote.bid if quote.entry_data_eligible and quote.ask is not None and quote.bid is not None else None
+    try:
+        quote = await data.adapter.get_quote(conid)
+    except (IBKRError, RuntimeError, TimeoutError):
+        quote = None
+    spread = quote.ask - quote.bid if quote and quote.entry_data_eligible and quote.ask is not None and quote.bid is not None else None
     snapshot = rs.get_snapshot()
     rating = next((item.published_percentile for item in snapshot.items if item.conid == conid), None) if snapshot.status == "available" else None
     return {"conid": conid, "source": "tws", "completed_bars_only": True, "indicators": indicators,
-            "coverage": {"daily": len(daily), "weekly": len(weekly), "rs": "top_30_only"},
+            "coverage": {"daily": len(daily), "weekly": len(weekly), "rs": "top_30_only",
+                         "ath": daily_history.get("coverage", {}).get("ath_status", "unknown")},
             "playbooks": playbook_evidence(daily, weekly, indicators, posture=posture.posture, rating=rating,
-                                           ath_verified=daily_history["coverage"]["ath_status"] == "verified",
+                                           ath_verified=daily_history.get("coverage", {}).get("ath_status") == "verified",
                                            params=settings.model_dump(), intraday=intraday, spread=spread)}
 
 
@@ -115,10 +123,40 @@ async def comparison(conid: int, peers: list[int] = Query(default=[], max_length
     stock = completed_bars(await data.history(conid, "2y", "1d"), now)
     market_id = await data.get_conid("SPY", sec_type="STK")
     sector = metadata.get("sector_etf")
-    sector_id = await data.get_conid(sector, sec_type="STK") if sector else None
+    try:
+        sector_id = await data.get_conid(sector, sec_type="STK") if sector else None
+    except (IBKRError, SymbolNotFoundError):
+        sector_id = None
     ids = {market_id, *peers, *([sector_id] if sector_id else [])}
-    histories = await asyncio.gather(*(data.history(cid, "2y", "1d") for cid in sorted(ids)))
-    results = {cid: compare(stock, completed_bars(history, now)) for cid, history in zip(sorted(ids), histories)}
-    return {"conid": conid, "market": results[market_id],
-            "sector": results[sector_id] if sector_id else {"status": "unavailable", "reason": "Unknown sector mapping"},
+    histories = await asyncio.gather(*(history_or_empty(data, cid, "2y", "1d") for cid in sorted(ids)))
+    completed = {cid: completed_bars(history, now) for cid, history in zip(sorted(ids), histories)}
+    common = {b["date"] for b in stock}
+    for bars in completed.values():
+        if bars:
+            common &= {b["date"] for b in bars}
+    aligned_stock = [b for b in stock if b["date"] in common]
+    results = {cid: compare(aligned_stock, [b for b in bars if b["date"] in common]) for cid, bars in completed.items()}
+    return {"conid": conid, "source": "tws", "sector_symbol": sector, "sector_source": metadata.get("sector_etf_source"),
+            "market": results[market_id],
+            "sector": results[sector_id] if sector_id else {"status": "unavailable", "reason": "Sector mapping or history unavailable"},
             "peers": [{"conid": cid, **results[cid]} for cid in peers]}
+
+
+@router.get("/chart/{conid}")
+async def chart(conid: int, timeframe: Literal["1d", "1w", "5min"] = "1d", data=Depends(get_product_data)):
+    return await chart_evidence(data, conid, timeframe)
+
+
+@router.get("/candidates")
+async def candidates(db=Depends(get_db), rs=Depends(get_rs_leaders)):
+    snapshot = rs.get_snapshot()
+    pool = {item.conid: {"conid": item.conid, "symbol": item.symbol, "name": item.company_name,
+                         "lists": [], "leader": True} for item in snapshot.items if item.conid}
+    lists = await db.local_watchlists()
+    for watchlist in lists:
+        for row in await db.local_watchlist_rows(watchlist["id"]):
+            cid = row["conid"]
+            pool.setdefault(cid, {"conid": cid, "symbol": row.get("symbol", str(cid)),
+                                  "name": row.get("name", ""), "lists": [], "leader": False})
+            pool[cid]["lists"].append(watchlist["id"])
+    return {"items": list(pool.values()), "watchlists": lists, "rs": snapshot}

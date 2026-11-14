@@ -50,6 +50,7 @@ test("the real UI bridge refuses restricted intents, omits hidden controls and s
     await act(async () => {
       expect((await agentBridge.act({ steps: [{ ref: "Ideas", action: "press" }] })).ok).toBe(true);
     });
+    fireEvent.click(screen.getByRole("button", { name: "Thesis" }));
     await act(async () => {
       expect((await agentBridge.act({ steps: [{ ref: "Idea notes", action: "setValue", args: ["A proposed thesis"] }] })).ok).toBe(true);
     });

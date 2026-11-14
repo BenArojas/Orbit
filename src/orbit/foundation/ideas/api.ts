@@ -1,0 +1,51 @@
+import { sidecarRequest } from "@/lib/sidecarClient";
+import type { CandleData, RSLeadersResponse, WatchlistInfo } from "@/modules/parallax/api";
+
+export const playbookNames = { lpb: "Leader pullback", bo: "Breakout", bor: "Breakout and retest", ath: "All-time-high retest", orb: "Opening high breakout" };
+export type PlaybookId = keyof typeof playbookNames;
+export type Posture = "healthy" | "selective" | "defensive";
+export type Playbooks = Record<PlaybookId, { postures: Posture[]; [key: string]: number | Posture[] }>;
+export interface Candidate { conid: number; symbol: string; name: string | null; lists: string[]; leader: boolean }
+export interface CandidatePool { items: Candidate[]; watchlists: WatchlistInfo[]; rs: RSLeadersResponse }
+export interface Rule { rule: string; value: unknown; required: unknown; pass: boolean | null; coverage: string }
+export interface Analysis {
+  conid: number; source: string; coverage: { daily: number; weekly: number; rs: string; ath: string };
+  indicators: Record<string, { value: number | null; needs_bars: number; has_bars: number }>;
+  playbooks: { id: PlaybookId; match: boolean | null; rules: Rule[] }[];
+}
+export interface ChartEvidence {
+  source: string; timeframe: string; candles: CandleData[];
+  series: Record<string, { points: { time: number; value: number }[]; needs_bars: number; has_bars: number; unit: string }>;
+  indicators: Analysis["indicators"]; coverage: { ath_status: string; reason?: string }; issues: string[];
+}
+export type Period = "1M" | "3M" | "6M" | "1Y";
+export interface Comparison {
+  status: string; reason?: string; description?: string;
+  periods?: Partial<Record<Period, { status: string; reason?: string; from: string; to: string; stock_return: number;
+    benchmark_return: number; point_difference: number; verdict: "leading" | "lagging" | "in_line";
+    returns: { date: string; stock: number; benchmark: number }[] }>>;
+  rs_line?: { date: string; ratio: number; sma_50: number | null }[];
+  flag?: string;
+}
+export interface CompareEvidence {
+  source: string; sector_symbol: string | null; sector_source: string | null;
+  market: Comparison; sector: Comparison; peers: (Comparison & { conid: number })[];
+}
+export const ideasApi = {
+  candidates: () => sidecarRequest<CandidatePool>("GET", "/engine/candidates"),
+  analysis: (conid: number) => sidecarRequest<Analysis>("GET", `/engine/analysis/${conid}`),
+  playbooks: () => sidecarRequest<Playbooks>("GET", "/engine/playbooks"),
+  savePlaybooks: (settings: Playbooks) => sidecarRequest<Playbooks>("PUT", "/engine/playbooks", settings),
+  chart: (conid: number, timeframe: string) => sidecarRequest<ChartEvidence>("GET", `/engine/chart/${conid}?timeframe=${timeframe}`),
+  compare: (conid: number, peers: number[]) => sidecarRequest<CompareEvidence>("GET", `/engine/compare/${conid}?${new URLSearchParams(peers.map((id) => ["peers", String(id)]))}`),
+  importList: (name: string, tickers: string[]) => sidecarRequest("POST", "/watchlist/import-tickers", { name, tickers }),
+};
+
+export const analysisKey = ["ideas", "analysis"] as const;
+export function errorText(error: unknown) { return error instanceof Error ? error.message : "Data unavailable. Reconnect Gateway and retry."; }
+export function valueText(value: unknown): string {
+  if (value == null) return "Unavailable";
+  if (typeof value === "number") return Number.isInteger(value) ? String(value) : value.toFixed(2);
+  if (Array.isArray(value)) return value.join(", ") || "Off in every posture";
+  return String(value);
+}

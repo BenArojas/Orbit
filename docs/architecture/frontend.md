@@ -93,3 +93,27 @@ Use `docs/testing.md` before adding or reading tests.
 ## Detailed Decision
 
 - `docs/superpowers/specs/2026-06-07-sidecar-client-contracts-design.md`
+
+## Phase 4 Ideas
+
+- `src/orbit/foundation/ideas/` owns the Ideas data contracts and views inside
+  the existing shell. The shell supplies the shared query client. Settings
+  reuses the paper-only Gateway connection control.
+- Setups evaluate the union of saved leaders and local watchlists in explicit
+  batches of ten, showing evaluated/unavailable counts and per-rule evidence.
+  Published RS coverage remains top-30-only; omitted names have unknown rank.
+  Market refresh and playbook saves invalidate evaluations.
+- The price-chart module alone loads Lightweight Charts and the existing
+  drawing layer. It detaches drawings before destroying the chart, resizes
+  with its container, and keeps indicator labels/readings outside price action.
+  Compare uses SVG to render Python-aligned returns, ratios, and verdicts.
+- Playbook posture switches and evaluation parameters persist through the
+  authenticated engine API. Stop-reference parameters remain unchanged for
+  Plans. Thesis notes survive navigation in memory and clear when Orbit closes.
+- Alerts use the existing local scanner: price alerts check completed 5-minute
+  closes every 60 seconds while Orbit and Gateway run. There are no away
+  notifications or broker orders. Drawing write failures produce visible errors.
+- `Ideas.browser.spec.ts` uses production routers, Python calculations, and a
+  temporary SQLite database with a fake data provider. Its explicit
+  `ORBIT_IDEAS_GATEWAY=1` mode instead uses paper Gateway reads and an isolated
+  copy of the public RS cache. Both modes close their bounded servers and DBs.

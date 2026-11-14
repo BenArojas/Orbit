@@ -103,6 +103,9 @@ def compare(stock, benchmark):
         periods[name] = {"status": "available", "from": first, "to": common[-1], "stock_return": a,
                          "benchmark_return": b, "point_difference": difference,
                          "verdict": "in_line" if abs(difference) < 2 else "leading" if difference > 0 else "lagging"}
+        periods[name]["returns"] = [{"date": d, "stock": (left[d]["c"] / left[first]["c"] - 1) * 100,
+                                      "benchmark": (right[d]["c"] / right[first]["c"] - 1) * 100}
+                                     for d in common if d >= first]
     ratios = [left[d]["c"] / right[d]["c"] for d in common]
     line = [{"date": d, "ratio": ratio, "sma_50": sum(ratios[i-49:i+1]) / 50 if i >= 49 else None}
             for i, (d, ratio) in enumerate(zip(common, ratios))]
@@ -130,8 +133,8 @@ def playbook_evidence(daily, weekly, indicators, *, posture, rating=None, ath_ve
     above50 = rule("above_sma_50", price, sma50, price > sma50 if price and sma50 else None)
     out = []
     for key, p in params.items():
-        rules = [rule("market_posture", posture, ["healthy"] if key == "bo" else ["healthy", "selective"],
-                      posture in (["healthy"] if key == "bo" else ["healthy", "selective"]) if posture else None)]
+        postures = p.get("postures", ["healthy"] if key == "bo" else ["healthy", "selective"])
+        rules = [rule("market_posture", posture, postures, posture in postures if posture else None)]
         if key == "lpb":
             zone = (0 if min(w8, w9) <= price <= max(w8, w9) else min(abs(price / w - 1) * 100 for w in (w8, w9))) if price and w8 and w9 else None
             rules += [test("published_rs", rating, p["rs"], lambda x: x >= p["rs"]), above50,

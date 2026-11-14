@@ -55,36 +55,41 @@ class PlanSelection(BaseModel):
     revision: int = Field(ge=1)
 
 
-class LeaderPullbackRules(BaseModel):
+class PlaybookPostures(BaseModel):
+    postures: list[Literal["healthy", "selective", "defensive"]] = Field(default_factory=lambda: ["healthy", "selective"], max_length=3)
+
+
+class LeaderPullbackRules(PlaybookPostures):
     model_config = ConfigDict(extra="forbid")
     rs: int = Field(default=90, ge=1, le=99)
     zone: float = Field(default=2, gt=0, le=20, allow_inf_nan=False)
     atr: float = Field(default=1, gt=0, le=10, allow_inf_nan=False)
 
 
-class BreakoutRules(BaseModel):
+class BreakoutRules(PlaybookPostures):
     model_config = ConfigDict(extra="forbid")
+    postures: list[Literal["healthy", "selective", "defensive"]] = Field(default_factory=lambda: ["healthy"], max_length=3)
     base: int = Field(default=15, ge=3, le=100)
     vol: float = Field(default=1.5, gt=0, le=20, allow_inf_nan=False)
     maxStop: float = Field(default=8, gt=0, le=30, allow_inf_nan=False)
     volume_days: int = Field(default=20, ge=5, le=100)
 
 
-class RetestRules(BaseModel):
+class RetestRules(PlaybookPostures):
     model_config = ConfigDict(extra="forbid")
     days: int = Field(default=10, ge=1, le=100)
     near: float = Field(default=1, gt=0, le=20, allow_inf_nan=False)
     atr: float = Field(default=.5, gt=0, le=10, allow_inf_nan=False)
 
 
-class ATHRules(BaseModel):
+class ATHRules(PlaybookPostures):
     model_config = ConfigDict(extra="forbid")
     weeks: int = Field(default=8, ge=1, le=52)
     near: float = Field(default=2, gt=0, le=20, allow_inf_nan=False)
     stopPct: float = Field(default=3, gt=0, le=30, allow_inf_nan=False)
 
 
-class OpeningRangeRules(BaseModel):
+class OpeningRangeRules(PlaybookPostures):
     model_config = ConfigDict(extra="forbid")
     spread: float = Field(default=3, gt=0, le=100, allow_inf_nan=False)
     minutes: int = Field(default=15, ge=5, le=60, multiple_of=5)

@@ -153,3 +153,19 @@ actually run.
   human-controlled slice with fresh send-time validation.
 - Paper graph evidence and unresolved acceptance checks:
   [`phase-2-progress.md`](../design/2026-11-12-plan-agent/phase-2-progress.md).
+
+## Phase 4 Ideas data
+
+- `/engine/candidates` unions saved Fred leaders with Orbit-local watchlist
+  membership. It returns source coverage/freshness without classifying missing
+  published ranks as lagging.
+- Playbook settings add per-playbook `postures`; old saved settings inherit
+  the approved defaults. Saves use the existing settings table, without a DB
+  migration. The same Python evaluator applies the posture and parameter edits.
+- `/engine/chart/{conid}` supports daily, native weekly, and current-session
+  5-minute completed bars. `services/ideas_chart.py` supplies Python-calculated
+  series and warm-up counts; daily weekly-EMA points appear only once the native
+  week has closed. Missing history yields empty series and visible coverage.
+- Compare includes normalized returns and aligns stock, market, available sector,
+  and peers to common sessions. A missing sector mapping/history stays unavailable;
+  it does not become a market proxy. These endpoints never submit broker orders.

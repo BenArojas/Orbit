@@ -1,0 +1,273 @@
+import { test, expect } from "@playwright/test";
+import { createServer, type Server } from "node:http";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { extname, resolve } from "node:path";
+import { spawn, type ChildProcess } from "node:child_process";
+import type { AddressInfo } from "node:net";
+
+let server: Server;
+let backend: ChildProcess;
+let baseURL: string;
+let apiURL: string;
+let directory: string;
+const secret = "ideas-fixture-session-only";
+const evidence = "/private/tmp/orbit-phase4-evidence";
+const gateway = process.env.ORBIT_IDEAS_GATEWAY === "1";
+
+test.beforeAll(async () => {
+  directory = await mkdtemp("/private/tmp/orbit-ideas-test-");
+  await mkdir(evidence, { recursive: true });
+  backend = spawn("backend/.venv/bin/python", ["backend/tests/ideas_fixture.py", `${directory}/ideas.db`, ...(gateway ? ["--gateway"] : [])], { stdio: ["ignore", "pipe", "pipe"] });
+  let errors = "";
+  backend.stderr?.on("data", (chunk) => { errors += String(chunk); });
+  apiURL = await new Promise<string>((done, reject) => {
+    backend.once("error", reject);
+    backend.once("exit", () => reject(new Error(errors)));
+    backend.stdout?.once("data", (chunk) => done(`http://127.0.0.1:${JSON.parse(String(chunk)).port}`));
+  });
+  const root = resolve("dist");
+  const types: Record<string, string> = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".woff2": "font/woff2" };
+  server = createServer(async (request, response) => {
+    const file = resolve(root, `.${decodeURIComponent(new URL(request.url ?? "/", "http://localhost").pathname)}`);
+    if (!file.startsWith(`${root}/`)) { response.writeHead(403).end(); return; }
+    try {
+      const asset = extname(file) ? file : resolve(root, "index.html");
+      response.setHeader("Content-Type", types[extname(asset)] ?? "application/octet-stream");
+      response.end(await readFile(asset));
+    } catch { response.writeHead(404).end(); }
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+test.afterAll(async () => {
+  if (server) await new Promise<void>((done) => server.close(() => done()));
+  if (backend && backend.exitCode == null) {
+    const stopped = new Promise<void>((done) => backend.once("exit", () => done()));
+    backend.kill("SIGTERM");
+    const timeout = setTimeout(() => backend.kill("SIGKILL"), 5_000);
+    await stopped; clearTimeout(timeout);
+  }
+  if (directory) await rm(directory, { recursive: true, force: true });
+});
+test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: "ignoreErrors" }); });
+
+if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, charts and honest coverage in both themes and four widths", async ({ page, request }) => {
+  const errors: string[] = [];
+  const scripts: string[] = [];
+  const mutations: string[] = [];
+  let rejectDrawing = false;
+  let rejectedDrawingWrites = 0;
+  page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
+  page.on("request", (req) => {
+    if (req.resourceType() === "script") scripts.push(req.url());
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method())) mutations.push(new URL(req.url()).pathname);
+  });
+  await expect.poll(async () => {
+    try { return (await request.get(`${apiURL}/settings`, { headers: { "X-Orbit-Session": secret } })).status(); } catch { return 0; }
+  }).toBe(200);
+  await page.route("http://127.0.0.1:8000/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (rejectDrawing && url.pathname === "/drawings" && route.request().method() === "POST") { rejectedDrawingWrites++; return route.fulfill({ status: 503, json: { detail: "Fixture drawing failure" } }); }
+    const headers: Record<string, string> = { ...route.request().headers(), "x-orbit-session": secret };
+    delete headers.origin;
+    const response = await route.fetch({ url: `${apiURL}${url.pathname}${url.search}`, headers });
+    await route.fulfill({ response });
+  });
+  await page.goto(`${baseURL}/ideas`);
+  await expect(page.getByText("Market: selective", { exact: true })).toBeVisible();
+  await expect(page.getByText(/10 of 11 available/)).toBeVisible();
+  await expect(page.getByText(/3 of 3 names evaluated/)).toBeVisible();
+  await expect(page.getByText("Qualifies on completed bars", { exact: true }).first()).toBeVisible();
+  expect(scripts.some((url) => /IdeasChart-|lightweight-charts/.test(url))).toBe(false);
+  await page.getByRole("button", { name: "Show what's off today", exact: true }).click();
+  await expect(page.getByText("Off in selective", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Playbooks", exact: true }).click();
+  await page.getByLabel("Leader pullback: Minimum published RS percentile").fill("85");
+  await page.getByLabel("Breakout in selective", { exact: true }).check();
+  await page.getByRole("button", { name: "Save playbooks", exact: true }).click();
+  await expect(page.getByText("Playbooks saved. Setups re-evaluated with the new rules.")).toBeVisible();
+  await page.getByRole("button", { name: "Setups", exact: true }).click();
+  await expect(page.getByText("Qualifies on completed bars", { exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Compare NVDA", exact: true }).first().click();
+  await expect(page.getByText("Leading SPY", { exact: true })).toBeVisible();
+  await page.getByLabel("Compare peers", { exact: true }).fill("AMD");
+  await page.getByRole("button", { name: "Compare peers", exact: true }).click();
+  await expect(page.getByRole("option", { name: "AMD", exact: true })).toHaveCount(1);
+  await page.getByLabel("RS benchmark", { exact: true }).selectOption("sector");
+  await expect(page.getByText("Leading SMH", { exact: true })).toBeVisible();
+
+  for (const theme of ["light", "dark"]) {
+    if (await page.locator(".plan-agent-shell").getAttribute("data-theme") !== theme) await page.getByRole("button", { name: "Toggle theme", exact: true }).click();
+    for (const width of [1024, 1280, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 1100 });
+      await expect(page.getByRole("img", { name: /Returns from a common start/ })).toBeVisible();
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll("main, .workspace-content, .foundation-top, .agent-dock")].every((el) => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
+      await page.screenshot({ path: `${evidence}/${theme}-${width}-compare.png` });
+    }
+  }
+  await page.getByLabel("Stock ticker").fill("MSFT");
+  await page.getByRole("button", { name: "Open chart", exact: true }).click();
+  await page.getByRole("button", { name: "Compare", exact: true }).click();
+  await expect(page.getByText("Lagging SPY", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Chart", exact: true }).click();
+  await expect(page.locator(".ideas-chart-host canvas").first()).toBeVisible();
+  const range = page.getByLabel("Visible chart range", { exact: true });
+  await expect(range).not.toHaveText("Visible bars: ");
+  const before = await range.innerText();
+  const host = page.locator(".ideas-chart-host");
+  await host.hover(); await page.mouse.wheel(0, -500);
+  await expect(range).not.toHaveText(before);
+  const zoomed = await range.innerText();
+  const box = (await host.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + 140); await page.mouse.down(); await page.mouse.move(box.x + box.width / 2 + 100, box.y + 140, { steps: 8 }); await page.mouse.up();
+  await expect(range).not.toHaveText(zoomed);
+  const resize = page.locator(".ideas-chart-resize");
+  const size = (await resize.boundingBox())!;
+  await page.mouse.move(size.x + size.width - 3, size.y + size.height - 3); await page.mouse.down(); await page.mouse.move(size.x + size.width - 3, size.y + size.height + 100, { steps: 8 }); await page.mouse.up();
+  await expect.poll(async () => (await resize.boundingBox())!.height).toBeGreaterThan(size.height + 50);
+  await page.getByRole("button", { name: "Horizontal level", exact: true }).click();
+  await host.click({ position: { x: 200, y: 150 } });
+  await expect(page.getByText(/Drawings: 1/)).toBeVisible();
+  rejectDrawing = true;
+  // Separate drawing clicks beyond the chart library's 500 ms double-click window.
+  await page.waitForTimeout(600);
+  await page.getByRole("button", { name: "Fit chart", exact: true }).click();
+  await page.getByRole("button", { name: "Horizontal level", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Horizontal level", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await host.hover({ position: { x: 300, y: 200 } });
+  await host.click({ position: { x: 300, y: 200 } });
+  await expect.poll(() => rejectedDrawingWrites).toBe(1);
+  await expect(page.getByRole("alert").filter({ hasText: "Drawing was not saved. Reconnect and try again." })).toBeVisible();
+  await expect(page.getByText(/Drawings: 1/)).toBeVisible();
+  rejectDrawing = false;
+  await page.getByRole("button", { name: "Pointer", exact: true }).click();
+  await page.getByRole("button", { name: "Price alert", exact: true }).click();
+  await page.getByLabel("Alert price", { exact: true }).fill("105");
+  await page.getByRole("button", { name: "Save price alert", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Save price alert", exact: true })).toHaveCount(0);
+
+  for (const theme of ["light", "dark"]) {
+    if (await page.locator(".plan-agent-shell").getAttribute("data-theme") !== theme) await page.getByRole("button", { name: "Toggle theme", exact: true }).click();
+    for (const width of [1024, 1280, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 1100 });
+      await expect.poll(async () => {
+        const { hostWidth, canvasWidth } = await host.evaluate((el) => ({ hostWidth: el.clientWidth, canvasWidth: el.querySelector("canvas")!.getBoundingClientRect().width }));
+        return canvasWidth <= hostWidth && canvasWidth > hostWidth - 100;
+      }).toBe(true);
+      await expect.poll(() => page.evaluate(() => [...document.querySelectorAll("main, .workspace-content")].every((el) => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
+      await host.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `${evidence}/${theme}-${width}-chart.png` });
+    }
+  }
+  await page.getByLabel("Chart timeframe", { exact: true }).selectOption("5min");
+  await expect(page.getByText(/History unavailable for this timeframe/)).toBeVisible();
+  await expect(page.getByText("9-week EMA unavailable for this chart window. No aligned completed bars.", { exact: true })).toBeVisible();
+  await page.getByLabel("Stock ticker").fill("NEW");
+  await page.getByRole("button", { name: "Open chart", exact: true }).click();
+  await expect(page.getByText(/SMA 200 needs 200 days of history; has 100. Not drawn/)).toBeVisible();
+  await expect(page.getByText(/9-week EMA needs 27 completed weeks/)).toBeVisible();
+  await page.getByLabel("Chart timeframe", { exact: true }).selectOption("1w");
+  await expect(page.getByText(/SMA 200 needs 200 weeks of history/)).toBeVisible();
+  await page.getByRole("button", { name: "Compare", exact: true }).click();
+  await expect(page.getByText(/Unavailable — no verified mapping/)).toBeVisible();
+  await page.getByLabel("Compare period", { exact: true }).selectOption("1Y");
+  await expect(page.getByText("Comparison unavailable", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Back to ideas", exact: true }).click();
+  await page.getByRole("button", { name: "Alerts", exact: true }).click();
+  await expect(page.getByText("MSFT crosses above 105", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Watchlists", exact: true }).click();
+  await page.getByLabel("List name", { exact: true }).fill("Semis");
+  await page.getByLabel("Watchlist tickers", { exact: true }).fill("AMD");
+  await page.getByRole("button", { name: "Import watchlist", exact: true }).click();
+  await expect(page.getByRole("option", { name: "Semis", exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "Thesis", exact: true }).click();
+  await page.getByLabel("Idea notes", { exact: true }).fill("NVDA: wait for a confirmed pullback.");
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await page.getByRole("button", { name: "Ideas", exact: true }).click();
+  await page.getByRole("button", { name: "Thesis", exact: true }).click();
+  await expect(page.getByLabel("Idea notes", { exact: true })).toHaveValue("NVDA: wait for a confirmed pullback.");
+  await page.reload();
+  await page.getByRole("button", { name: "Playbooks", exact: true }).click();
+  await expect(page.getByLabel("Leader pullback: Minimum published RS percentile")).toHaveValue("85");
+  await expect(page.getByLabel("Breakout in selective", { exact: true })).toBeChecked();
+  for (const theme of ["light", "dark"]) {
+    if (await page.locator(".plan-agent-shell").getAttribute("data-theme") !== theme) await page.getByRole("button", { name: "Toggle theme", exact: true }).click();
+    for (const width of [1024, 1280, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 1100 });
+      for (const [tab, heading] of [["Setups", "Setups by playbook"], ["Leaders", "Leaders"], ["Watchlists", "Local watchlists"], ["Alerts", "Alerts"], ["Thesis", "Start from a thesis"], ["Playbooks", "Your playbooks"]]) {
+        await page.getByRole("button", { name: tab, exact: true }).click();
+        await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll("main, .workspace-content, .foundation-top, .agent-dock, .foundation-card")].every((el) => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
+      }
+    }
+  }
+  expect(mutations.some((path) => /orders|engine\/plans|arm|place|cancel/.test(path))).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+if (gateway) test("Ideas read-only Gateway journeys with isolated local edits and no broker orders", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  const errors: string[] = [];
+  const captured: Record<string, unknown> = {};
+  const mutations: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.stack ?? error.message));
+  await expect.poll(async () => {
+    try { return (await request.get(`${apiURL}/settings`, { headers: { "X-Orbit-Session": secret } })).status(); } catch { return 0; }
+  }, { timeout: 45_000 }).toBe(200);
+  await page.route("http://127.0.0.1:8000/**", async (route) => {
+    const url = new URL(route.request().url());
+    const headers: Record<string, string> = { ...route.request().headers(), "x-orbit-session": secret };
+    delete headers.origin;
+    const response = await route.fetch({ url: `${apiURL}${url.pathname}${url.search}`, headers, timeout: 120_000 });
+    if (route.request().method() === "GET") captured[`${url.pathname}${url.search}`] = response.headers()["content-type"]?.includes("application/json") ? await response.json() : { status: response.status(), error: await response.text() };
+    else mutations.push(url.pathname);
+    await route.fulfill({ response });
+  });
+  await page.goto(`${baseURL}/ideas`);
+  await expect(page.getByText(/^Market: (healthy|selective|defensive)$/, { exact: false })).toBeVisible({ timeout: 120_000 });
+  await page.getByRole("button", { name: "Show what's off today", exact: true }).click();
+  await page.screenshot({ path: `${evidence}/gateway-morning.png` });
+  await page.getByRole("button", { name: "Watchlists", exact: true }).click();
+  await page.getByLabel("List name", { exact: true }).fill("Gateway evidence");
+  await page.getByLabel("Watchlist tickers", { exact: true }).fill("NVDA");
+  await page.getByRole("button", { name: "Import watchlist", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Chart NVDA", exact: true })).toBeVisible({ timeout: 120_000 });
+  await page.getByRole("button", { name: "Chart NVDA", exact: true }).click();
+  await expect(page.locator(".ideas-chart-host canvas").first()).toBeVisible({ timeout: 120_000 });
+  await page.getByRole("button", { name: "Horizontal level", exact: true }).click();
+  await page.locator(".ideas-chart-host").click({ position: { x: 200, y: 150 } });
+  await expect(page.getByText(/Drawings: 1/)).toBeVisible();
+  const range = page.getByLabel("Visible chart range", { exact: true });
+  const before = await range.innerText();
+  await page.locator(".ideas-chart-host").hover(); await page.mouse.wheel(0, -400);
+  await expect(range).not.toHaveText(before);
+  for (const mode of ["Chart", "Compare"]) {
+    await page.getByRole("button", { name: mode, exact: true }).click();
+    if (mode === "Compare") await expect(page.getByText(/^(Leading|Lagging|In line with) SPY$/)).toBeVisible({ timeout: 120_000 });
+    for (const theme of ["light", "dark"]) {
+      if (await page.locator(".plan-agent-shell").getAttribute("data-theme") !== theme) await page.getByRole("button", { name: "Toggle theme", exact: true }).click();
+      for (const width of [1024, 1280, 1440, 1920]) {
+        await page.setViewportSize({ width, height: 1100 });
+        await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll("main, .workspace-content, .foundation-top, .agent-dock")].every((el) => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
+        await page.screenshot({ path: `${evidence}/gateway-${theme}-${width}-${mode.toLowerCase()}.png` });
+      }
+    }
+  }
+  await page.getByRole("button", { name: "Back to ideas", exact: true }).click();
+  await page.getByRole("button", { name: "Playbooks", exact: true }).click();
+  await page.getByLabel("Leader pullback: Minimum published RS percentile").fill("85");
+  await page.getByRole("button", { name: "Save playbooks", exact: true }).click();
+  await expect(page.getByText("Playbooks saved. Setups re-evaluated with the new rules.")).toBeVisible({ timeout: 120_000 });
+  const pool = await (await request.get(`${apiURL}/engine/candidates`, { headers: { "X-Orbit-Session": secret } })).json();
+  const nvda = pool.items.find((item: { symbol: string }) => item.symbol === "NVDA");
+  const evaluation = await (await request.get(`${apiURL}/engine/analysis/${nvda.conid}`, { headers: { "X-Orbit-Session": secret } })).json();
+  expect(evaluation.playbooks.find((p: { id: string }) => p.id === "lpb").rules.find((r: { rule: string }) => r.rule === "published_rs").required).toBe(85);
+  captured["tuned_nvda_evaluation"] = evaluation;
+  await page.getByRole("button", { name: "Setups", exact: true }).click();
+  await page.screenshot({ path: `${evidence}/gateway-tuned-setups.png` });
+  await writeFile(`${evidence}/gateway-responses.json`, JSON.stringify(captured, null, 2));
+  expect(mutations.some((path) => /orders|engine\/plans|arm|place|cancel/.test(path))).toBe(false);
+  expect(errors).toEqual([]);
+});

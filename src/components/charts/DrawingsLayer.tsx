@@ -108,13 +108,13 @@ function toVendorAnchor(a: DrawingAnchor): Anchor {
   return { time: a.time as Time, price: a.price };
 }
 
-function makeDrawingInstance(d: Drawing): IDrawing | null {
+function makeDrawingInstance(d: Drawing, hidePriceLabels = false): IDrawing | null {
   const id = String(d.id);
   const anchors = d.anchors.map(toVendorAnchor);
   const style = toVendorStyle(d.style);
 
   switch (d.kind) {
-    case "horizontal_line": return new HorizontalLine(id, anchors, style);
+    case "horizontal_line": return new HorizontalLine(id, anchors, style, { showPrice: !hidePriceLabels });
     case "trend_line":      return new TrendLine(id, anchors, style);
     case "ray":             return new Ray(id, anchors, style);
     case "rectangle":       return new Rectangle(id, anchors, style);
@@ -301,6 +301,8 @@ export interface DrawingsLayerProps {
   conid: number | null;
   /** Candle data — used for Shift-to-snap anchor snapping. */
   candles?: CandleData[];
+  beforeChartRemove?: React.RefObject<(() => void) | null>;
+  hidePriceLabels?: boolean;
 }
 
 // ── Component ─────────────────────────────────────────────────
@@ -311,6 +313,8 @@ export default function DrawingsLayer({
   containerRef,
   conid,
   candles = EMPTY_CANDLES as CandleData[],
+  beforeChartRemove,
+  hidePriceLabels = false,
 }: DrawingsLayerProps) {
   const managerRef = useRef<DrawingManager | null>(null);
   const pendingAnchorsRef = useRef<Anchor[]>([]);
@@ -353,6 +357,7 @@ export default function DrawingsLayer({
     const manager = new DrawingManager();
     manager.attach(chart, series, containerRef.current);
     managerRef.current = manager;
+    if (beforeChartRemove) beforeChartRemove.current = () => manager.detach();
 
     const unsubSelected = manager.on("drawing:selected", (evt) => {
       const numId = evt.drawingId ? parseInt(evt.drawingId, 10) : null;
@@ -368,8 +373,9 @@ export default function DrawingsLayer({
       unsubDeselected();
       manager.detach();
       managerRef.current = null;
+      if (beforeChartRemove) beforeChartRemove.current = null;
     };
-  }, [chart, series, containerRef, setSelectedDrawingId]);
+  }, [chart, series, containerRef, setSelectedDrawingId, beforeChartRemove]);
 
   // ── 2. Sync server drawings into the manager ───────────────
   //
@@ -411,14 +417,14 @@ export default function DrawingsLayer({
       }
       if (changed) manager.removeDrawing(id);
 
-      const instance = makeDrawingInstance(drawing);
+      const instance = makeDrawingInstance(drawing, hidePriceLabels);
       if (instance) {
         instance.updateOptions({ visible: !drawingsHidden });
         manager.addDrawing(instance);
         prevDataRef.current.set(id, fp);
       }
     }
-  }, [drawingsData, drawingsHidden]);
+  }, [drawingsData, drawingsHidden, hidePriceLabels]);
 
   // ── 3. Active tool — capture chart clicks ──────────────────
 
@@ -475,7 +481,7 @@ export default function DrawingsLayer({
               // invalidation/refetch doesn't cause a visible flash where
               // the drawing disappears between manager.setActiveTool(null)
               // and the sync effect re-adding it from server data.
-              const instance = makeDrawingInstance(created);
+              const instance = makeDrawingInstance(created, hidePriceLabels);
               if (instance) {
                 instance.updateOptions({ visible: !drawingsHiddenRef.current });
                 manager.addDrawing(instance);
@@ -495,7 +501,7 @@ export default function DrawingsLayer({
       try { chart.unsubscribeClick(handleClick); } catch { /* chart gone */ }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTool, chart, series, conid, setActiveTool, candles]);
+  }, [activeTool, chart, series, conid, setActiveTool, candles, hidePriceLabels]);
 
   // ── 4. Reflect external selection changes into the manager ─
 

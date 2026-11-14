@@ -3,6 +3,8 @@ import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@ui-sdk/react/button";
 import { Toggle } from "@ui-sdk/react/toggle";
 import { Moon, Search, Sun } from "lucide-react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { queryClient } from "@/lib/query";
 import { Toaster } from "@/components/ui/Toaster";
 import { useSettingsStore } from "@/store/settings";
 import { useFoundationPreferences } from "./preferences";
@@ -41,7 +43,7 @@ export function PlanAgentShell() {
     return () => window.removeEventListener("keydown", keydown);
   }, [theme, setTheme]);
 
-  return <div className="plan-agent-shell" data-theme={theme}>
+  return <QueryClientProvider client={queryClient}><div className="plan-agent-shell" data-theme={theme}>
     <a className="skip-link" href="#workspace">Skip to workspace</a>
     <header className="foundation-top">
       <a href="/ideas" className="orbit-wordmark"><i aria-hidden="true" />Orbit</a>
@@ -59,7 +61,7 @@ export function PlanAgentShell() {
         <Button aria-label="Search commands" onClick={() => setPaletteOpen(true)}><Search size={15} /><span>Search</span><kbd>⌘K</kbd></Button>
       </div>
     </header>
-    <div className="foundation-notice">UI foundation <span>Trade controls below are test actions. Broker submission arrives in Phase 5.</span></div>
+    <div className="foundation-notice">Paper workspace <span>Ideas uses TWS data. Plans and Live controls remain test actions until later phases.</span></div>
     <div className="foundation-body">
       <main id="workspace" tabIndex={-1}><Outlet /></main>
       <AgentDock />
@@ -68,5 +70,5 @@ export function PlanAgentShell() {
     <Toaster theme={theme} style={{
       "--normal-bg": "var(--card)", "--normal-text": "var(--ink)", "--normal-border": "var(--edge)",
     } as React.CSSProperties} />
-  </div>;
+  </div></QueryClientProvider>;
 }
