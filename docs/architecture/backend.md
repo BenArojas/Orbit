@@ -169,3 +169,30 @@ actually run.
 - Compare includes normalized returns and aligns stock, market, available sector,
   and peers to common sessions. A missing sector mapping/history stays unavailable;
   it does not become a market proxy. These endpoints never submit broker orders.
+
+## Phase 5 drafting slice
+
+- `POST /engine/size` validates contract type, currency, multiplier, and broker
+  tick size, then returns Python Decimal sizing and contract display identity.
+  It does not require a current quote, register orders, or send to the broker.
+  Contract-data failures return a visible 503; it does not invent a tick size.
+- Stock-only pasted watchlists explicitly pass `sec_type="STK"` to resolution.
+  An unrelated non-stock match that cannot be qualified must not make a valid
+  USD stock unresolved. The all-or-nothing import rule is unchanged.
+- Drafts include an optional `watching` flag (default false). It lives in the
+  existing versioned JSON payload; no schema migration is required. Watch changes
+  use the same accepted revision/conflict contract as other edits.
+- `/engine/risk-preview` sizes up to three existing alternatives at a shared
+  per-plan budget. `/engine/risk-revisions` requires explicit acceptance and
+  exact revisions; all changes commit in one SQLite transaction or all roll
+  back. No broker order registration or submission occurs. The normal single
+  revision path shares the same atomic writer and instrument/submission checks.
+- `/engine/plans/{id}/watch-status` reads contract-aware quotes and computes
+  reference-minus-ask using Decimal. Near means below the trigger (or limit)
+  within the configured chase allowance; past-limit is distinct. Frozen,
+  stale, or unknown quotes return unavailable, never a fabricated distance.
+  This read is not preflight or order authorization.
+- Preview transport failures return a visible 503. Preview remains a snapshot,
+  not permission to trade. There is still no submission endpoint.
+- Single-parent partial-fill protection evidence remains open. No real broker
+  mutation path is enabled by this slice; Phase 5 acceptance is incomplete.

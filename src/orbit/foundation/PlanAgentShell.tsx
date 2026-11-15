@@ -61,7 +61,7 @@ export function PlanAgentShell() {
         <Button aria-label="Search commands" onClick={() => setPaletteOpen(true)}><Search size={15} /><span>Search</span><kbd>⌘K</kbd></Button>
       </div>
     </header>
-    <div className="foundation-notice">Paper workspace <span>Ideas uses TWS data. Plans and Live controls remain test actions until later phases.</span></div>
+    <div className="foundation-notice">Paper workspace <span>Plans saves drafts and checks preflight. Broker submission is disabled; Live remains a test workspace.</span></div>
     <div className="foundation-body">
       <main id="workspace" tabIndex={-1}><Outlet /></main>
       <AgentDock />

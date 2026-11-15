@@ -42,7 +42,7 @@ test("trusted UI holds, revision invalidation, immediate exits and offline shell
   expect(scripts.some((url) => /LegacyModule-|Plans-|Live-|Review-|Settings-/.test(url))).toBe(false);
   await expect(page.locator(".plan-agent-shell")).toHaveAttribute("data-theme", "light");
   expect(settingsReads).toBe(3);
-  await page.getByRole("button", { name: "Plans", exact: true }).click();
+  await page.getByRole("button", { name: "Live", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Test action workspace" })).toBeVisible();
   await page.clock.install();
   await page.clock.pauseAt(new Date());

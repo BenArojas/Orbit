@@ -1,0 +1,33 @@
+{
+  "checked_at": "2026-11-15T07:34:21.379490+00:00",
+  "read_only": true,
+  "connection": {
+    "connected": true,
+    "paper_port": true,
+    "account_count": 1,
+    "matching_du_account_count": 1,
+    "single_paper_account": true
+  },
+  "SPY": {
+    "conid": 756733,
+    "daily_bars": 5,
+    "history_source": "tws",
+    "market_data_type": "unknown",
+    "freshness": "unknown",
+    "entry_data_eligible": false
+  },
+  "NVDA": {
+    "conid": 4815747,
+    "daily_bars": 5,
+    "history_source": "tws",
+    "market_data_type": "unknown",
+    "freshness": "unknown",
+    "entry_data_eligible": false
+  },
+  "buying_power_freshness": "fresh",
+  "limitations": [
+    "No usable entry quotes or order acceptance demonstrated",
+    "No order mutations performed",
+    "Temporary database only"
+  ]
+}

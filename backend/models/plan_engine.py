@@ -19,6 +19,7 @@ class PlanDraft(BaseModel):
     horizon: Literal["intraday", "swing"] = "swing"
     entry_expires_at: AwareDatetime | None = None
     playbook: Literal["lpb", "bo", "bor", "ath", "orb"] | None = None
+    watching: bool = False
 
     @model_validator(mode="after")
     def price_order(self):
@@ -53,6 +54,26 @@ class GuardSettings(BaseModel):
 class PlanSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: int = Field(ge=1)
+
+
+class RiskPlanSelection(PlanSelection):
+    plan_id: str = Field(min_length=1, max_length=100)
+
+
+class RiskProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plans: list[RiskPlanSelection] = Field(min_length=1, max_length=3)
+    risk_budget: Money
+
+    @model_validator(mode="after")
+    def unique_plans(self):
+        if len({plan.plan_id for plan in self.plans}) != len(self.plans):
+            raise ValueError("Select each plan only once")
+        return self
+
+
+class RiskAcceptance(RiskProposal):
+    accept: Literal[True]
 
 
 class PlaybookPostures(BaseModel):

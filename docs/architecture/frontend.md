@@ -117,3 +117,37 @@ Use `docs/testing.md` before adding or reading tests.
   temporary SQLite database with a fake data provider. Its explicit
   `ORBIT_IDEAS_GATEWAY=1` mode instead uses paper Gateway reads and an isolated
   copy of the public RS cache. Both modes close their bounded servers and DBs.
+
+## Phase 5 drafting slice
+
+- Plans now uses the authenticated engine API for durable drafts, watched plans,
+  accepted immutable revisions, and preflight snapshots. Live retains the
+  foundation test workspace; its browser test still exercises trusted holds.
+- Draft editing shows an old/new diff before acceptance. The per-draft risk
+  slider requests Python sizing after a debounce; the UI never calculates size.
+  Stock contracts resolve from a ticker. Options reuse the existing read-only
+  expiry/strike/contract APIs to select a call or put; an exact contract ID
+  remains available. Changing the selection clears the prior contract and
+  invalidates sizing/review. Premium limits are entered by the owner, not
+  inferred from an unavailable quote. Options show manual-exit scope, never
+  automatic brackets.
+- Shared risk sizing lets the owner select up to three saved alternatives and
+  resize all through Python. Each alternative receives the full budget, not a
+  split. An old/new budget review precedes atomic acceptance. Selected-plan
+  revision changes reset the proposal so stale sizing cannot be accepted.
+- Watched cards poll a read-only price check every 15 seconds while the Plans
+  page is visible. They label the response as a past snapshot, disclose delayed
+  data and RTH status, and hide prior results after a failed refresh. No
+  background/away notification or broker-side trigger is promised.
+- Preflight reports quote type/time and plain-language blocks. A failed refresh
+  removes the previous result. Revision changes remount the console, discarding
+  the old preview. Failed saves keep the editor open without pretending success.
+- Arm/place stays disabled with the unresolved broker-evidence reason. These
+  controls, draft editors, and saved plan cards are hidden from the agent.
+  No human hold is wired to broker submission yet.
+- `Plans.browser.spec.ts` uses `backend/tests/plans_fixture.py`, the production
+  engine/router, a temporary database, and a fake broker with no order methods.
+  It covers sizing, revisions, persistence on reload, chase refusal, save and
+  preflight failures, shared stock/option sizing, and both themes at four widths.
+  A public API workflow additionally verifies atomic rollback on an overlapping
+  edit and unavailable/frozen/stale watch data. No Gateway is contacted.

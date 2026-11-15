@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from deps import get_db, get_tws_adapter, get_product_data, get_rs_leaders, get_market_assessment
-from models.plan_engine import GuardSettings, PlanDraft, PlanRevision, PlanSelection, PlaybookSettings
+from models.plan_engine import GuardSettings, PlanDraft, PlanRevision, PlanSelection, PlaybookSettings, RiskProposal, RiskAcceptance
 from services.plan_engine import PlanEngine
 from services.plan_store import PlanConflict
 from services.tws_broker_adapter import TwsPlaceOrderGuardError
@@ -19,6 +19,18 @@ router = APIRouter(prefix="/engine", tags=["plan-engine"])
 
 def engine(db=Depends(get_db), adapter=Depends(get_tws_adapter)):
     return PlanEngine(db, adapter)
+
+
+@router.post("/size")
+async def size(draft: PlanDraft, service=Depends(engine)):
+    try:
+        return await service.size_draft(draft)
+    except TwsPlaceOrderGuardError as exc:
+        raise HTTPException(409, detail={"code": exc.error_code, "message": "Reconnect the verified paper Gateway."}) from None
+    except ValueError as exc:
+        raise HTTPException(422, detail={"message": str(exc)}) from None
+    except (IBKRError, RuntimeError, TimeoutError):
+        raise HTTPException(503, detail={"message": "Contract data unavailable. Reconnect Gateway and retry."}) from None
 
 
 @router.post("/plans")
@@ -37,6 +49,41 @@ async def plan(plan_id: str, service=Depends(engine)):
         return {**await service.plan(plan_id), "revisions": await service.db.engine_revisions(plan_id)}
     except KeyError:
         raise HTTPException(404, "Plan not found") from None
+
+
+@router.post("/risk-preview")
+async def risk_preview(request: RiskProposal, service=Depends(engine)):
+    return await risk_change(service.risk_proposal, request)
+
+
+@router.post("/risk-revisions")
+async def risk_revisions(request: RiskAcceptance, service=Depends(engine)):
+    return await risk_change(service.accept_risk, request)
+
+
+async def risk_change(operation, request):
+    try:
+        return await operation(request)
+    except PlanConflict as exc:
+        raise HTTPException(409, detail={"message": str(exc)}) from None
+    except KeyError:
+        raise HTTPException(404, detail={"message": "Plan not found"}) from None
+    except ValueError as exc:
+        raise HTTPException(422, detail={"message": str(exc)}) from None
+    except (IBKRError, TwsPlaceOrderGuardError, RuntimeError, TimeoutError):
+        raise HTTPException(503, detail={"message": "Sizing unavailable. No risk revisions were saved."}) from None
+
+
+@router.get("/plans/{plan_id}/watch-status")
+async def watch_status(plan_id: str, service=Depends(engine)):
+    try:
+        return await service.watch_status(plan_id)
+    except PlanConflict as exc:
+        raise HTTPException(409, detail={"message": str(exc)}) from None
+    except KeyError:
+        raise HTTPException(404, detail={"message": "Plan not found"}) from None
+    except (IBKRError, TwsPlaceOrderGuardError, RuntimeError, TimeoutError):
+        raise HTTPException(503, detail={"message": "Watch price unavailable. Reconnect Gateway; no order was sent."}) from None
 
 
 @router.post("/plans/{plan_id}/revisions")
@@ -59,6 +106,8 @@ async def preview(plan_id: str, selection: PlanSelection, service=Depends(engine
         raise HTTPException(409, detail={"code": exc.error_code, "message": "A verified paper connection is required."}) from None
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
+    except (IBKRError, RuntimeError, TimeoutError):
+        raise HTTPException(503, detail={"message": "Preflight unavailable. Reconnect Gateway and retry; nothing was sent."}) from None
 
 
 @router.get("/state")

@@ -108,6 +108,58 @@ class PlanEngine:
             raise PlanConflict("Stale plan revision")
         return plan
 
+    async def size_draft(self, draft):
+        """Contract-verified sizing without a quote, order registration, or send."""
+        metadata = await self.adapter.contract_metadata(draft.conid)
+        expected = "OPT" if draft.instrument == "option" else "STK"
+        if metadata.get("secType") != expected or metadata.get("currency") != "USD":
+            raise ValueError("Only verified USD stock and long single-leg option contracts are supported")
+        if expected == "OPT" and (number(metadata.get("multiplier")) != 100 or metadata.get("right") not in {"C", "P"}):
+            raise ValueError("Only standard 100-share long calls/puts are supported")
+        return {"sizing": sizing(draft, number(metadata.get("min_tick"))),
+                "symbol": metadata.get("symbol"), "conid": draft.conid,
+                "instrument": draft.instrument, "right": metadata.get("right"),
+                "expiry": metadata.get("expiry"),
+                "strike": metadata.get("strike"), "order_submission": False}
+
+    async def risk_proposal(self, request):
+        items = []
+        for selection in request.plans:
+            plan = await self.plan(selection.plan_id, selection.revision)
+            draft = PlanDraft.model_validate({**plan["draft"], "risk_budget": request.risk_budget})
+            sized = await self.size_draft(draft)
+            items.append({"plan": plan, "draft": draft.model_dump(mode="json"), **sized})
+        return {"items": items}
+
+    async def accept_risk(self, request):
+        proposal = await self.risk_proposal(request)
+        changes = [(item["plan"]["id"], item["plan"]["revision"], item["draft"]) for item in proposal["items"]]
+        return {"items": await self.db.save_engine_plans_atomic(changes)}
+
+    async def watch_status(self, plan_id):
+        plan = await self.plan(plan_id)
+        draft = PlanDraft.model_validate(plan["draft"])
+        if not draft.watching:
+            raise PlanConflict("This plan is not being watched")
+        metadata = await self.adapter.contract_metadata(draft.conid)
+        quote = await self.adapter.get_quote(draft.conid, contract_info=metadata)
+        now = self.now()
+        quality = quote_quality(quote.received_at, quote.market_data_type, quote.bid, quote.ask, now=now)
+        policy = await self.settings()
+        reference = draft.trigger or draft.entry
+        status, distance = "unavailable", None
+        if quality["entry_data_eligible"]:
+            ask = number(quote.ask)
+            distance = reference - ask
+            status = ("past_limit" if ask > draft.entry else "at_entry" if ask >= reference else
+                      "near" if distance <= policy.chase else "waiting")
+        await self.plan(plan_id, plan["revision"])
+        bounds = session_bounds(now)
+        return {"revision": plan["revision"], "status": status, "distance": str(distance) if distance is not None else None,
+                "reference": str(reference), "near_threshold": str(policy.chase), "checked_at": now.isoformat(),
+                "market_data_type": quote.market_data_type, "quote": quality,
+                "regular_hours": bool(bounds and bounds[0] <= now < bounds[1]), "order_submission": False}
+
     async def reconcile(self):
         await self.adapter.flush_storage()
         policies = await self.settings()

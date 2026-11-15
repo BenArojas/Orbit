@@ -1,6 +1,6 @@
 # Orbit plan agent: build spec
 
-Status: approved by the user, including position sharing off by default; Phase 0 and Phase 1 complete and owner-approved (2026-11-13). Phase 2 acceptance remains open for the single-parent partial-fill test (see [evidence](phase-2-progress.md#open-acceptance-evidence)). The owner approved the Phase 3 implementation, native smoke check, and its two follow-up fixes on 2026-11-14. Both fixes now pass browser regression and packaged native verification; Phase 3 is complete. Phase 4 is implemented with fixture and earlier Gateway evidence below; owner acceptance and the final Gateway cold-start recheck remain open. Phase 5 has not begun. Updated 2026-11-14. Inputs: [brief](brief.md),
+Status: approved by the user, including position sharing off by default; Phase 0 and Phase 1 complete and owner-approved (2026-11-13). Phase 2 acceptance remains open for the single-parent partial-fill test (see [evidence](phase-2-progress.md#open-acceptance-evidence)). The owner approved the Phase 3 implementation, native smoke check, and its two follow-up fixes on 2026-11-14. Both fixes now pass browser regression and packaged native verification; Phase 3 is complete. Phase 4 is implemented; on 2026-11-14 the owner authorized moving to Phase 5 with the verification gaps below carried forward. This does not convert the failed Gateway rerun into a pass. Phase 5 drafting/preflight is implemented; submission and phase acceptance remain open. Updated 2026-11-15. Inputs: [brief](brief.md),
 [scenarios](scenarios.md), [decisions](decision.md), and the approved [prototype](mockups/prototype/README.md).
 The prototype is a behavioral and visual reference only. Its JavaScript math, simulated prices, scripted agent text,
 and unverified broker order shapes are not production contracts.
@@ -223,8 +223,9 @@ The Phase 2 single-parent partial-fill evidence remains open independently.
 
 ### Phase 4 Ideas and charts evidence (2026-11-14)
 
-Implemented on `feature/phase-4-ideas-charts` from `9dd18fb`. Owner acceptance is
-pending. Phase 5 has not begun; no broker orders were placed, modified, or
+Implemented on `feature/phase-4-ideas-charts` from `9dd18fb`. The owner subsequently
+authorized the Phase 5 handoff with open verification gaps (see below).
+Phase 5 has not begun; no broker orders were placed, modified, or
 cancelled. All verification writes used temporary SQLite databases; no migration
 was needed. Thesis remains an in-memory note until the later agent/plans phases.
 
@@ -254,6 +255,133 @@ was needed. Thesis remains an in-memory note until the later agent/plans phases.
 - Evidence artifacts for this session are in
   `/private/tmp/orbit-phase4-evidence/` (screenshots and `gateway-responses.json`).
   The Phase 2 single-parent partial-fill experiment remains separate and open.
+
+#### Gateway rerun after owner re-login
+
+The opt-in Ideas browser journey failed after approximately 2.5 minutes
+(`gateway-rerun.log`, exit 1). Startup succeeded and the UI displayed selective
+posture, 6/11 sectors available, and IWM unavailable. Importing NVDA into the
+temporary watchlist displayed `Unresolved: NVDA`; the test then timed out after
+120 seconds waiting for `Chart NVDA`. The underlying resolution failure has
+not been diagnosed. Chart, Compare, theme/width, and playbook checks were not
+reached in this run, so Phase 4 acceptance remains pending.
+
+The preceding probe returned two SPY daily bars, but also reported a positions
+timeout; an earlier probe reported IBKR connectivity error 1100. This is not
+evidence of a fully healthy Gateway connection. The failed journey did not reach
+its final response-export or no-order assertion; `gateway-responses.json` and
+later-stage screenshots remain evidence from the earlier run, not this rerun.
+Failure context is in
+`/private/tmp/orbit-phase3-browser/ideas-Ideas.browser-Ideas--1be2c--edits-and-no-broker-orders/error-context.md`.
+
+#### Owner-approved Phase 5 handoff (2026-11-14)
+
+After the failed rerun, the owner authorized wrapping up Phase 4 and starting
+Phase 5. This is permission to proceed with implementation, not evidence that
+all Phase 4 exit checks passed. The failed run and earlier evidence above remain
+unchanged.
+
+Carry forward:
+
+- Diagnose `Unresolved: NVDA` and repeat the Gateway journey. Closed markets can
+  explain frozen quotes or absent current-session bars, but do not normally
+  prevent contract resolution or historical reads; the root cause is unknown.
+- Packaged Phase 4 WKWebView smoke and actual alert firing remain unchecked.
+- Phase 2 single-parent partial-fill protection evidence remains open. Phase 5
+  must not treat unverified order behavior as proven or enable unsupported paths.
+
+Start Phase 5 with stock plan drafting, immutable revisions, backend sizing,
+and guarded human-only pre-arm/place controls, using the existing fake-broker
+public workflows for verification. Preserve the current quote, paper identity,
+RTH, Gateway-health, revision, and hold gates. Actual paper-order experiments
+require explicit authorization; live trading remains separately gated at Phase 10.
+Phase 5 acceptance must cover scenarios 5–9 against the proven order graph.
+
+### Phase 5 first slice (2026-11-15)
+
+Implemented durable stock/long-option drafts, per-draft Python risk sizing,
+explicit old/new revision acceptance, a persistent watched-plans list, and a
+manual preflight console with quote quality and readable guard blocks.
+The $500 / ($18.90 - $18.05) UI example yields 588 shares / $499.80.
+Watching sends nothing and does not yet provide proximity notifications.
+No broker orders were placed, changed, or cancelled.
+
+Validation: 14 focused engine tests, the Plans browser journey, the foundation
+trusted-hold browser journey, and the agent-bridge test passed. Typecheck and
+production build passed. The browser journey covers both themes at
+1024/1280/1440/1920px, failed saves, failed preflight refreshes, stale revision
+refusal, and persisted watch state. Initial TypeScript issues were corrected.
+The first policy-drift check required canonical architecture updates, supplied
+with this slice. Full suites, packaged smoke, and real Gateway/order acceptance
+were not run.
+
+Still required before completing Phase 5:
+
+- Resolve the Phase 2 single-parent partial-fill evidence before enabling the
+  corresponding real order graph. Arm/place remains visibly disabled, with no
+  submission endpoint. Send-time guards, idempotent submission/recovery, armed
+  guardrail cancellation, and disconnected-order status remain to implement.
+- Shared risk sizing and watch proximity feedback were subsequently implemented
+  in the Sunday continuation below; real-data acceptance remains open.
+- Option selection UX was subsequently implemented in the Sunday continuation;
+  the supported option submission path still needs implementation/verification
+  without implying automated exits.
+- Complete scenarios 5–9 on paper after explicit experiment authorization.
+  Phase 4 native/alert acceptance gaps remain open; the NVDA import fix and
+  successful Sunday Gateway rerun are recorded below.
+
+### Sunday continuation (2026-11-15)
+
+The owner authorized continued work where broker capabilities permit, with
+untested gaps listed for Monday. No actual paper orders were authorized or sent.
+
+Implemented shared Python risk sizing for up to three saved alternatives,
+explicit budget-diff review, and atomic immutable revisions (all accepted
+or none). A concurrent edit during contract reads cannot partially update the
+set. Intraday/Swing/Options alternatives receive a full budget each, not a split.
+Watched cards now report read-only entry proximity every 15 seconds while this
+screen is visible. Missing/frozen/stale quotes stay unavailable, failed refreshes
+hide prior results, and snapshot time/type/RTH limitations are explicit.
+
+The Sunday production-path read probe confirmed one paper account, NVDA and SPY
+resolution, five daily bars for each, and fresh buying-power data. Its initial
+10-second quote deadline expired for both symbols. The adapter's full fallback
+can take 15 seconds, so that first probe alone does not establish quote failure
+over its full supported window. With the full 20-second deadline, both quote
+reads completed but had unknown type/freshness and were ineligible for entries.
+
+Focused validation passed: 15 backend tests, the Plans browser workflow, the
+existing trusted-hold browser workflow, typecheck, and production build.
+The first validation attempt exposed a test-import error and duplicate React
+sibling keys; both were corrected and the second attempt passed.
+Remaining acceptance is tracked in [Monday checklist](monday-acceptance.md).
+
+Subsequent Sunday work reproduced the import failure: `get_conid("NVDA")`
+returned IBKRRequestError 422, while `get_conid("NVDA", sec_type="STK")`
+resolved to 4815747 on the same connection. The stock-only paste import now
+requests only stocks, avoiding qualification of irrelevant non-stock matches.
+The existing public Phase 1 workflow covers an unresolvable non-stock match
+without weakening all-or-nothing stock resolution.
+
+The repaired opt-in Gateway journey **passed** in 58.8 seconds: local NVDA
+import, 752 completed daily chart bars, drawing save/zoom, Compare, playbook
+evaluation, both themes at four widths, the final no-order assertion, and no
+page errors. The run refreshed `gateway-responses.json` and screenshots in
+`/private/tmp/orbit-phase4-evidence/`; its log is
+`gateway-sunday-stock-import.log`. This used the built Ideas sources before the
+later Plans-only option-picker addition, not a packaged native build.
+
+The option picker now selects underlying/expiry/strike/call-or-put through the
+existing read-only options API; owner-entered premium limits are sized by
+Python. Changing a selection clears the previous contract and invalidates
+sizing/review. A fake-broker browser journey exercises both call and put
+selection, premium-risk sizing, and shared risk across all three alternatives.
+Real option-chain/quote/Greeks acceptance remains open.
+
+Final focused backend gate: 24 tests passed (Phase 1 data/import, engine, and
+atomic/watch workflows). The final typecheck, build, Plans browser workflow,
+and trusted-hold browser workflow passed. No real broker order mutation was
+introduced. Full suites and packaged native/alert checks remain deferred.
 
 ## 8. Known risks and non-goals
 

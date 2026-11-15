@@ -11,28 +11,34 @@ class PlanConflict(ValueError):
 
 class PlanStore:
     async def save_engine_plan(self, draft: dict, *, plan_id=None, based_on=None):
-        plan_id = plan_id or str(uuid4())
+        return (await self.save_engine_plans_atomic([(plan_id or str(uuid4()), based_on, draft)]))[0]
+
+    async def save_engine_plans_atomic(self, changes):
+        """Accept all immutable revisions or none, under the existing DB lock."""
         def write():
             conn = self._conn
             try:
                 conn.execute("BEGIN IMMEDIATE")
-                previous = self._fetchone("SELECT revision, payload FROM engine_plans WHERE id=?", (plan_id,))
-                if (previous is None and based_on is not None) or (previous and previous["revision"] != based_on):
-                    raise PlanConflict("The plan changed; review and accept its latest revision")
-                if previous:
-                    original = json.loads(previous["payload"])["draft"]
-                    if any(original.get(key) != draft.get(key) for key in ("conid", "instrument")):
-                        raise PlanConflict("Create a new plan to change its instrument")
-                if previous and self._fetchone("SELECT 1 FROM engine_orders WHERE plan_id=? AND submitted=1", (plan_id,)):
-                    raise PlanConflict("Submitted plans require a validated live-change workflow")
-                revision = previous["revision"] + 1 if previous else 1
-                record = {"id": plan_id, "revision": revision, "draft": draft,
-                          "created_at": datetime.now(timezone.utc).isoformat()}
-                encoded = json.dumps(record, allow_nan=False)
-                conn.execute("INSERT INTO engine_revisions VALUES (?, ?, ?)", (plan_id, revision, encoded))
-                conn.execute("INSERT INTO engine_plans VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, payload=excluded.payload", (plan_id, revision, encoded))
+                records = []
+                for plan_id, based_on, draft in changes:
+                    previous = self._fetchone("SELECT revision, payload FROM engine_plans WHERE id=?", (plan_id,))
+                    if (previous is None and based_on is not None) or (previous and previous["revision"] != based_on):
+                        raise PlanConflict("The plan changed; review and accept its latest revision")
+                    if previous:
+                        original = json.loads(previous["payload"])["draft"]
+                        if any(original.get(key) != draft.get(key) for key in ("conid", "instrument")):
+                            raise PlanConflict("Create a new plan to change its instrument")
+                    if previous and self._fetchone("SELECT 1 FROM engine_orders WHERE plan_id=? AND submitted=1", (plan_id,)):
+                        raise PlanConflict("Submitted plans require a validated live-change workflow")
+                    revision = previous["revision"] + 1 if previous else 1
+                    record = {"id": plan_id, "revision": revision, "draft": draft,
+                              "created_at": datetime.now(timezone.utc).isoformat()}
+                    encoded = json.dumps(record, allow_nan=False)
+                    conn.execute("INSERT INTO engine_revisions VALUES (?, ?, ?)", (plan_id, revision, encoded))
+                    conn.execute("INSERT INTO engine_plans VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, payload=excluded.payload", (plan_id, revision, encoded))
+                    records.append(record)
                 conn.commit()
-                return record
+                return records
             except (sqlite3.Error, ValueError):
                 conn.rollback()
                 raise

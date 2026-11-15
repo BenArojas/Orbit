@@ -71,7 +71,7 @@ async def import_ticker_watchlist(
     unresolved: list[str] = []
     for symbol in symbols:
         try:
-            conid = await ibkr.get_conid(symbol)
+            conid = await ibkr.get_conid(symbol, sec_type="STK")
             info = await ibkr.contract_info(conid)
         except (SymbolNotFoundError, IBKRRequestError):
             unresolved.append(symbol)

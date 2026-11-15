@@ -41,6 +41,7 @@ class FakeIB:
         self.ticker = None
         self.requested_data_types = []
         self.fail_first_snapshot = False
+        self.include_unresolvable_nonstock = False
 
 
     def isConnected(self):
@@ -50,9 +51,14 @@ class FakeIB:
         return ["DU12345"]
 
     async def reqMatchingSymbolsAsync(self, symbol):
-        return [NS(contract=Contract(conId=1, symbol=symbol, secType="STK"))]
+        rows = [NS(contract=Contract(conId=1, symbol=symbol, secType="STK"))]
+        if self.include_unresolvable_nonstock:
+            rows.append(NS(contract=Contract(conId=99, symbol=symbol, secType="IND")))
+        return rows
 
     async def reqContractDetailsAsync(self, contract):
+        if contract.conId == 99:
+            return []
         conid = contract.conId or (3 if contract.right == "P" else 2)
         option = conid in (2, 3)
         return [ContractDetails(
@@ -166,6 +172,9 @@ async def setup(tmp_path, monkeypatch):
 async def test_tws_data_import_and_broker_records_survive_restart_without_cp(tmp_path, monkeypatch):
     db, adapter = await setup(tmp_path, monkeypatch)
     app = application(db, adapter)
+    # A non-stock search match must not break a stock-only paste import when
+    # that unrelated contract cannot be qualified (real NVDA regression).
+    adapter._ib.include_unresolvable_nonstock = True
     headers = {"X-Orbit-Session": "a" * 64}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test", headers=headers) as client:
         # D58: a pasted list resolves every symbol through TWS first; one
@@ -179,6 +188,7 @@ async def test_tws_data_import_and_broker_records_survive_restart_without_cp(tmp
         list_id = created.json()["id"]
         # A duplicate name conflicts; the import is repeatable otherwise.
         assert (await client.post("/watchlist/import-tickers", json={"name": "Ideas", "tickers": ["NVDA"]})).status_code == 409
+        adapter._ib.include_unresolvable_nonstock = False
         await db.execute("INSERT INTO settings (key, value) VALUES ('theme', 'light')")
         await db.execute("INSERT INTO trigger_rules (name, conid) VALUES ('alert', 1)")
         await db.execute("UPDATE trigger_rules SET conid=NULL, watchlist_name='Ideas'")

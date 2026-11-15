@@ -138,11 +138,16 @@ async def test_options_premium_risk_and_small_budget_have_no_brackets(tmp_path):
     db = DatabaseService(str(tmp_path / "options.db"))
     await db.initialize()
     broker = Broker()
-    broker.metadata = {"secType": "OPT", "currency": "USD", "min_tick": .01, "multiplier": "100", "right": "C"}
+    broker.metadata = {"secType": "OPT", "currency": "USD", "min_tick": .01, "multiplier": "100", "right": "C", "expiry": "20261218"}
     broker.quote.bid, broker.quote.ask = 2.48, 2.50
     async with client(PlanEngine(db, broker, now=lambda: NOW)) as api:
         for budget, quantity in (("500", 2), ("100", 0)):
             draft = {"conid": 2, "instrument": "option", "entry": "2.50", "risk_budget": budget}
+            sized = await api.post("/engine/size", json=draft)
+            assert sized.status_code == 200
+            assert sized.json()["sizing"]["quantity"] == quantity
+            assert sized.json()["order_submission"] is False
+            assert sized.json()["expiry"] == "20261218"
             pid = (await api.post("/engine/plans", json=draft)).json()["id"]
             result = (await api.post(f"/engine/plans/{pid}/preview", json={"revision": 1})).json()
             assert result["sizing"]["quantity"] == quantity
@@ -150,6 +155,10 @@ async def test_options_premium_risk_and_small_budget_have_no_brackets(tmp_path):
             assert all(leg["action"] == "BUY" for leg in result["legs"])
         draft["stop"] = "1.00"
         assert (await api.post("/engine/plans", json=draft)).status_code == 422
+        assert (await api.post("/engine/size", json=draft)).status_code == 422
+        draft.pop("stop")
+        broker.metadata["multiplier"] = "10"
+        assert (await api.post("/engine/size", json=draft)).status_code == 422
     await db.close()
 
 
@@ -182,6 +191,14 @@ async def test_unknown_commission_account_binding_and_paper_failure_are_visible(
         response = await api.post(f"/engine/plans/{other}/preview", json={"revision": 1})
         assert response.status_code == 409
         assert response.json()["detail"]["code"] == "not_paper_account"
+        broker.assert_paper_identity = lambda: "DU123456"
+        async def unavailable(*args, **kwargs):
+            raise TimeoutError("fixture timeout")
+        broker.contract_metadata = unavailable
+        assert (await api.post("/engine/size", json=DRAFT)).status_code == 503
+        response = await api.post(f"/engine/plans/{other}/preview", json={"revision": 1})
+        assert response.status_code == 503
+        assert "nothing was sent" in response.json()["detail"]["message"]
     await db.close()
 
 
