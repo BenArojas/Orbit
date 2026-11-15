@@ -27,6 +27,7 @@
  */
 
 import { forwardRef } from "react";
+import { isComposingKey } from "@/lib/keyboard";
 
 /** Format a raw numeric string with thousands separators. Preserves trailing
  *  decimal points and minus signs so the user can type "1234." or "-" without
@@ -81,6 +82,10 @@ const NumericFilterInput = forwardRef<HTMLInputElement, NumericFilterInputProps>
           }
         }}
         onKeyDown={(e) => {
+          if (e.key === "Enter" && isComposingKey(e.nativeEvent)) {
+            onKeyDown?.(e);
+            return;
+          }
           if (e.key === "Enter" && onEnter) {
             e.preventDefault();
             onEnter();

@@ -13,6 +13,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { parallaxApi } from "@/modules/parallax/api";
+import { isComposingKey } from "@/lib/keyboard";
 import {
   useCreateWatchlist,
   useDeleteWatchlist,
@@ -147,7 +148,7 @@ export default function WatchlistTab({ activeConid, activeSymbol }: WatchlistTab
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") submitCreate();
+              if (e.key === "Enter" && !isComposingKey(e.nativeEvent)) submitCreate();
               if (e.key === "Escape") {
                 setCreating(false);
                 setNewName("");

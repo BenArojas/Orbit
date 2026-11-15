@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { parallaxApi, type RSLeader, type RSRating, type SearchResult, type WatchlistInfo } from "@/modules/parallax/api";
+import { isComposingKey } from "@/lib/keyboard";
 import { useIbkrReady } from "@/context/GatewayContext";
 import { useLiveQuotes } from "@/hooks/useLiveQuotes";
 import { useRSRatings } from "@/hooks/useRSRatings";
@@ -377,7 +378,7 @@ function Watchlists({ lists, isAuthenticated, sessionEpoch, listsReady }: { list
         <summary className="parallax-press cursor-pointer list-none rounded border border-[var(--border-1)] px-2.5 py-1.5 text-xs font-medium">Add stock</summary>
         <div className="absolute left-0 top-full z-30 mt-1 w-[min(26rem,calc(100vw-2rem))] rounded-md border border-[var(--border-1)] bg-[var(--surface-1)] p-3 shadow-md">
           <div className="flex gap-2">
-            <input aria-label="Search stocks to add" className="min-w-0 flex-1 rounded border border-[var(--border-1)] bg-[var(--surface-1)] px-2 py-1.5 text-xs" value={search} onChange={(event) => { searchRequest.current += 1; searchController.current?.abort(); setSearch(event.target.value); setSearchResults([]); setSearchState("idle"); }} onKeyDown={(event) => { if (event.key === "Enter") void doSearch(); }} placeholder="Search a stock" />
+            <input aria-label="Search stocks to add" className="min-w-0 flex-1 rounded border border-[var(--border-1)] bg-[var(--surface-1)] px-2 py-1.5 text-xs" value={search} onChange={(event) => { searchRequest.current += 1; searchController.current?.abort(); setSearch(event.target.value); setSearchResults([]); setSearchState("idle"); }} onKeyDown={(event) => { if (event.key === "Enter" && !isComposingKey(event.nativeEvent)) void doSearch(); }} placeholder="Search a stock" />
             <button className="parallax-press rounded border border-[var(--border-1)] px-3 text-xs disabled:opacity-50" disabled={!isAuthenticated || searchState === "loading"} onClick={() => void doSearch()}>{searchState === "loading" ? "Searching…" : "Search"}</button>
           </div>
           {searchState === "loading" && <p role="status" className="mt-2 text-xs text-[var(--text-3)]">Searching IBKR stocks…</p>}

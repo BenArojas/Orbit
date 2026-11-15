@@ -18,6 +18,7 @@ import { useState, useEffect } from "react";
 
 import { FIB_GLOSSARY } from "./glossary";
 import type { FibFactorName } from "@/modules/parallax/api";
+import { isComposingKey } from "@/lib/keyboard";
 
 interface FibCriterionRowProps {
   factor: FibFactorName;
@@ -111,7 +112,7 @@ export default function FibCriterionRow({
           onChange={(e) => setDraft(e.target.value)}
           onBlur={commitDraft}
           onKeyDown={(e) => {
-            if (e.key === "Enter") commitDraft();
+            if (e.key === "Enter" && !isComposingKey(e.nativeEvent)) commitDraft();
           }}
           data-testid={`fib-weight-input-${factor}`}
           aria-label={`Weight for ${entry.label}`}

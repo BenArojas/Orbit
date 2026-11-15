@@ -2,6 +2,7 @@ import { useEffect, useState, type KeyboardEvent } from "react";
 import { X } from "lucide-react";
 import type { Timeframe } from "@/store/chart";
 import type { Layout } from "@/store/compare";
+import { isComposingKey } from "@/lib/keyboard";
 
 const TIMEFRAMES: Timeframe[] = ["1m", "5m", "15m", "30m", "1h", "4h", "1D", "1W", "1M"];
 
@@ -59,7 +60,7 @@ export default function PaneToolbar({
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") submit();
+    if (e.key === "Enter" && !isComposingKey(e.nativeEvent)) submit();
     if (e.key === "Escape") setRefInput(refSymbol);
   };
 

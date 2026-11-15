@@ -22,6 +22,11 @@ This is the canonical guide for Orbit's React/Tauri frontend.
 
 ## State and UI
 
+- Desktop builds use the platform WebView: WebKit on macOS and WebView2 on
+  Windows. The bundle sets macOS 12 as its minimum and installs WebView2 using
+  the download bootstrapper. No minimum WebView/browser feature baseline is
+  currently specified; retain compatibility fallbacks for newer web APIs until
+  the supported runtime versions are explicitly decided.
 - TanStack Query owns server state and request caching.
 - Zustand owns shared client/UI state; `useState` owns local component state.
 - WebSocket subscriptions stay behind hooks rather than individual components.

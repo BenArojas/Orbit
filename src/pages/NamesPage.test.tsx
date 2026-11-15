@@ -168,6 +168,12 @@ describe("NamesPage", () => {
 
     fireEvent.click(screen.getByText("Add stock"));
     fireEvent.change(screen.getByRole("textbox", { name: "Search stocks to add" }), { target: { value: "ADDED" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Search stocks to add" }), { key: "Enter", isComposing: true });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Search stocks to add" }), { key: "Enter", keyCode: 229 });
+    expect(api.search).not.toHaveBeenCalled();
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Search stocks to add" }), { key: "Enter", keyCode: 13 });
+    expect(api.search).toHaveBeenCalledTimes(1);
+    await screen.findByText("ADDED · Added Co");
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     expect(await screen.findByText("ADDED · Added Co")).toBeInTheDocument();
     expect(api.watchlistAddInstrument).not.toHaveBeenCalled();

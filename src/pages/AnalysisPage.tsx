@@ -27,6 +27,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useChartStore, type Timeframe, type IndicatorId } from "@/store";
 import { useDrawingsStore } from "@/store/drawings";
 import { parallaxApi } from "@/modules/parallax/api";
+import { isComposingKey } from "@/lib/keyboard";
 import { toast } from "sonner";
 import { ChartContainer, SubChartPanel, AtrBadge, DrawingToolbar, SUB_CHART_BACKEND_NAMES, type SubChartType } from "@/components/charts";
 import { useChartData } from "@/hooks/useChartData";
@@ -325,7 +326,7 @@ export default function AnalysisPage() {
     : "Back";
 
   const handleSymbolKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") {
+    if (e.key === "Enter" && !isComposingKey(e.nativeEvent)) {
       resolveSymbol();
     }
   };
