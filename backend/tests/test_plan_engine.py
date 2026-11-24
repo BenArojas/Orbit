@@ -66,7 +66,9 @@ async def test_plan_revision_reconciliation_and_guardrails_survive_restart(tmp_p
         assert preview["eligible"] is True, preview
         assert preview["sizing"]["quantity"] == 588
         assert preview["sizing"]["planned_risk"] == "499.80"
-        assert preview["capabilities"]["order_submission"] is False
+        assert preview["capabilities"]["order_submission"] is True
+        assert preview["capabilities"]["paper_only"] is True
+        assert preview["capabilities"]["option_brackets"] is False
         assert preview["legs"][0]["order_type"] == "STP LMT"
         assert preview["legs"][0]["limit"] == "18.90"
         assert preview["legs"][-1]["tif"] == "GTC"

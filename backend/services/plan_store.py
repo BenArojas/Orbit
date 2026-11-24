@@ -10,11 +10,13 @@ class PlanConflict(ValueError):
 
 
 class PlanStore:
-    async def save_engine_plan(self, draft: dict, *, plan_id=None, based_on=None):
-        return (await self.save_engine_plans_atomic([(plan_id or str(uuid4()), based_on, draft)]))[0]
+    async def save_engine_plan(self, draft: dict, *, plan_id=None, based_on=None, now=None):
+        return (await self.save_engine_plans_atomic([(plan_id or str(uuid4()), based_on, draft)], now=now))[0]
 
-    async def save_engine_plans_atomic(self, changes):
+    async def save_engine_plans_atomic(self, changes, *, now=None):
         """Accept all immutable revisions or none, under the existing DB lock."""
+        timestamp = (now or datetime.now(timezone.utc)).isoformat()
+
         def write():
             conn = self._conn
             try:
@@ -32,7 +34,7 @@ class PlanStore:
                         raise PlanConflict("Submitted plans require a validated live-change workflow")
                     revision = previous["revision"] + 1 if previous else 1
                     record = {"id": plan_id, "revision": revision, "draft": draft,
-                              "created_at": datetime.now(timezone.utc).isoformat()}
+                              "created_at": timestamp}
                     encoded = json.dumps(record, allow_nan=False)
                     conn.execute("INSERT INTO engine_revisions VALUES (?, ?, ?)", (plan_id, revision, encoded))
                     conn.execute("INSERT INTO engine_plans VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, payload=excluded.payload", (plan_id, revision, encoded))
@@ -81,6 +83,119 @@ class PlanStore:
 
     async def engine_order_refs(self):
         return await self._run_read(lambda: self._fetchall("SELECT engine_orders.*, account_hash FROM engine_orders JOIN engine_bindings USING(plan_id)"))
+
+    async def engine_plan_orders(self, plan_id):
+        return await self._run_read(lambda: self._fetchall(
+            "SELECT order_ref, plan_id, revision, payload, submitted FROM engine_orders WHERE plan_id=? ORDER BY order_ref",
+            (plan_id,),
+        ))
+
+    async def engine_plan_events(self, plan_id):
+        rows = await self._run_read(lambda: self._fetchall(
+            "SELECT event_id, plan_id, kind, payload FROM engine_events WHERE plan_id=? ORDER BY rowid",
+            (plan_id,),
+        ))
+        return [{**row, "payload": json.loads(row["payload"])} for row in rows]
+
+    async def claim_engine_submission(self, plan_id, revision, legs, account_hash, idempotency_key):
+        """Durably reserve submission before touching IBKR so retries/crashes cannot duplicate orders."""
+        event_id = f"submit:{plan_id}:{revision}:{idempotency_key}"
+
+        def write():
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                current = self._fetchone("SELECT revision FROM engine_plans WHERE id=?", (plan_id,))
+                if not current or current["revision"] != revision:
+                    raise PlanConflict("Stale plan revision")
+                binding = self._fetchone("SELECT account_hash FROM engine_bindings WHERE plan_id=?", (plan_id,))
+                if binding and binding["account_hash"] != account_hash:
+                    raise PlanConflict("Plan belongs to a different paper account")
+                existing_same = self._fetchone("SELECT payload FROM engine_events WHERE event_id=?", (event_id,))
+                if existing_same:
+                    self._conn.commit()
+                    return {"action": "existing", "event_id": event_id, "event": json.loads(existing_same["payload"])}
+                prior_events = self._fetchall(
+                    "SELECT payload FROM engine_events WHERE plan_id=? AND kind='submission'",
+                    (plan_id,),
+                )
+                for row in prior_events:
+                    status = json.loads(row["payload"]).get("status")
+                    if status in {"in_flight", "submitted", "interrupted", "reconciled_submitted"}:
+                        raise PlanConflict("This plan already has a broker submission; reconcile its status or create a new plan")
+                if self._fetchone("SELECT 1 FROM engine_orders WHERE plan_id=? AND submitted=1", (plan_id,)):
+                    raise PlanConflict("This plan already has submitted broker orders; reconcile its status")
+                self._conn.execute("INSERT OR IGNORE INTO engine_bindings VALUES (?, ?)", (plan_id, account_hash))
+                for leg in legs:
+                    previous = self._fetchone("SELECT payload FROM engine_orders WHERE order_ref=?", (leg["order_ref"],))
+                    if previous and json.loads(previous["payload"]) != leg:
+                        raise PlanConflict("Order package changed; accept a new plan revision")
+                    self._conn.execute(
+                        "INSERT INTO engine_orders VALUES (?, ?, ?, ?, 1) "
+                        "ON CONFLICT(order_ref) DO UPDATE SET submitted=1",
+                        (leg["order_ref"], plan_id, revision, json.dumps(leg, allow_nan=False)),
+                    )
+                payload = {
+                    "status": "in_flight",
+                    "revision": revision,
+                    "idempotency_key": idempotency_key,
+                    "order_refs": [leg["order_ref"] for leg in legs],
+                    "legs": legs,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                }
+                self._conn.execute(
+                    "INSERT INTO engine_events VALUES (?, ?, ?, ?)",
+                    (event_id, plan_id, "submission", json.dumps(payload, allow_nan=False)),
+                )
+                self._conn.commit()
+                return {"action": "claimed", "event_id": event_id, "event": payload}
+            except (sqlite3.Error, ValueError):
+                self._conn.rollback()
+                raise
+
+        return await self._run_write(write)
+
+    async def finalize_engine_submission(self, event_id, plan_id, revision, status, update, *, release_orders=False):
+        def write():
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                row = self._fetchone("SELECT payload FROM engine_events WHERE event_id=?", (event_id,))
+                if row is None:
+                    raise KeyError("Submission event not found")
+                payload = {**json.loads(row["payload"]), **update, "status": status,
+                           "updated_at": datetime.now(timezone.utc).isoformat()}
+                self._conn.execute(
+                    "UPDATE engine_events SET payload=? WHERE event_id=?",
+                    (json.dumps(payload, allow_nan=False), event_id),
+                )
+                if release_orders:
+                    self._conn.execute(
+                        "UPDATE engine_orders SET submitted=0 WHERE plan_id=? AND revision=?",
+                        (plan_id, revision),
+                    )
+                self._conn.commit()
+                return payload
+            except (sqlite3.Error, KeyError, ValueError):
+                self._conn.rollback()
+                raise
+
+        return await self._run_write(write)
+
+    async def record_engine_event(self, event_id, plan_id, kind, payload):
+        encoded = json.dumps(payload, allow_nan=False)
+
+        def write():
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO engine_events VALUES (?, ?, ?, ?)",
+                    (event_id, plan_id, kind, encoded),
+                )
+                self._conn.commit()
+            except sqlite3.Error:
+                self._conn.rollback()
+                raise
+
+        await self._run_write(write)
 
     async def record_engine_reconciliation(self, states, cooldown_until, open_refs=()):
         def write():

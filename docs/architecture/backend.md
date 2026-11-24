@@ -65,8 +65,9 @@ constants win when this document becomes stale.
   overrides in settings win (D57) and metadata reports `sector_etf_source`.
 - Quotes carry market-data type, UTC receipt time, age, freshness, and
   `entry_data_eligible`. Receipt time is not an exchange trade timestamp.
-  Paper entry and place-override routes independently require a fresh live
-  bid/ask; missing, future-dated, stale, delayed, or frozen data is refused.
+  Paper entry and place-override routes independently require a fresh live or
+  streaming-delayed bid/ask with a visible feed label (D54); frozen, stale,
+  future-dated, unknown, or invalid data is refused.
   The existing `/ws` interface is bridged to TWS streams with resubscription.
 - TWS history uses regular hours and broker-native daily/weekly bars. Coverage
   reports the requested duration, returned span/count, and ATH as unknown until
@@ -193,6 +194,34 @@ actually run.
   stale, or unknown quotes return unavailable, never a fabricated distance.
   This read is not preflight or order authorization.
 - Preview transport failures return a visible 503. Preview remains a snapshot,
-  not permission to trade. There is still no submission endpoint.
-- Single-parent partial-fill protection evidence remains open. No real broker
-  mutation path is enabled by this slice; Phase 5 acceptance is incomplete.
+  not permission to trade.
+
+## Phase 5 submission and recovery
+
+- `POST /engine/plans/{id}/submit` requires an exact accepted plan revision and
+  reruns fresh send-time guardrails (paper port + single `DU` account identity,
+  account binding, fresh D54 bid/ask quote, spread/chase/risk limits, fresh
+  buying power, RTH calendar, daily realized loss, and persisted cooldown)
+  before transmitting any order.
+- `PlanStore.claim_engine_submission` persists durable SQLite submission claims
+  and lifecycle events before broker transmission. Retries and post-interruption
+  reconnects reconcile against broker open orders/executions by stable
+  `orderRef` so duplicate orders are never submitted.
+- `TwsBrokerAdapter.submit_engine_package` transmits parent-linked stock
+  brackets without explicit `ocaGroup`/`ocaType` fields (staging parent and
+  children with `transmit=False`, then transmitting the final child of that
+  parent) and sets `outsideRth=False`. Supported options are restricted to long
+  single-leg calls/puts with no attached brackets, automatic stops, or
+  automatic take-profit orders.
+- `POST /engine/plans/{id}/cancel-entry` calls
+  `TwsBrokerAdapter.cancel_engine_order` and is classified as risk-reducing, so
+  it remains available even while trading guardrails lock new risk.
+- `GET /engine/plans/{id}/order-status` returns broker-reconciled status and
+  truthfully surfaces `disconnected_at_broker`, `interrupted`, and
+  `guardrail_canceled` states rather than fabricating live sync when Gateway is
+  offline.
+- `POST /engine/guardrails/check-armed` evaluates armed entries against current
+  guardrails and cancels armed entries when a guardrail breach occurs.
+- Single-parent partial-fill protection evidence (`parent-partial`) and real
+  paper-account acceptance for Scenarios 5–9 remain open. Live trading remains
+  separately gated until Phase 10 approval.

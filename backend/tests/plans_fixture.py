@@ -1,12 +1,16 @@
-"""Isolated Plans browser fixture; no real broker transport or order methods."""
+"""Isolated Plans browser fixture; fake paper broker only, no real IBKR transport."""
 import json
 import socket
 import sys
 from pathlib import Path
 
+from fastapi import Body
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ideas_fixture import fixture_app
-from test_plan_engine import Broker, NOW
+from test_plan_engine import NOW
+from test_phase5_submission import PaperOrderBroker
+from models.tws_execution_assistant import QuoteSnapshot
 from routers.plan_engine import engine
 from services.plan_engine import PlanEngine
 from deps import get_db
@@ -14,12 +18,17 @@ from deps import require_ibkr_auth
 from routers import options
 
 
-class PlansBroker(Broker):
+class PlansBroker(PaperOrderBroker):
     async def contract_metadata(self, conid):
         if conid in (2, 3):
             return {"secType": "OPT", "currency": "USD", "min_tick": .01, "multiplier": "100",
                     "right": "C" if conid == 2 else "P", "expiry": "20261218", "strike": 20, "symbol": "NVDA"}
         return {**await super().contract_metadata(conid), "symbol": "NVDA"}
+
+    async def get_quote(self, conid, *args, **kwargs):
+        if conid in (2, 3):
+            return QuoteSnapshot(bid=2.48, ask=2.50, received_at=NOW, market_data_type="live")
+        return self.quote
 
 
 class OptionData:
@@ -43,6 +52,15 @@ def app(path):
     application.dependency_overrides[engine] = lambda: PlanEngine(db, broker, now=lambda: NOW)
     application.include_router(options.router)
     application.dependency_overrides[require_ibkr_auth] = lambda: OptionData()
+
+    @application.post("/fixture/broker")
+    async def control_broker(payload: dict = Body(default={})):
+        if "connected" in payload:
+            broker.connected = bool(payload["connected"])
+        if "interrupt_mode" in payload:
+            broker.interrupt_mode = payload["interrupt_mode"]
+        return {"connected": broker.connected, "placed_count": len(broker.placed_batches), "canceled_count": len(broker.canceled_orders)}
+
     return application
 
 

@@ -123,11 +123,12 @@ Use `docs/testing.md` before adding or reading tests.
   `ORBIT_IDEAS_GATEWAY=1` mode instead uses paper Gateway reads and an isolated
   copy of the public RS cache. Both modes close their bounded servers and DBs.
 
-## Phase 5 drafting slice
+## Phase 5 Plans and submission
 
-- Plans now uses the authenticated engine API for durable drafts, watched plans,
-  accepted immutable revisions, and preflight snapshots. Live retains the
-  foundation test workspace; its browser test still exercises trusted holds.
+- Plans uses the authenticated engine API for durable drafts, watched plans,
+  accepted immutable revisions, preflight snapshots, human-confirmed paper
+  submission, armed-order cancellation, and broker order status. Live retains
+  the foundation test workspace; its browser test still exercises trusted holds.
 - Draft editing shows an old/new diff before acceptance. The per-draft risk
   slider requests Python sizing after a debounce; the UI never calculates size.
   Stock contracts resolve from a ticker. Options reuse the existing read-only
@@ -147,12 +148,23 @@ Use `docs/testing.md` before adding or reading tests.
 - Preflight reports quote type/time and plain-language blocks. A failed refresh
   removes the previous result. Revision changes remount the console, discarding
   the old preview. Failed saves keep the editor open without pretending success.
-- Arm/place stays disabled with the unresolved broker-evidence reason. These
-  controls, draft editors, and saved plan cards are hidden from the agent.
-  No human hold is wired to broker submission yet.
+- Submission wires the trusted 400 ms `RiskAddingButton` hold to
+  `POST /engine/plans/{id}/submit` for the exact accepted revision. The hold
+  invalidates on revision, preflight, or quote changes. Supported long
+  single-leg options submit without brackets and display explicit manual-exit
+  labeling.
+- `OrderStatus.tsx` renders broker-reconciled order status from
+  `GET /engine/plans/{id}/order-status`, including truthful
+  `disconnected_at_broker`, `interrupted`, and `guardrail_canceled` states.
+  Armed entries expose a one-click `RiskReducingButton` wired to
+  `POST /engine/plans/{id}/cancel-entry` (available even when guardrails lock
+  new risk). Order controls, draft editors, and saved plan cards remain hidden
+  from the agent (`data-agent-hidden`).
 - `Plans.browser.spec.ts` uses `backend/tests/plans_fixture.py`, the production
-  engine/router, a temporary database, and a fake broker with no order methods.
-  It covers sizing, revisions, persistence on reload, chase refusal, save and
-  preflight failures, shared stock/option sizing, and both themes at four widths.
-  A public API workflow additionally verifies atomic rollback on an overlapping
-  edit and unavailable/frozen/stale watch data. No Gateway is contacted.
+  engine/router, a temporary database, and a fake broker with stateful order
+  lifecycle simulation. It covers sizing, revisions, persistence on reload,
+  chase refusal, save and preflight failures, shared stock/option sizing,
+  trusted 400 ms submission, idempotent retry/interruption recovery, one-click
+  armed cancel, guardrail auto-cancellation, truthful disconnected status, long
+  single-leg option submission without brackets, and both themes at four widths.
+  No real Gateway is contacted.

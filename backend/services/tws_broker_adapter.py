@@ -7,11 +7,12 @@ import logging
 import math
 import re
 from datetime import date as date_, datetime, timezone
+from zoneinfo import ZoneInfo
 
 from typing import TYPE_CHECKING, Literal
 
 from fastapi import WebSocket
-from ib_async import IB, Contract, Fill, Order, PnL, PnLSingle, PriceCondition, Trade
+from ib_async import IB, Contract, Fill, Order, PnL, PnLSingle, PriceCondition, TimeCondition, Trade
 from starlette.websockets import WebSocketState
 
 from models.broker_session import BrokerSessionMode
@@ -74,6 +75,14 @@ class TwsAdvancedRejectError(Exception):
     def __init__(self, reject: TwsAdvancedReject) -> None:
         super().__init__(reject.reason)
         self.reject = reject
+
+
+class EngineSubmissionInterruptedError(IBKRConnectionError):
+    """Raised when a Phase 5 engine submission fails after at least one broker call."""
+
+    def __init__(self, message: str, *, sent_refs: list[str]) -> None:
+        super().__init__(message)
+        self.sent_refs = sent_refs
 
 
 def _advanced_reject_from_raw(order_id: int | None, raw: str) -> TwsAdvancedReject:
@@ -1598,6 +1607,131 @@ class TwsBrokerAdapter:
             return None
         return head if head.tzinfo is not None else head.replace(tzinfo=timezone.utc)
 
+
+    async def refresh_open_orders(self) -> None:
+        self._require_data_connection()
+        await self._await_data(self._ib.reqOpenOrdersAsync())
+
+    async def submit_engine_package(
+        self, *, conid: int, metadata: dict, legs: list[dict],
+    ) -> list[dict]:
+        """Submit a Phase 5 paper engine package (parent-linked stock brackets or single-leg long option)."""
+        self._ensure_order_mutation_allowed(mode="paper")
+        account = self.assert_paper_identity()
+        if not legs:
+            raise TwsPlaceOrderGuardError("empty_order_package")
+
+        sec_type = metadata.get("secType")
+        if sec_type not in {"STK", "OPT"} or metadata.get("currency") != "USD":
+            raise TwsPlaceOrderGuardError("unsupported_instrument")
+        if sec_type == "OPT":
+            if (
+                len(legs) != 1
+                or legs[0].get("action") != "BUY"
+                or legs[0].get("order_type") != "LMT"
+                or legs[0].get("parent_role") is not None
+                or legs[0].get("time_condition") is not None
+            ):
+                raise TwsPlaceOrderGuardError("option_brackets_unsupported")
+            contract = Contract(
+                conId=conid,
+                symbol=str(metadata.get("symbol") or ""),
+                secType="OPT",
+                exchange="SMART",
+                currency="USD",
+                lastTradeDateOrContractMonth=str(metadata.get("expiry") or ""),
+                strike=float(metadata["strike"]),
+                right=str(metadata.get("right") or ""),
+                multiplier=str(metadata.get("multiplier") or "100"),
+            )
+        else:
+            contract = Contract(
+                conId=conid,
+                symbol=str(metadata.get("symbol") or ""),
+                secType="STK",
+                exchange="SMART",
+                currency="USD",
+            )
+
+        order_ids = [self._ib.client.getReqId() for _ in legs]
+        order_id_by_role = {leg["role"]: order_ids[i] for i, leg in enumerate(legs)}
+        eastern = ZoneInfo("America/New_York")
+        trades: list[tuple[dict, Trade]] = []
+        sent_refs: list[str] = []
+
+        for i, leg in enumerate(legs):
+            order = Order(
+                account=account,
+                orderId=order_ids[i],
+                action=leg["action"],
+                orderType=leg["order_type"],
+                totalQuantity=leg["quantity"],
+                tif=leg["tif"],
+                transmit=bool(leg["transmit"]),
+                outsideRth=False,
+                orderRef=leg["order_ref"],
+                ocaGroup="",
+                ocaType=0,
+            )
+            if leg.get("limit") is not None:
+                order.lmtPrice = float(leg["limit"])
+            elif leg["order_type"] == "LMT" and leg.get("price") is not None:
+                order.lmtPrice = float(leg["price"])
+            if leg.get("trigger") is not None:
+                order.auxPrice = float(leg["trigger"])
+            elif leg["order_type"] == "STP" and leg.get("price") is not None:
+                order.auxPrice = float(leg["price"])
+            if leg.get("tif") == "GTD" and leg.get("expires_at"):
+                expires = datetime.fromisoformat(leg["expires_at"]).astimezone(eastern)
+                order.goodTillDate = expires.strftime("%Y%m%d %H:%M:%S US/Eastern")
+            if leg.get("parent_role") is not None:
+                order.parentId = order_id_by_role[leg["parent_role"]]
+            if leg.get("time_condition"):
+                order.conditions = [TimeCondition(isMore=True, time=leg["time_condition"])]
+
+            try:
+                trade = self._ib.placeOrder(contract, order)
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise EngineSubmissionInterruptedError(
+                    "Broker submission was interrupted. Reconnect and reconcile before retrying.",
+                    sent_refs=[*sent_refs, leg["order_ref"]],
+                ) from exc
+            sent_refs.append(leg["order_ref"])
+            trades.append((leg, trade))
+
+        for _, trade in trades:
+            if getattr(trade, "advancedError", ""):
+                raise EngineSubmissionInterruptedError(
+                    f"Broker returned an advanced reject after submission: {trade.advancedError}",
+                    sent_refs=sent_refs,
+                )
+
+        return [
+            {
+                "role": leg["role"],
+                "order_ref": leg["order_ref"],
+                "order_id": trade.order.orderId,
+                "status": trade.orderStatus.status or "sent_to_tws",
+            }
+            for leg, trade in trades
+        ]
+
+    def cancel_engine_order(self, order_id: int, *, expected_order_ref: str) -> dict:
+        """Risk-reducing cancel for an unfilled Orbit entry leg; allowed while trading is locked."""
+        self._ensure_order_mutation_allowed(mode="paper", reducing=True)
+        trade = self._open_trade_by_order_id(order_id)
+        if trade is None:
+            raise TwsPlaceOrderGuardError("order_not_found")
+        if trade.order.account and trade.order.account != self.assert_paper_identity():
+            raise TwsPlaceOrderGuardError("not_paper_account")
+        if trade.order.orderRef != expected_order_ref:
+            raise TwsPlaceOrderGuardError("order_ref_mismatch")
+        self._ib.cancelOrder(trade.order)
+        return {
+            "order_id": order_id,
+            "order_ref": expected_order_ref,
+            "status": trade.orderStatus.status or "cancel_requested",
+        }
 
     def cancel_order(self, order_id: int, *, mode: str = "paper", live_policy: object | None = None) -> TwsOrderActionResult:
         # A generic cancel may remove protection. Phase 2 will classify it by

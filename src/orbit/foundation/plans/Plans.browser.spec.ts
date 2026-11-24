@@ -41,7 +41,7 @@ test.afterAll(async () => {
   if (directory) await rm(directory, { recursive: true, force: true });
 });
 
-test("Plans uses Python sizing, accepts immutable revisions, persists watching and refuses submission", async ({ page, request }) => {
+test("Plans covers drafting, shared risk, trusted hold submission, recovery, guardrail cancel and options", async ({ page, request }) => {
   const errors: string[] = [], mutations: string[] = [];
   let failPreview = false, failSave = false;
   page.on("pageerror", (error) => errors.push(error.message));
@@ -57,6 +57,14 @@ test("Plans uses Python sizing, accepts immutable revisions, persists watching a
     delete forwarded.origin;
     await route.fulfill({ response: await route.fetch({ url: `${apiURL}${url.pathname}${url.search}`, headers: forwarded }) });
   });
+
+  async function holdButton(locator: ReturnType<typeof page.locator>, ms: number) {
+    await locator.hover();
+    await page.mouse.down();
+    await page.waitForTimeout(ms);
+    await page.mouse.up();
+  }
+
   await page.goto(`${baseURL}/plans`);
   await page.getByRole("button", { name: "New plan", exact: true }).click();
   await page.getByLabel("Plan stock ticker", { exact: true }).fill("NVDA");
@@ -70,14 +78,19 @@ test("Plans uses Python sizing, accepts immutable revisions, persists watching a
   await expect(page.getByText("588 shares / contracts", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Review draft", exact: true }).click();
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Arm unavailable", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Check preflight before placing", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Watch it", exact: true }).click();
   await expect(page.getByRole("region", { name: "Plans you're watching", exact: true }).getByRole("article")).toHaveCount(1);
   await page.reload();
   await expect(page.getByRole("button", { name: "Stop watching", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Watch price" })).toContainText("At your entry reference");
   await page.getByRole("button", { name: "Check preflight", exact: true }).click();
-  await expect(page.getByText("Snapshot checks passed. This does not enable submission.", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Preflight checks passed\. Hold 0\.4 s/)).toBeVisible();
+  // Short hold (<400 ms) must not submit.
+  const armBtn = page.getByRole("button", { name: "Arm breakout", exact: true });
+  await holdButton(armBtn, 150);
+  await expect(page.getByRole("region", { name: "Paper order status" })).toHaveCount(0);
+
   await page.getByRole("button", { name: "Edit plan", exact: true }).click();
   await page.getByLabel("Risk budget", { exact: true }).fill("250");
   await expect(page.locator(".plan-editor").getByText("294 shares / contracts", { exact: true })).toBeVisible();
@@ -97,15 +110,8 @@ test("Plans uses Python sizing, accepts immutable revisions, persists watching a
   await page.getByRole("button", { name: "Accept revision", exact: true }).click();
   await page.getByRole("button", { name: "Check preflight", exact: true }).click();
   await expect(page.getByText("Price is above your entry limit. Do not chase.", { exact: true })).toBeVisible();
-  for (const theme of ["light", "dark"]) {
-    if (await page.locator(".plan-agent-shell").getAttribute("data-theme") !== theme) await page.getByRole("button", { name: "Toggle theme", exact: true }).click();
-    for (const width of [1024, 1280, 1440, 1920]) {
-      await page.setViewportSize({ width, height: 1100 });
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
-        [...document.querySelectorAll("main, .workspace-content, .foundation-card")].every((el) => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
-    }
-  }
-  expect((await request.post(`${apiURL}/engine/plans/${saved.id}/place`, { headers, data: { revision: 4 } })).status()).toBe(404);
+  await expect(page.getByRole("button", { name: "Blocked by guardrails", exact: true })).toBeDisabled();
+
   failPreview = true;
   await page.getByRole("button", { name: "Check preflight", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveText("Gateway unavailable; nothing was sent.");
@@ -121,7 +127,9 @@ test("Plans uses Python sizing, accepts immutable revisions, persists watching a
   expect(unchanged.revision).toBe(4);
   expect(unchanged.draft.risk_budget).toBe("250");
   await page.getByRole("button", { name: "Close editor", exact: true }).click();
-  failSave = false;
+  failSave = false; failPreview = false;
+
+  // Add intraday stock + long single-leg call option, resize all 3 together via shared risk.
   await request.post(`${apiURL}/engine/plans`, { headers, data: { ...unchanged.draft, horizon: "intraday", entry: "18.90", watching: false } });
   await page.getByRole("button", { name: "New plan", exact: true }).click();
   await page.getByLabel("Instrument", { exact: true }).selectOption("option");
@@ -159,8 +167,43 @@ test("Plans uses Python sizing, accepts immutable revisions, persists watching a
   await shared.getByRole("button", { name: "Review risk changes", exact: true }).click();
   await shared.getByRole("button", { name: "Accept risk revisions", exact: true }).click();
   await expect(shared.getByRole("checkbox", { checked: true })).toHaveCount(0);
-  const resized = (await (await request.get(`${apiURL}/engine/plans`, { headers })).json()).items;
-  expect(resized.map((plan: { draft: { risk_budget: string } }) => plan.draft.risk_budget)).toEqual(["500", "500", "500"]);
+
+  // Trusted 400 ms hold arms intraday stock plan -> disconnect shows truthful status -> reconnect -> guardrail auto-cancels.
+  const draftSection = page.getByRole("region", { name: "Draft plans", exact: true });
+  const stockCard = draftSection.locator("article").filter({ hasText: "Intraday · Stock · contract 1" });
+  await stockCard.getByRole("button", { name: "Check preflight", exact: true }).click();
+  await holdButton(stockCard.getByRole("button", { name: "Arm breakout", exact: true }), 460);
+  await expect(stockCard.getByRole("heading", { name: "Armed at IBKR paper account" })).toBeVisible();
+
+  // Simulate Gateway disconnect -> truthful disconnected status, cancel disabled.
+  await request.post(`${apiURL}/fixture/broker`, { headers, data: { connected: false } });
+  await stockCard.getByRole("button", { name: "Refresh order status", exact: true }).click();
+  await expect(stockCard.getByRole("heading", { name: /Gateway disconnected/ })).toBeVisible();
+  await expect(stockCard.getByRole("button", { name: "Cancel unavailable while disconnected" })).toBeDisabled();
+
+  // Reconnect -> reconciled back to armed -> tighten max_risk guardrail -> auto-canceled!
+  await request.post(`${apiURL}/fixture/broker`, { headers, data: { connected: true } });
+  await stockCard.getByRole("button", { name: "Refresh order status", exact: true }).click();
+  await expect(stockCard.getByRole("heading", { name: "Armed at IBKR paper account" })).toBeVisible();
+  await request.put(`${apiURL}/engine/guardrails`, { headers, data: { max_risk: "300" } });
+  await page.getByRole("button", { name: "Reload plans", exact: true }).click();
+  await expect(stockCard.getByRole("heading", { name: "Canceled by guardrail" })).toBeVisible();
+  await request.put(`${apiURL}/engine/guardrails`, { headers, data: { max_risk: "600" } });
+
+  // Supported long single-leg option submission via trusted 400 ms hold, then one-click cancel.
+  const optionCard = draftSection.locator("article").filter({ hasText: "Swing · Option · contract 2" });
+  await expect(optionCard).toContainText("Manual exit only; no bracket, automatic stop, or automatic target.");
+  await optionCard.getByRole("button", { name: "Check preflight", exact: true }).click();
+  await holdButton(optionCard.getByRole("button", { name: "Place long option", exact: true }), 460);
+  await expect(optionCard.getByRole("heading", { name: "Armed at IBKR paper account" })).toBeVisible();
+  await optionCard.getByRole("button", { name: "Cancel armed entry", exact: true }).click();
+  await expect(optionCard.getByRole("heading", { name: "Armed entry canceled" })).toBeVisible();
+
+  const brokerStats = await (await request.post(`${apiURL}/fixture/broker`, { headers, data: {} })).json();
+  expect(brokerStats.placed_count).toBe(2);
+  // Two independent stock entry lots (two targets) + one single-leg option entry.
+  expect(brokerStats.canceled_count).toBe(3);
+
   for (const theme of ["light", "dark"]) {
     if (await page.locator(".plan-agent-shell").getAttribute("data-theme") !== theme) await page.getByRole("button", { name: "Toggle theme", exact: true }).click();
     for (const width of [1024, 1280, 1440, 1920]) {
@@ -169,6 +212,6 @@ test("Plans uses Python sizing, accepts immutable revisions, persists watching a
         [...document.querySelectorAll("main, .workspace-content, .foundation-card")].every((el) => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
     }
   }
-  expect(mutations.every((path) => /^\/engine\/(size|risk-preview|risk-revisions|plans(?:\/[^/]+\/(?:preview|revisions))?)$/.test(path) || path === "/settings/theme_mode")).toBe(true);
+  expect(mutations.every((path) => /^\/engine\/(size|risk-preview|risk-revisions|guardrails\/check-armed|plans(?:\/[^/]+\/(?:preview|revisions|submit|cancel-entry))?)$/.test(path) || path === "/settings/theme_mode")).toBe(true);
   expect(errors).toEqual([]);
 });

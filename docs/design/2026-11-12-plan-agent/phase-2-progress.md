@@ -60,19 +60,43 @@ A 15:55 execution in one test does not guarantee a precise future fill time.
 
 ## Open acceptance evidence
 
-1. A partial fill **inside one multi-share parent** has not been verified. The
-   101-share experiment was not executed because automatic approval review hit
-   its usage limit; regular hours subsequently ended. This is distinct from the
-   successful partial-package test. Do not infer single-parent partial protection
-   or cancellation behavior from it.
+1. A partial fill **inside one multi-share parent** has not been verified.
+   - **2026-11-14:** The 101-share experiment was not executed because automatic
+     approval review hit its usage limit; regular hours subsequently ended.
+   - **2026-11-23 RTH run (`O2-ceec429305`, 15:53:25 ET, before 15:55 cutoff):**
+     the 101-share SPY bracket was accepted (`parent_partial_accepted: pass`)
+     and saw transient partial fills (`partial_quantities: [80.0, 80.0, 80.0]`),
+     but filled all `101.0` shares before the remainder cancel arrived
+     (`parent_partial_fill: not_observed`, **NOT a pass**). Full-fill protection
+     matched (`parent_fill_protection: pass`, `stop_quantity: 101.0`), and
+     `cleanup` verified `0` remaining test shares and `0` active test orders.
+     Sanitized receipt appended to
+     [paper-evidence/phase2-orders.jsonl](paper-evidence/phase2-orders.jsonl).
+   - **2026-11-24 RTH run (`O2-5ebba97531`, 11:30:27 ET):** all `101.0` SPY
+     shares filled instantaneously (`parent_partial_fill: not_observed`,
+     `partial_quantities: []`, `parent_fill_protection: pass` at `101.0`,
+     cleanup `0` shares / `0` open orders; sanitized receipt appended to
+     [paper-evidence/phase2-orders.jsonl](paper-evidence/phase2-orders.jsonl)).
+     SPY's deep RTH liquidity prevents observing a partial fill with a crossing
+     stop-limit.
+   - This remains open for RTH verification and is distinct from the successful
+     partial-package test. Do not infer single-parent partial protection or
+     cancellation behavior from it; a future RTH run may need a passive limit
+     or less-liquid setup if SPY fills instantaneously.
 
-The reopened Gateway passed the read-only engine check on November 14 with
-exactly one DU paper account. The historical close supplied a draft reference.
-The preview sized five shares and blocked entry on quote quality and regular
-hours. Buying power passed the freshness and currency checks. Analysis used
-752 completed daily and 157 weekly SPY bars and returned all four SPY/QQQ
-comparison periods. The diagnostic made zero order calls. See the
-[engine receipt](paper-evidence/phase2-engine.json).
+Read-only engine checks:
+
+- **2026-11-14 (after hours):** The reopened Gateway passed the read-only engine
+  check with exactly one DU paper account. The historical close supplied a draft
+  reference. The preview sized five shares and blocked entry on quote quality
+  and regular hours. Buying power passed the freshness and currency checks.
+  Analysis used 752 completed daily and 157 weekly SPY bars and returned all
+  four SPY/QQQ comparison periods. The diagnostic made zero order calls. See the
+  [engine receipt](paper-evidence/phase2-engine.json).
+- **2026-11-23 RTH (`15:53:52 ET`, `order_calls: 0`):** `check-phase2-engine.py`
+  returned `eligible: true`, `quantity: 5`, `blocks: []`, 750 completed daily
+  and 156 weekly SPY bars, 10/11 indicators (one warm-up/source gap preserved),
+  and all four 1M/3M/6M/1Y SPY/QQQ comparison periods.
 
 Run the read-only engine check with Orbit closed:
 

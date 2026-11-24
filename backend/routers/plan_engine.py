@@ -1,17 +1,20 @@
-"""Authenticated Phase 2 engine API. No order submission endpoint."""
+"""Authenticated plan engine API, including Phase 5 human-confirmed paper submission."""
 import asyncio
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from deps import get_db, get_tws_adapter, get_product_data, get_rs_leaders, get_market_assessment
-from models.plan_engine import GuardSettings, PlanDraft, PlanRevision, PlanSelection, PlaybookSettings, RiskProposal, RiskAcceptance
-from services.plan_engine import PlanEngine
+from models.plan_engine import (
+    GuardSettings, PlanCancelRequest, PlanDraft, PlanRevision, PlanSelection,
+    PlanSubmission, PlaybookSettings, RiskProposal, RiskAcceptance,
+)
+from services.plan_engine import PlanBlockedError, PlanEngine, PlanSubmissionInterruptedError
 from services.plan_store import PlanConflict
 from services.tws_broker_adapter import TwsPlaceOrderGuardError
 from services.plan_analysis import completed_bars, indicator_evidence, compare, playbook_evidence, session_bars
 from services.ideas_chart import chart_evidence, history_or_empty
-from exceptions import IBKRError, SymbolNotFoundError
+from exceptions import IBKRConnectionError, IBKRError, SymbolNotFoundError
 from typing import Literal
 
 router = APIRouter(prefix="/engine", tags=["plan-engine"])
@@ -35,20 +38,36 @@ async def size(draft: PlanDraft, service=Depends(engine)):
 
 @router.post("/plans")
 async def create(draft: PlanDraft, service=Depends(engine)):
-    return await service.db.save_engine_plan(draft.model_dump(mode="json"))
+    return await service.db.save_engine_plan(draft.model_dump(mode="json"), now=service.now())
 
 
 @router.get("/plans")
 async def plans(service=Depends(engine)):
-    return {"items": await service.db.engine_plans()}
+    items = await service.db.engine_plans()
+    enriched = [{**item, "order_state": await service.plan_order_status(item["id"])} for item in items]
+    return {"items": enriched}
 
 
 @router.get("/plans/{plan_id}")
 async def plan(plan_id: str, service=Depends(engine)):
     try:
-        return {**await service.plan(plan_id), "revisions": await service.db.engine_revisions(plan_id)}
+        return {
+            **await service.plan(plan_id),
+            "revisions": await service.db.engine_revisions(plan_id),
+            "order_state": await service.plan_order_status(plan_id),
+        }
     except KeyError:
         raise HTTPException(404, "Plan not found") from None
+
+
+@router.get("/plans/{plan_id}/order-status")
+async def order_status(plan_id: str, refresh: bool = True, service=Depends(engine)):
+    try:
+        return await service.plan_order_status(plan_id, refresh=refresh)
+    except KeyError:
+        raise HTTPException(404, detail={"message": "Plan not found"}) from None
+    except (IBKRError, RuntimeError, TimeoutError):
+        return await service.plan_order_status(plan_id, refresh=False)
 
 
 @router.post("/risk-preview")
@@ -89,7 +108,7 @@ async def watch_status(plan_id: str, service=Depends(engine)):
 @router.post("/plans/{plan_id}/revisions")
 async def revise(plan_id: str, revision: PlanRevision, service=Depends(engine)):
     try:
-        return await service.db.save_engine_plan(revision.draft.model_dump(mode="json"), plan_id=plan_id, based_on=revision.based_on)
+        return await service.db.save_engine_plan(revision.draft.model_dump(mode="json"), plan_id=plan_id, based_on=revision.based_on, now=service.now())
     except PlanConflict as exc:
         raise HTTPException(409, str(exc)) from None
 
@@ -110,6 +129,72 @@ async def preview(plan_id: str, selection: PlanSelection, service=Depends(engine
         raise HTTPException(503, detail={"message": "Preflight unavailable. Reconnect Gateway and retry; nothing was sent."}) from None
 
 
+@router.post("/plans/{plan_id}/submit")
+async def submit(plan_id: str, submission: PlanSubmission, service=Depends(engine)):
+    try:
+        return await service.submit(plan_id, submission.revision, submission.idempotency_key)
+    except PlanBlockedError as exc:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "guardrail_blocked",
+                "blocks": exc.blocks,
+                "message": "Send-time checks blocked submission. Nothing was sent to the broker.",
+            },
+        ) from None
+    except PlanConflict as exc:
+        raise HTTPException(409, detail={"code": "plan_conflict", "message": str(exc)}) from None
+    except KeyError:
+        raise HTTPException(404, detail={"message": "Plan not found"}) from None
+    except TwsPlaceOrderGuardError as exc:
+        raise HTTPException(
+            409,
+            detail={"code": exc.error_code, "message": "A verified paper connection is required. Nothing was sent."},
+        ) from None
+    except ValueError as exc:
+        raise HTTPException(422, detail={"message": str(exc)}) from None
+    except PlanSubmissionInterruptedError as exc:
+        raise HTTPException(
+            503,
+            detail={"code": "submission_interrupted", "message": str(exc), "order_state": exc.order_state},
+        ) from None
+    except (IBKRError, RuntimeError, TimeoutError):
+        raise HTTPException(
+            503,
+            detail={"code": "broker_unavailable", "message": "Gateway unavailable before submission; check status after reconnecting."},
+        ) from None
+
+
+@router.post("/plans/{plan_id}/cancel-entry")
+async def cancel_entry(plan_id: str, request: PlanCancelRequest | None = None, service=Depends(engine)):
+    try:
+        return await service.cancel_armed_entry(plan_id, reason=(request.reason if request else "owner_cancel"))
+    except KeyError:
+        raise HTTPException(404, detail={"message": "Plan not found"}) from None
+    except PlanConflict as exc:
+        raise HTTPException(409, detail={"code": "no_open_entry", "message": str(exc)}) from None
+    except TwsPlaceOrderGuardError as exc:
+        raise HTTPException(409, detail={"code": exc.error_code, "message": "A verified paper connection is required to cancel."}) from None
+    except (IBKRConnectionError, IBKRError, RuntimeError, TimeoutError) as exc:
+        raise HTTPException(
+            503,
+            detail={
+                "code": "gateway_disconnected",
+                "message": str(exc) or "Gateway is disconnected. Submitted orders remain at IBKR until Orbit reconnects.",
+            },
+        ) from None
+
+
+@router.post("/guardrails/check-armed")
+async def check_armed_guardrails(service=Depends(engine)):
+    try:
+        return await service.enforce_armed_guardrails()
+    except TwsPlaceOrderGuardError as exc:
+        raise HTTPException(409, detail={"code": exc.error_code, "message": "A verified paper connection is required."}) from None
+    except (IBKRError, RuntimeError, TimeoutError):
+        raise HTTPException(503, detail={"message": "Unable to verify armed orders right now."}) from None
+
+
 @router.get("/state")
 async def state(service=Depends(engine)):
     return await service.reconcile()
@@ -123,6 +208,10 @@ async def guardrails(service=Depends(engine)):
 @router.put("/guardrails")
 async def save_guardrails(settings: GuardSettings, service=Depends(engine)):
     await service.db.set_setting("orbit.engine.guardrails", settings.model_dump_json())
+    try:
+        await service.enforce_armed_guardrails()
+    except (TwsPlaceOrderGuardError, IBKRError, RuntimeError, TimeoutError):
+        pass
     return settings
 
 

@@ -1,6 +1,6 @@
 # Orbit plan agent: build spec
 
-Status: approved by the user, including position sharing off by default; Phase 0 and Phase 1 complete and owner-approved (2026-11-13). Phase 2 acceptance remains open for the single-parent partial-fill test (see [evidence](phase-2-progress.md#open-acceptance-evidence)). The owner approved the Phase 3 implementation, native smoke check, and its two follow-up fixes on 2026-11-14. Both fixes now pass browser regression and packaged native verification; Phase 3 is complete. Phase 4 is implemented; on 2026-11-14 the owner authorized moving to Phase 5 with the verification gaps below carried forward. This does not convert the failed Gateway rerun into a pass. Phase 5 drafting/preflight is implemented; submission and phase acceptance remain open. Updated 2026-11-15. Inputs: [brief](brief.md),
+Status: approved by the user, including position sharing off by default; Phase 0 and Phase 1 complete and owner-approved (2026-11-13). Phase 2 acceptance remains open for the single-parent partial-fill test (see [evidence](phase-2-progress.md#open-acceptance-evidence)). The owner approved the Phase 3 implementation, native smoke check, and its two follow-up fixes on 2026-11-14. Both fixes now pass browser regression and packaged native verification; Phase 3 is complete. Phase 4 is implemented; on 2026-11-14 the owner authorized moving to Phase 5 with the verification gaps below carried forward. This does not convert the failed Gateway rerun into a pass. Phase 5 implementation is complete against fake-broker public API and browser tests; Phase 5 paper-account acceptance for Scenarios 5–9 and Phase 2 `parent-partial` remain open. Updated 2026-11-24. Inputs: [brief](brief.md),
 [scenarios](scenarios.md), [decisions](decision.md), and the approved [prototype](mockups/prototype/README.md).
 The prototype is a behavioral and visual reference only. Its JavaScript math, simulated prices, scripted agent text,
 and unverified broker order shapes are not production contracts.
@@ -382,6 +382,79 @@ Final focused backend gate: 24 tests passed (Phase 1 data/import, engine, and
 atomic/watch workflows). The final typecheck, build, Plans browser workflow,
 and trusted-hold browser workflow passed. No real broker order mutation was
 introduced. Full suites and packaged native/alert checks remain deferred.
+
+### Phase 5 submission and RTH evidence (2026-11-23)
+
+Implemented Phase 5 paper submission, recovery, and armed-order lifecycle across
+backend and UI, verified against fake-broker public API and Playwright browser
+tests:
+
+- **Backend submission & recovery:** added `POST /engine/plans/{id}/submit`,
+  `POST /engine/plans/{id}/cancel-entry`, `GET /engine/plans/{id}/order-status`,
+  and `POST /engine/guardrails/check-armed`; implemented
+  `TwsBrokerAdapter.submit_engine_package` (parent-linked stock brackets without
+  explicit OCA, single-leg long options only with no brackets/auto-exits,
+  `outsideRth=False`) and `TwsBrokerAdapter.cancel_engine_order`; persisted
+  durable SQLite submission claims/events in `PlanStore` for revision-specific
+  idempotency, fresh send-time guardrails, interruption/reconnect recovery with
+  zero duplicate orders, armed-order guardrail auto-cancellation, and truthful
+  disconnected order status.
+- **UI wiring:** added `OrderStatus.tsx`, wired the trusted 400 ms
+  `RiskAddingButton` hold to revision-specific submission (invalidating on
+  revision, preflight, or quote changes), wired one-click `RiskReducingButton`
+  to armed-entry cancellation (available even while locked), surfaced truthful
+  `disconnected_at_broker`/`interrupted`/`guardrail_canceled` states, and kept
+  long single-leg options explicitly manual-exit without brackets.
+
+**2026-11-23 RTH paper-account evidence (sanitized; no account IDs recorded):**
+
+- **Passed:** `check-paper-data.py` and `check-phase1-paper.py` observed `live`,
+  `fresh`, `entry_data_eligible: true` quotes on SPY/QQQ/NVDA/IREN, `fresh`
+  buying power, `option_greeks: {status: "observed", market_data_type: "live"}`
+  on NVDA, and verified IREN 10y ATH (`76.87`) with SPY/QQQ/NVDA `partial` and
+  RS top-30-only gaps preserved. `check-phase2-engine.py` (`15:53:52 ET`,
+  `order_calls: 0`) returned `eligible: true`, `quantity: 5`, `blocks: []`,
+  750 daily / 156 weekly bars, 10/11 indicators, and 1M/3M/6M/1Y SPY/QQQ
+  Compare. Real NVDA stock/option drafting, shared risk across 3 alternatives,
+  atomic revisions, SQLite reload, and option contract resolution (`20261224`
+  140 C `942241638` & P `942243717`, multiplier 100, tick `0.01`, 4 contracts /
+  $2,000 full premium risk) passed on a temporary DB with 0 orders. Gateway
+  disconnect/recovery failed closed (`IBKRConnectionError`,
+  `TwsPlaceOrderGuardError: not_connected`, reconnect `unavailable` with no
+  stale success).
+- **Not observed / open:** Phase 2 `parent-partial` (`O2-ceec429305`, 15:53:25
+  ET) saw transient `[80.0, 80.0, 80.0]` partial fills then filled all `101.0`
+  shares before cancel arrived (`parent_partial_fill: not_observed`, **NOT a
+  pass**; `parent_fill_protection: pass` at `101.0`; cleanup verified `0`
+  shares / `0` open orders). Live watch-price proximity transitions, eligible
+  vs chase preflight on a non-held symbol, Step 5 option Greeks, and
+  `ScannerService` RTH price-alert firing were blocked by IBKR Error 10197
+  (competing live session ~15:56 ET) and the 16:00 close (NVDA was also held in
+  the paper account). Packaged WKWebView Phase 4/5 smoke and Phase 5 Scenarios
+  5–9 real paper-account acceptance remain open; live trading remains prohibited
+  until Phase 10 approval.
+
+### Phase 4/5 RTH & packaged WKWebView verification (2026-11-24)
+
+- **Passed:** isolated packaged macOS WKWebView and PyInstaller sidecar smoke
+  (`com.orbit.desktop.smoke`, rebuilt sidecar and release `.app`, `401` auth
+  lockdown, authenticated Phase 4/5 routes, fail-closed `409` offline submit,
+  legacy `403`, clean launch/quit with 0 orphans, and unchanged SHA-256 on both
+  real user databases); live RTH watch-price proximity (`waiting`, `near`,
+  `at_entry`, `past_limit`) and eligible-vs-chase preflight on unheld `SPY`
+  (`756733`, `11:28–11:29 ET`, `live` + `fresh` + `regular_hours: true`, 0
+  orders; transient `$0.04` spread vs `$0.03` default `max_spread` also
+  confirmed the spread guard); and live RTH `ScannerService` price-alert firing
+  on `SPY` (`1D` fire rule triggered `1`, quiet rule stayed `0`, `1` persisted
+  hit in a temporary SQLite DB).
+- **Still open:** Phase 2 `parent-partial` (`O2-5ebba97531` at `11:30:27 ET`
+  filled all 101 SPY shares instantaneously in ~0.35s, `parent_partial_fill:
+  not_observed`, `partial_quantities: []`, `parent_fill_protection: pass` at
+  `101.0`, cleanup `0` shares / `0` open orders; sanitized receipt appended to
+  [paper-evidence/phase2-orders.jsonl](paper-evidence/phase2-orders.jsonl))
+  and Phase 5 Scenarios 5–9 real paper-account acceptance (blocked at
+  `11:31:45 ET` by IBKR Error `10197: No market data during competing live
+  session`; 0 orders sent, 0 leftovers).
 
 ## 8. Known risks and non-goals
 

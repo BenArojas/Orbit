@@ -56,6 +56,16 @@ class PlanSelection(BaseModel):
     revision: int = Field(ge=1)
 
 
+class PlanSubmission(PlanSelection):
+    idempotency_key: str = Field(min_length=8, max_length=128)
+    confirmed_hold: Literal[True]
+
+
+class PlanCancelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: Literal["owner_cancel"] = "owner_cancel"
+
+
 class RiskPlanSelection(PlanSelection):
     plan_id: str = Field(min_length=1, max_length=100)
 
