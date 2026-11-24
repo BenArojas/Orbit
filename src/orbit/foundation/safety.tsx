@@ -84,6 +84,8 @@ export function RiskAddingButton({ label, revision, onAction }: {
   </Button>;
 }
 
-export function RiskReducingButton({ label, onAction }: { label: string; onAction: () => void }) {
-  return <Button data-agent-hidden="" onClick={(event) => { if (event.nativeEvent.isTrusted) onAction(); }}>{label}</Button>;
+export function RiskReducingButton({ label, onAction, disabled = false }: {
+  label: string; onAction: () => void; disabled?: boolean;
+}) {
+  return <Button data-agent-hidden="" disabled={disabled} onClick={(event) => { if (!disabled && event.nativeEvent.isTrusted) onAction(); }}>{label}</Button>;
 }

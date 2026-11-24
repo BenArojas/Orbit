@@ -222,6 +222,34 @@ actually run.
   offline.
 - `POST /engine/guardrails/check-armed` evaluates armed entries against current
   guardrails and cancels armed entries when a guardrail breach occurs.
-- Single-parent partial-fill protection evidence (`parent-partial`) and real
-  paper-account acceptance for Scenarios 5–9 remain open. Live trading remains
-  separately gated until Phase 10 approval.
+- Phase 5 Scenarios 5–9 passed real IB Gateway paper-account acceptance on
+  2026-11-24; terminal single-parent partial-fill cancellation remains
+  `not_observed`. Live trading remains separately gated until Phase 10 approval.
+
+## Phase 6 Live management
+
+- `services/plan_live.py` (`LiveTradeService`) and `/engine/live/*` endpoints
+  own the deterministic Phase 6 Live cockpit: `GET /engine/live`,
+  `POST /engine/live/trades/{id}/{tighten,stop-to-entry,widen-preview,widen,fork,exit,cancel-remainder}`,
+  `POST /engine/live/flatten-orbit`, `POST /engine/live/holdings/{conid}/{close,protect}`,
+  and `POST /engine/live/working-orders/{order_id}/cancel`.
+- Stop edits (`TwsBrokerAdapter.modify_engine_stop`) modify proven parent-linked
+  `SELL STP` legs in place (same `orderId`, omitting explicit OCA fields on
+  parent-linked children; standalone explicit-OCA orders are refused with
+  `oca_group_modify_unsupported`). Tighten and stop-to-entry are risk-reducing
+  (`reducing=True`, available while locked); widen is risk-adding
+  (`reducing=False`), requires `confirmed_hold: true`, `expected_stop`, a reason
+  of at least 8 characters saved to `engine_events`, and re-checks `max_risk`
+  and all lock guardrails at send time.
+- `POST /engine/live/flatten-orbit` enforces D45: it cancels only Orbit armed
+  entries and exits only Orbit-managed open trades, leaving non-Orbit holdings
+  and unmanaged working orders untouched.
+- Non-Orbit working orders classify protective stops (`SELL STP`/`TRAIL` on a
+  held long position) separately from entry orders: canceling an entry is
+  risk-reducing (one click), while removing a protective stop requires
+  `confirmed_hold: true` and passes risk-adding checks. `Protect it` places a
+  GTC `SELL STP` for USD stocks only and refuses options.
+- `GET /engine/live` remains readable while Gateway is disconnected, surfacing
+  a truthful disconnected status, persisted events, and any unmatched broker
+  executions or position changes in the inline catch-up payload without
+  silently attaching external fills to an Orbit plan.

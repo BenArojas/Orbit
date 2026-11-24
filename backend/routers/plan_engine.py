@@ -2,14 +2,16 @@
 import asyncio
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from deps import get_db, get_tws_adapter, get_product_data, get_rs_leaders, get_market_assessment
 from models.plan_engine import (
-    GuardSettings, PlanCancelRequest, PlanDraft, PlanRevision, PlanSelection,
-    PlanSubmission, PlaybookSettings, RiskProposal, RiskAcceptance,
+    ForkChoiceRequest, GuardSettings, PlanCancelRequest, PlanDraft, PlanRevision, PlanSelection,
+    PlanSubmission, PlaybookSettings, ProtectHoldingRequest, RiskProposal, RiskAcceptance,
+    TightenStopRequest, WidenPreviewRequest, WidenStopRequest, WorkingOrderCancelRequest,
 )
 from services.plan_engine import PlanBlockedError, PlanEngine, PlanSubmissionInterruptedError
+from services.plan_live import LiveTradeService
 from services.plan_store import PlanConflict
 from services.tws_broker_adapter import TwsPlaceOrderGuardError
 from services.plan_analysis import completed_bars, indicator_evidence, compare, playbook_evidence, session_bars
@@ -22,6 +24,16 @@ router = APIRouter(prefix="/engine", tags=["plan-engine"])
 
 def engine(db=Depends(get_db), adapter=Depends(get_tws_adapter)):
     return PlanEngine(db, adapter)
+
+
+def live_service(request: Request, service=Depends(engine)):
+    data = None
+    if hasattr(request.app.state, "tws_data"):
+        data = request.app.state.tws_data
+    elif hasattr(request.app.state, "tws_adapter") and hasattr(request.app.state, "db"):
+        from services.tws_data import TwsDataService
+        data = TwsDataService(request.app.state.tws_adapter, request.app.state.db)
+    return LiveTradeService(service.db, service.adapter, service, data=data)
 
 
 @router.post("/size")
@@ -298,3 +310,92 @@ async def candidates(db=Depends(get_db), rs=Depends(get_rs_leaders)):
                                   "name": row.get("name", ""), "lists": [], "leader": False})
             pool[cid]["lists"].append(watchlist["id"])
     return {"items": list(pool.values()), "watchlists": lists, "rs": snapshot}
+
+
+async def _live_action(operation):
+    try:
+        return await operation()
+    except PlanBlockedError as exc:
+        raise HTTPException(
+            409,
+            detail={
+                "code": "guardrail_blocked",
+                "blocks": exc.blocks,
+                "message": "Guardrails blocked this risk-adding action. Nothing was sent.",
+            },
+        ) from None
+    except PlanConflict as exc:
+        raise HTTPException(409, detail={"code": "plan_conflict", "message": str(exc)}) from None
+    except KeyError as exc:
+        raise HTTPException(404, detail={"message": str(exc).strip("'") or "Not found"}) from None
+    except TwsPlaceOrderGuardError as exc:
+        raise HTTPException(409, detail={"code": exc.error_code, "message": f"Broker safety guard blocked action ({exc.error_code})."}) from None
+    except ValueError as exc:
+        raise HTTPException(422, detail={"message": str(exc)}) from None
+    except (IBKRConnectionError, IBKRError, RuntimeError, TimeoutError) as exc:
+        raise HTTPException(
+            503,
+            detail={"code": "gateway_disconnected", "message": str(exc) or "Gateway is disconnected. Resting orders remain at IBKR until reconnect."},
+        ) from None
+
+
+@router.get("/live")
+async def live_snapshot(service=Depends(live_service)):
+    return await _live_action(service.live_snapshot)
+
+
+@router.post("/live/trades/{plan_id}/tighten")
+async def live_tighten(plan_id: str, request: TightenStopRequest | None = None, service=Depends(live_service)):
+    return await _live_action(lambda: service.tighten_stop(plan_id, request.new_stop if request else None))
+
+
+@router.post("/live/trades/{plan_id}/stop-to-entry")
+async def live_stop_to_entry(plan_id: str, service=Depends(live_service)):
+    return await _live_action(lambda: service.stop_to_entry(plan_id))
+
+
+@router.post("/live/trades/{plan_id}/widen-preview")
+async def live_widen_preview(plan_id: str, request: WidenPreviewRequest, service=Depends(live_service)):
+    return await _live_action(lambda: service.widen_preview(plan_id, request.new_stop))
+
+
+@router.post("/live/trades/{plan_id}/widen")
+async def live_widen(plan_id: str, request: WidenStopRequest, service=Depends(live_service)):
+    return await _live_action(lambda: service.widen_stop(plan_id, request.new_stop, request.expected_stop, request.reason))
+
+
+@router.post("/live/trades/{plan_id}/fork")
+async def live_fork(plan_id: str, request: ForkChoiceRequest, service=Depends(live_service)):
+    return await _live_action(lambda: service.resolve_fork(plan_id, request.choice, auto_expired=request.auto_expired))
+
+
+@router.post("/live/trades/{plan_id}/exit")
+async def live_exit(plan_id: str, service=Depends(live_service)):
+    return await _live_action(lambda: service.exit_trade(plan_id))
+
+
+@router.post("/live/trades/{plan_id}/cancel-remainder")
+async def live_cancel_remainder(plan_id: str, service=Depends(live_service)):
+    return await _live_action(lambda: service.cancel_remainder(plan_id))
+
+
+@router.post("/live/flatten-orbit")
+async def live_flatten_orbit(service=Depends(live_service)):
+    return await _live_action(service.flatten_orbit)
+
+
+@router.post("/live/holdings/{conid}/close")
+async def live_close_holding(conid: int, service=Depends(live_service)):
+    return await _live_action(lambda: service.close_holding(conid))
+
+
+@router.post("/live/holdings/{conid}/protect")
+async def live_protect_holding(conid: int, request: ProtectHoldingRequest, service=Depends(live_service)):
+    return await _live_action(lambda: service.protect_holding(conid, request.stop_price))
+
+
+@router.post("/live/working-orders/{order_id}/cancel")
+async def live_cancel_working(order_id: int, request: WorkingOrderCancelRequest | None = None, service=Depends(live_service)):
+    return await _live_action(
+        lambda: service.cancel_working_order(order_id, confirmed_hold=bool(request and request.confirmed_hold))
+    )

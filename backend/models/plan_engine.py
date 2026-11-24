@@ -66,6 +66,47 @@ class PlanCancelRequest(BaseModel):
     reason: Literal["owner_cancel"] = "owner_cancel"
 
 
+class TightenStopRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    new_stop: Money | None = None
+
+
+class WidenPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    new_stop: Money
+
+
+class WidenStopRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    new_stop: Money
+    expected_stop: Money
+    reason: str = Field(min_length=8, max_length=240)
+    confirmed_hold: Literal[True]
+
+    @model_validator(mode="after")
+    def clean_reason(self):
+        if len(self.reason.strip()) < 8:
+            raise ValueError("Provide a short reason (at least 8 characters) to widen your stop")
+        self.reason = self.reason.strip()
+        return self
+
+
+class ForkChoiceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    choice: Literal["keep", "stop_to_entry", "exit"]
+    auto_expired: bool = False
+
+
+class ProtectHoldingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    stop_price: Money
+
+
+class WorkingOrderCancelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmed_hold: bool = False
+
+
 class RiskPlanSelection(PlanSelection):
     plan_id: str = Field(min_length=1, max_length=100)
 

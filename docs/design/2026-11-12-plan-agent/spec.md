@@ -1,6 +1,6 @@
 # Orbit plan agent: build spec
 
-Status: approved by the user, including position sharing off by default; Phase 0 and Phase 1 complete and owner-approved (2026-11-13). Phase 2 acceptance remains open for the single-parent partial-fill test (see [evidence](phase-2-progress.md#open-acceptance-evidence)). The owner approved the Phase 3 implementation, native smoke check, and its two follow-up fixes on 2026-11-14. Both fixes now pass browser regression and packaged native verification; Phase 3 is complete. Phase 4 is implemented; on 2026-11-14 the owner authorized moving to Phase 5 with the verification gaps below carried forward. This does not convert the failed Gateway rerun into a pass. Phase 5 implementation is complete and Phase 5 Scenarios 5–9 real IB Gateway paper-account acceptance **PASSED** on 2026-11-24 (see [paper-evidence/phase5-paper-2026-11-24.json](paper-evidence/phase5-paper-2026-11-24.json)), ready for owner Phase 5 approval before starting Phase 6; Phase 2 terminal `parent-partial` cancel remains open as `not_observed` (dynamic child scaling observed; paper simulator finished fills in 3–25 ms before cancel landed). Updated 2026-11-24. Inputs: [brief](brief.md),
+Status: approved by the user, including position sharing off by default; Phase 0 and Phase 1 complete and owner-approved (2026-11-13). Phase 2 acceptance remains open for the single-parent partial-fill test (see [evidence](phase-2-progress.md#open-acceptance-evidence)). The owner approved the Phase 3 implementation, native smoke check, and its two follow-up fixes on 2026-11-14. Both fixes now pass browser regression and packaged native verification; Phase 3 is complete. Phase 4 is implemented; on 2026-11-14 the owner authorized moving to Phase 5 with the verification gaps below carried forward. Phase 5 implementation and Scenarios 5–9 real IB Gateway paper-account acceptance **PASSED** on 2026-11-24 (see [paper-evidence/phase5-paper-2026-11-24.json](paper-evidence/phase5-paper-2026-11-24.json)). Phase 6 (Live) implementation is complete against fake-broker public API and browser workflows (Scenarios 11–16 & 20); real paper-account acceptance and owner Phase 6 approval remain open, and Phase 2 terminal `parent-partial` cancel remains open as `not_observed`. Updated 2026-11-24. Inputs: [brief](brief.md),
 [scenarios](scenarios.md), [decisions](decision.md), and the approved [prototype](mockups/prototype/README.md).
 The prototype is a behavioral and visual reference only. Its JavaScript math, simulated prices, scripted agent text,
 and unverified broker order shapes are not production contracts.
@@ -476,6 +476,44 @@ tests:
   `PendingCancel` landed (`code 10148`); cleanup left `0` shares / `0` open
   orders on every symbol. Sanitized receipts appended to
   [paper-evidence/phase2-orders.jsonl](paper-evidence/phase2-orders.jsonl).
+
+### Phase 6 Live implementation (2026-11-24)
+
+Implemented on `feature/phase-4-ideas-charts` after owner authorization to carry
+forward from Phase 5:
+
+- **Backend:** `backend/services/plan_live.py` (`LiveTradeService`),
+  `/engine/live/*` routes in `backend/routers/plan_engine.py`, Pydantic models in
+  `backend/models/plan_engine.py`, and proven parent-linked in-place stop
+  modification, Orbit exit, stock holding protection, and working-order cancel
+  methods in `backend/services/tws_broker_adapter.py`. Standalone explicit-OCA
+  modification remains disabled (`oca_group_modify_unsupported`).
+- **Frontend:** Replaced the `Live` placeholder with `src/orbit/foundation/screens/Live.tsx`
+  and `src/orbit/foundation/live/` (`StopRail.tsx`, `WidenInline.tsx`,
+  `TargetFork.tsx`, `CatchUpCard.tsx`, `HoldingsPanel.tsx`, `api.ts`, `live.css`).
+  Retained `TestWorkspace` on `/foundation-test` so `PlanAgentShell.browser.spec.ts`
+  keeps all Phase 3 trusted-hold assertions intact.
+- **Validation (fake broker, temp SQLite DBs):** Full backend pytest suite
+  (including `backend/tests/test_phase6_live.py` and `test_sidecar_boundary.py`),
+  full frontend Vitest suite, `typecheck`, `build`, all 4 Playwright browser
+  suites (including `Live.browser.spec.ts` covering Scenarios 11–16 & 20 across
+  Concrete/Warm Graphite themes and 1024/1280/1440/1920px), `check:policy-drift`,
+  and `check-sidecar-boundary.py`.
+- **Audit & paper-gateway check (2026-11-24):** A light code/edge-case audit and
+  real IB Gateway paper check (`12:47 ET`, port `4002`, temp DB) surfaced eight
+  issues that were fixed before commit: per-plan locking and duplicate-exit
+  idempotency in `LiveTradeService` plus disabled pending state on
+  `RiskReducingButton`; one-shot timer/choice guard in `TargetFork.tsx`;
+  `TwsDataService` wiring into `live_service` for real 3M SPY Compare; Eastern
+  Time (`America/New_York`) option DTE calculation; persistent unmatched
+  catch-up dismissal (`Got it`) that re-opens on new mismatches; contract
+  `min_tick` snapping in `StopRail.tsx`; fresh-context stale-stop recheck in
+  `widen_stop`; and requesting `TotalCashValue` / `NetLiquidation` in
+  `entry_account_snapshot`. On the real paper Gateway, Check 1 (`live_snapshot`,
+  6 baseline holdings, fresh buying power) passed, while order Checks 2–6 were
+  blocked safely (`0` orders sent, `0` leftovers, all 6 pre-existing holdings
+  untouched) because IBKR returned `market_data_type=unknown` on all five
+  candidate stocks. Full real-paper Live mutation acceptance remains open.
 
 ## 8. Known risks and non-goals
 

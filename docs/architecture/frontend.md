@@ -168,3 +168,30 @@ Use `docs/testing.md` before adding or reading tests.
   armed cancel, guardrail auto-cancellation, truthful disconnected status, long
   single-leg option submission without brackets, and both themes at four widths.
   No real Gateway is contacted.
+
+## Phase 6 Live screen
+
+- `src/orbit/foundation/screens/Live.tsx` and `src/orbit/foundation/live/`
+  (`api.ts`, `StopRail.tsx`, `WidenInline.tsx`, `TargetFork.tsx`,
+  `CatchUpCard.tsx`, `HoldingsPanel.tsx`, `live.css`) replace the placeholder
+  `TestWorkspace` on `/live`. `TestWorkspace` remains mounted on
+  `/foundation-test` so `PlanAgentShell.browser.spec.ts` continues testing the
+  399/400 ms trusted-hold boundary, reduced-motion behavior, and typing
+  exclusions without weakening any Phase 3 safety test.
+- Live renders active Orbit trades (P&L, worst-case disclaimer, partial-fill
+  actual-risk banner with one-click `Cancel the rest`, interactive `StopRail`
+  where dragging up tightens immediately and dragging down opens `WidenInline`,
+  Target 1 fork with 45-second `Keep plan` default and `1`–`3` shortcuts, and
+  newest-first event timeline), an inline `CatchUpCard` (never a pop-up) for
+  durable events and unmatched executions/position changes, a truthful
+  disconnected banner, and Orbit-only `Flatten Orbit trades` (`Shift+F`).
+- `HoldingsPanel.tsx` displays non-Orbit holdings in `List`, `Treemap` (plain
+  SVG with diagonal hatch stripes on options and fit-tested labels + legend),
+  and `Leaders` (`% gain`, `$ gain`, `Size`), with option badges/expiry/DTE/at-risk
+  value, inline `Protect it` for unprotected stocks, one-click individual
+  `Close`, and `Working orders` (one-click entry cancel vs 400 ms trusted hold
+  to remove a protective stop). All trade controls are hidden from the agent
+  (`data-agent-hidden`).
+- `Live.browser.spec.ts` uses `backend/tests/live_fixture.py`, the production
+  engine/live router, a temporary SQLite DB, and a stateful fake broker to
+  verify Scenarios 11–16 & 20 across both themes and four widths.
