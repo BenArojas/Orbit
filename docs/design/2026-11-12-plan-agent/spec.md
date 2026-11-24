@@ -1,6 +1,6 @@
 # Orbit plan agent: build spec
 
-Status: approved by the user, including position sharing off by default; Phase 0 and Phase 1 complete and owner-approved (2026-11-13). Phase 2 acceptance remains open for the single-parent partial-fill test (see [evidence](phase-2-progress.md#open-acceptance-evidence)). The owner approved the Phase 3 implementation, native smoke check, and its two follow-up fixes on 2026-11-14. Both fixes now pass browser regression and packaged native verification; Phase 3 is complete. Phase 4 is implemented; on 2026-11-14 the owner authorized moving to Phase 5 with the verification gaps below carried forward. This does not convert the failed Gateway rerun into a pass. Phase 5 implementation is complete against fake-broker public API and browser tests; Phase 5 paper-account acceptance for Scenarios 5–9 and Phase 2 `parent-partial` remain open. Updated 2026-11-24. Inputs: [brief](brief.md),
+Status: approved by the user, including position sharing off by default; Phase 0 and Phase 1 complete and owner-approved (2026-11-13). Phase 2 acceptance remains open for the single-parent partial-fill test (see [evidence](phase-2-progress.md#open-acceptance-evidence)). The owner approved the Phase 3 implementation, native smoke check, and its two follow-up fixes on 2026-11-14. Both fixes now pass browser regression and packaged native verification; Phase 3 is complete. Phase 4 is implemented; on 2026-11-14 the owner authorized moving to Phase 5 with the verification gaps below carried forward. This does not convert the failed Gateway rerun into a pass. Phase 5 implementation is complete and Phase 5 Scenarios 5–9 real IB Gateway paper-account acceptance **PASSED** on 2026-11-24 (see [paper-evidence/phase5-paper-2026-11-24.json](paper-evidence/phase5-paper-2026-11-24.json)), ready for owner Phase 5 approval before starting Phase 6; Phase 2 terminal `parent-partial` cancel remains open as `not_observed` (dynamic child scaling observed; paper simulator finished fills in 3–25 ms before cancel landed). Updated 2026-11-24. Inputs: [brief](brief.md),
 [scenarios](scenarios.md), [decisions](decision.md), and the approved [prototype](mockups/prototype/README.md).
 The prototype is a behavioral and visual reference only. Its JavaScript math, simulated prices, scripted agent text,
 and unverified broker order shapes are not production contracts.
@@ -436,25 +436,46 @@ tests:
 
 ### Phase 4/5 RTH & packaged WKWebView verification (2026-11-24)
 
-- **Passed:** isolated packaged macOS WKWebView and PyInstaller sidecar smoke
-  (`com.orbit.desktop.smoke`, rebuilt sidecar and release `.app`, `401` auth
-  lockdown, authenticated Phase 4/5 routes, fail-closed `409` offline submit,
-  legacy `403`, clean launch/quit with 0 orphans, and unchanged SHA-256 on both
-  real user databases); live RTH watch-price proximity (`waiting`, `near`,
-  `at_entry`, `past_limit`) and eligible-vs-chase preflight on unheld `SPY`
-  (`756733`, `11:28–11:29 ET`, `live` + `fresh` + `regular_hours: true`, 0
-  orders; transient `$0.04` spread vs `$0.03` default `max_spread` also
-  confirmed the spread guard); and live RTH `ScannerService` price-alert firing
-  on `SPY` (`1D` fire rule triggered `1`, quiet rule stayed `0`, `1` persisted
-  hit in a temporary SQLite DB).
-- **Still open:** Phase 2 `parent-partial` (`O2-5ebba97531` at `11:30:27 ET`
-  filled all 101 SPY shares instantaneously in ~0.35s, `parent_partial_fill:
-  not_observed`, `partial_quantities: []`, `parent_fill_protection: pass` at
-  `101.0`, cleanup `0` shares / `0` open orders; sanitized receipt appended to
-  [paper-evidence/phase2-orders.jsonl](paper-evidence/phase2-orders.jsonl))
-  and Phase 5 Scenarios 5–9 real paper-account acceptance (blocked at
-  `11:31:45 ET` by IBKR Error `10197: No market data during competing live
-  session`; 0 orders sent, 0 leftovers).
+- **Passed:**
+  - **Phase 5 Scenarios 5–9 real IB Gateway paper-account acceptance PASSED**
+    (`12:12:22–12:12:51 ET`, sanitized receipt:
+    [paper-evidence/phase5-paper-2026-11-24.json](paper-evidence/phase5-paper-2026-11-24.json),
+    ready for owner Phase 5 approval / Phase 6 start): single `DU` paper account
+    on port `4002`, default `$0.03` spread guard; Scenario 8 `chase_limit`
+    refusal (`0` orders); Scenario 5/7 `SPY` 2-share `STP LMT` bracket arming +
+    idempotent replay (`duplicate: true`, `0` extra orders, `3` open orders);
+    Scenario 7/20 disconnect (`disconnected_at_broker`, cancel refused) →
+    reconnect reconciled to `armed`; Scenario 9 tightened `max_risk` auto-cancel →
+    `guardrail_canceled` (`0` open orders); Scenario 5/7 `SPY 20261208 760.0 C`
+    single-leg `BUY LMT` 1 contract (`0` brackets) → `armed` → one-click
+    `cancel_armed_entry` → `canceled`; cleanup verified `0` stock, `0` option,
+    `0` open orders. (An earlier `11:31:45 ET` attempt had been blocked by IBKR
+    Error `10197` with `0` orders.)
+  - Isolated packaged macOS WKWebView and PyInstaller sidecar smoke
+    (`com.orbit.desktop.smoke`, rebuilt sidecar and release `.app`, `401` auth
+    lockdown, authenticated Phase 4/5 routes, fail-closed `409` offline submit,
+    legacy `403`, clean launch/quit with 0 orphans, and unchanged SHA-256 on both
+    real user databases).
+  - Live RTH watch-price proximity (`waiting`, `near`, `at_entry`, `past_limit`)
+    and eligible-vs-chase preflight on unheld `SPY` (`756733`, `11:28–11:29 ET`,
+    `live` + `fresh` + `regular_hours: true`, 0 orders; transient `$0.04` spread
+    vs `$0.03` default `max_spread` also confirmed the spread guard).
+  - Live RTH `ScannerService` price-alert firing on `SPY` (`1D` fire rule
+    triggered `1`, quiet rule stayed `0`, `1` persisted hit in a temporary
+    SQLite DB).
+- **Still open:** Phase 2 terminal `parent-partial` cancel remains
+  `not_observed` (**NOT a pass**). Run `O2-5ebba97531` (`11:30:27 ET`) filled
+  all 101 SPY shares instantaneously (`partial_quantities: []`,
+  `parent_fill_protection: pass` at `101.0`, cleanup `0`/`0`). Adapted
+  `12:13–12:14 ET` runs (`O2-d4f909d3b3`, `O2-94e7df8445`, `O2-9a1cbaf4bc`,
+  `O2-3ad2be9684`) across `SPY` (`180` shares, unfilled/canceled), `IWM` (`500`
+  shares, partials `440 -> 460 -> 500`), `DIA` (`180` shares, partials
+  `80 -> 120 -> 180`), and `GLD` (`140` shares, partials `59 -> 140`) observed
+  IBKR dynamically scaling child stop/target quantities on intermediate partial
+  fills, but IBKR's paper matching engine finished tranches in 3–25 ms before
+  `PendingCancel` landed (`code 10148`); cleanup left `0` shares / `0` open
+  orders on every symbol. Sanitized receipts appended to
+  [paper-evidence/phase2-orders.jsonl](paper-evidence/phase2-orders.jsonl).
 
 ## 8. Known risks and non-goals
 

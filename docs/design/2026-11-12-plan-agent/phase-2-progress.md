@@ -79,6 +79,17 @@ A 15:55 execution in one test does not guarantee a precise future fill time.
      [paper-evidence/phase2-orders.jsonl](paper-evidence/phase2-orders.jsonl)).
      SPY's deep RTH liquidity prevents observing a partial fill with a crossing
      stop-limit.
+   - **2026-11-24 adapted RTH runs (`12:13–12:14 ET`, runs `O2-d4f909d3b3`,
+     `O2-94e7df8445`, `O2-9a1cbaf4bc`, `O2-3ad2be9684`):** tested across `SPY`
+     (`180` shares, unfilled/canceled), `IWM` (`500` shares, partials
+     `440 -> 460 -> 500`), `DIA` (`180` shares, partials `80 -> 120 -> 180`),
+     and `GLD` (`140` shares, partials `59 -> 140`). IBKR dynamically scaled
+     child stop/target quantities on intermediate partial fills, but its paper
+     matching engine finished tranches in 3–25 ms before `PendingCancel` landed
+     (`code 10148`, already filled), leaving terminal partial-cancel
+     `parent_partial_fill: not_observed` (**NOT a pass**). Cleanup verified `0`
+     shares / `0` open orders on every symbol; sanitized receipts appended to
+     [paper-evidence/phase2-orders.jsonl](paper-evidence/phase2-orders.jsonl).
    - This remains open for RTH verification and is distinct from the successful
      partial-package test. Do not infer single-parent partial protection or
      cancellation behavior from it; a future RTH run may need a passive limit

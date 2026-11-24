@@ -27,9 +27,10 @@ TERMINAL = {"Filled", "Cancelled", "ApiCancelled", "Inactive"}
 
 
 class PaperSpike:
-    def __init__(self, output: Path):
+    def __init__(self, output: Path, symbol: str = "SPY"):
         self.adapter = TwsBrokerAdapter()
         self.ib = self.adapter._ib  # Diagnostic only; no product transport added.
+        self.symbol = symbol.upper()
         self.prefix = "O2-" + uuid4().hex[:10]
         self.output = output
         self.output.parent.mkdir(parents=True, exist_ok=True)
@@ -38,6 +39,7 @@ class PaperSpike:
         self.contract = None
         self.exit_at = None
         self.max_shares = 3
+        self.last_ask_size = None
         self.errors = []
         self.owns_symbol = False
         self.acknowledged = {}
@@ -129,6 +131,8 @@ class PaperSpike:
                             "live bid/ask")
             if ticker.ask - ticker.bid > .25:
                 raise RuntimeError("Spread exceeds experiment limit")
+            ask_size = getattr(ticker, "askSize", None)
+            self.last_ask_size = int(ask_size) if ask_size is not None and ask_size == ask_size and ask_size > 0 else None
             return Decimal(str(ticker.bid)), Decimal(str(ticker.ask))
         finally:
             self.ib.cancelMktData(self.contract)
@@ -140,7 +144,7 @@ class PaperSpike:
 
     async def prepare(self):
         await self.connect()
-        details = await self.ib.reqContractDetailsAsync(Stock("SPY", "SMART", "USD"))
+        details = await self.ib.reqContractDetailsAsync(Stock(self.symbol, "SMART", "USD"))
         if len(details) != 1:
             raise RuntimeError("Ambiguous contract")
         self.detail, self.contract = details[0], details[0].contract
@@ -152,15 +156,15 @@ class PaperSpike:
         self.market_open = datetime.strptime(start, "%Y%m%d:%H%M").replace(tzinfo=ET)
         self.market_close = datetime.strptime(end, "%Y%m%d:%H%M").replace(tzinfo=ET)
         if self.position() or any(t.contract.conId == self.contract.conId for t in self.ib.openTrades()):
-            raise RuntimeError("Existing SPY holding/order: refusing to mix ownership")
+            raise RuntimeError(f"Existing {self.symbol} holding/order: refusing to mix ownership")
         self.owns_symbol = True
         self.ib.pendingTickersEvent += lambda _: self.changed.set()
         self.ib.positionEvent += lambda _: self.changed.set()
 
-    async def bracket(self, name, *, fill=False, gtd=False, timed=False, quantity=1):
+    async def bracket(self, name, *, fill=False, passive_ask=False, gtd=False, timed=False, quantity=1):
         bid, ask = await self.quote()
-        trigger = bid - Decimal('1') if fill else ask + Decimal('10')
-        limit = ask + Decimal('1') if fill else trigger + Decimal('.10')
+        trigger = bid - Decimal('0.50') if passive_ask else (bid - Decimal('1') if fill else ask + Decimal('10'))
+        limit = ask if passive_ask else (ask + Decimal('1') if fill else trigger + Decimal('.10'))
         stop, target = bid - Decimal('2'), ask + Decimal('3')
         parent_id = self.ib.client.getReqId()
         parent = Order(orderId=parent_id, action="BUY", orderType="STP LMT", totalQuantity=quantity,
@@ -278,26 +282,62 @@ class PaperSpike:
 
     async def parent_partial(self):
         await self.prepare()
-        self.max_shares = 101
+        self.max_shares = 500
         partials = []
+        target_qty = 0
+        cancel_sent = False
+        attempt_name = ""
+
         def observe(trade):
-            if trade.order.orderRef == f"{self.prefix}:parent_partial:entry" and 0 < trade.orderStatus.filled < 101:
+            nonlocal cancel_sent
+            if (attempt_name and trade.order.orderRef == f"{self.prefix}:{attempt_name}:entry"
+                    and 0 < trade.orderStatus.filled < target_qty):
                 partials.append(trade.orderStatus.filled)
+                if not cancel_sent:
+                    cancel_sent = True
+                    self.adapter.assert_paper_identity()
+                    self.ib.cancelOrder(trade.order)
+
         self.ib.orderStatusEvent += observe
-        entry, target, stop, _ = await self.bracket("parent_partial", fill=True, quantity=101)
-        await self.wait(lambda: entry.orderStatus.filled > 0, "first parent fill", 30)
-        if 0 < entry.orderStatus.filled < entry.order.totalQuantity:
+        entry = target = stop = None
+        for attempt in range(1, 4):
+            await self.quote()
+            ask_size = self.last_ask_size
+            target_qty = min(self.max_shares, max(101, ask_size + 100)) if ask_size else 250
+            cancel_sent = False
+            attempt_name = f"parent_partial_{attempt}"
+            entry, target, stop, _ = await self.bracket(
+                attempt_name, fill=True, passive_ask=True, quantity=target_qty,
+            )
+            try:
+                await self.wait(lambda: entry.orderStatus.filled > 0 or entry.isDone(), "first parent fill", 15)
+            except RuntimeError:
+                pass
+            if 0 < entry.orderStatus.filled < target_qty:
+                await self.cancel(entry)
+                break
+            if entry.orderStatus.filled == 0 and not entry.isDone():
+                await self.cancel(entry)
+                continue
+            break
+
+        if entry is None:
+            raise RuntimeError("No partial-fill attempt executed")
+        if not entry.isDone():
             await self.cancel(entry)
+        await asyncio.sleep(1.0)
         await self.ib.reqPositionsAsync()
         await self.ib.reqOpenOrdersAsync()
         entry, target, stop = self.refresh(entry, target, stop)
         shares = self.position()
         partial = (entry.orderStatus.status in {"Cancelled", "ApiCancelled"}
-                   and 0 < shares == entry.orderStatus.filled < 101)
+                   and 0 < shares == entry.orderStatus.filled < target_qty)
         protection = (stop.orderStatus.status in {"PreSubmitted", "Submitted"} and
                       stop.order.parentId == entry.order.orderId and stop.order.totalQuantity == shares)
-        self.record("check", name="parent_partial_fill", status="pass" if partial else "not_observed", partial_quantities=partials)
-        self.record("check", name="parent_fill_protection", status="pass" if protection else "fail", test_shares=shares, stop_quantity=stop.order.totalQuantity)
+        self.record("check", name="parent_partial_fill", status="pass" if partial else "not_observed",
+                    symbol=self.symbol, requested_quantity=target_qty, partial_quantities=partials)
+        self.record("check", name="parent_fill_protection", status="pass" if protection else "fail",
+                    test_shares=shares, stop_quantity=stop.order.totalQuantity, target_quantity=target.order.totalQuantity)
         if not partial or not protection:
             raise RuntimeError("Partial parent cancellation with matching protection was not verified")
 
@@ -336,7 +376,7 @@ class PaperSpike:
         await self.ib.reqPositionsAsync()
         if self.position() != expected or any(t.contract.conId == self.contract.conId and
                 not t.order.orderRef.startswith(self.prefix) for t in self.ib.openTrades()):
-            raise RuntimeError("External SPY activity detected: refusing cleanup")
+            raise RuntimeError(f"External {self.symbol} activity detected: refusing cleanup")
         # Diagnostic teardown only: cancel owned orders, then close test shares.
         for trade in self.trades:
             await self.cancel(trade)
@@ -353,8 +393,8 @@ class PaperSpike:
         self.record("cleanup", remaining_test_shares=quantity, active_test_orders=sum(not t.isDone() for t in self.trades))
 
 
-async def main(output, scenario):
-    spike = PaperSpike(output)
+async def main(output, scenario, symbol):
+    spike = PaperSpike(output, symbol=symbol)
     try:
         await {"standard": spike.run, "partial": spike.partial_and_expiry, "exact-time": spike.exact_time_exit, "parent-partial": spike.parent_partial}[scenario]()
     except (RuntimeError, TimeoutError, OSError) as exc:
@@ -372,6 +412,7 @@ if __name__ == "__main__":
     parser.add_argument("--confirm-paper-orders", action="store_true", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--scenario", choices=["standard", "partial", "exact-time", "parent-partial"], default="standard")
+    parser.add_argument("--symbol", default="SPY")
     args = parser.parse_args()
     logging.disable(logging.CRITICAL)
-    asyncio.run(main(args.output, args.scenario))
+    asyncio.run(main(args.output, args.scenario, args.symbol))

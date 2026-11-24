@@ -1,0 +1,233 @@
+{
+  "started_et": "2026-11-24T12:12:22.204752-05:00",
+  "started_utc": "2026-11-24T17:12:22.204864+00:00",
+  "identity": {
+    "port": 4002,
+    "is_paper_port": true,
+    "has_single_du_account": true,
+    "evidence": {
+      "connected": true,
+      "paper_port": true,
+      "account_count": 1,
+      "matching_du_account_count": 1,
+      "single_paper_account": true
+    }
+  },
+  "stock_selection": {
+    "symbol": "SPY",
+    "conid": 756733,
+    "min_tick": "0.01",
+    "bid": 718.1,
+    "ask": 718.13,
+    "spread": "0.03",
+    "market_data_type": "live",
+    "guard_max_spread_used": "0.03",
+    "candidates_checked": [
+      {
+        "symbol": "SPY",
+        "conid": 756733,
+        "min_tick": "0.01",
+        "bid": 718.1,
+        "ask": 718.13,
+        "spread": "0.03",
+        "market_data_type": "live",
+        "entry_data_eligible": true
+      },
+      {
+        "symbol": "QQQ",
+        "conid": 320227571,
+        "min_tick": "0.01",
+        "bid": 637.96,
+        "ask": 638.0,
+        "spread": "0.04",
+        "market_data_type": "live",
+        "entry_data_eligible": true
+      },
+      {
+        "symbol": "AAPL",
+        "conid": 265598,
+        "min_tick": "0.01",
+        "bid": 352.01,
+        "ask": 352.05,
+        "spread": "0.04",
+        "market_data_type": "live",
+        "entry_data_eligible": true
+      },
+      {
+        "symbol": "MSFT",
+        "conid": 272093,
+        "min_tick": "0.01",
+        "bid": 499.57,
+        "ask": 499.71,
+        "spread": "0.14",
+        "market_data_type": "live",
+        "entry_data_eligible": true
+      },
+      {
+        "symbol": "AMD",
+        "conid": 4391,
+        "min_tick": "0.01",
+        "bid": 410.0,
+        "ask": 410.12,
+        "spread": "0.12",
+        "market_data_type": "live",
+        "entry_data_eligible": true
+      }
+    ]
+  },
+  "scenario_8_chase_block": {
+    "status": "PASS",
+    "plan_id": "0996a3b4-d6ba-4e3f-aa4c-bf87d877d239",
+    "entry": "717.13",
+    "live_ask": "718.13",
+    "blocks": [
+      "chase_limit"
+    ],
+    "open_orders_after": 0
+  },
+  "scenario_5_7_stock_arm_idempotency": {
+    "status": "PASS",
+    "plan_id": "8be905b7-e2fe-45b6-a634-44181a81628e",
+    "live_ask": "718.13",
+    "trigger": "723.13",
+    "entry": "723.18",
+    "stop": "719.13",
+    "target": "728.13",
+    "sizing": {
+      "quantity": 2,
+      "unit_risk": "4.05",
+      "planned_risk": "8.10",
+      "notional": "1446.36",
+      "risk_description": "Price-to-stop risk; gaps, slippage and fees may increase the loss"
+    },
+    "legs_summary": [
+      {
+        "role": "lot0_entry",
+        "order_type": "STP LMT",
+        "tif": "DAY",
+        "quantity": 2,
+        "order_ref": "ORBIT:P2:8be905b7-e2fe-45b6-a634-44181a81628e:1:lot0_entry"
+      },
+      {
+        "role": "lot0_target",
+        "order_type": "LMT",
+        "tif": "GTC",
+        "quantity": 2,
+        "order_ref": "ORBIT:P2:8be905b7-e2fe-45b6-a634-44181a81628e:1:lot0_target"
+      },
+      {
+        "role": "lot0_stop",
+        "order_type": "STP",
+        "tif": "GTC",
+        "quantity": 2,
+        "order_ref": "ORBIT:P2:8be905b7-e2fe-45b6-a634-44181a81628e:1:lot0_stop"
+      }
+    ],
+    "first_submit_duplicate": false,
+    "replay_submit_duplicate": true,
+    "armed_status": "armed",
+    "can_cancel": true,
+    "open_order_ids": [
+      1113,
+      1114,
+      1115
+    ],
+    "open_order_refs": [
+      "ORBIT:P2:8be905b7-e2fe-45b6-a634-44181a81628e:1:lot0_entry",
+      "ORBIT:P2:8be905b7-e2fe-45b6-a634-44181a81628e:1:lot0_target",
+      "ORBIT:P2:8be905b7-e2fe-45b6-a634-44181a81628e:1:lot0_stop"
+    ],
+    "open_order_count_after_replay": 3
+  },
+  "scenario_7_20_disconnect_reconnect": {
+    "status": "PASS",
+    "disconnected_status": "disconnected_at_broker",
+    "disconnected_can_cancel": false,
+    "at_broker_refs_count": 3,
+    "cancel_while_disconnected_error": "Gateway is disconnected. Submitted orders may still be resting at IBKR and Orbit cannot cancel them until it reconnects.",
+    "reconnected_status": "armed",
+    "reconnected_can_cancel": true,
+    "reconnected_open_order_count": 3
+  },
+  "scenario_9_guardrail_autocancel": {
+    "status": "PASS",
+    "enforce_result": {
+      "checked_at": "2026-11-24T17:12:38.115172+00:00",
+      "connected": true,
+      "canceled": [
+        {
+          "plan_id": "8be905b7-e2fe-45b6-a634-44181a81628e",
+          "reasons": [
+            "max_risk"
+          ],
+          "canceled": [
+            {
+              "order_id": 1113,
+              "order_ref": "ORBIT:P2:8be905b7-e2fe-45b6-a634-44181a81628e:1:lot0_entry",
+              "status": "PendingCancel"
+            }
+          ]
+        }
+      ],
+      "disconnected_plans": []
+    },
+    "final_status": "guardrail_canceled",
+    "remaining_open_orders_for_plan": 0
+  },
+  "scenario_5_7_option_submission": {
+    "status": "PASS",
+    "plan_id": "d4ba0850-2fab-4e6f-af92-eb2ff7de29e9",
+    "underlying": "SPY",
+    "option_conid": 949158486,
+    "local_symbol": null,
+    "expiration": "20261208",
+    "dte": 14,
+    "strike": 760.0,
+    "right": "C",
+    "min_tick": "0.01",
+    "bid": "0.4",
+    "ask": "0.42",
+    "spread": "0.02",
+    "guard_max_spread_used": "0.03",
+    "entry": "0.44",
+    "risk_budget": "44.00",
+    "sizing": {
+      "quantity": 1,
+      "unit_risk": "44.00",
+      "planned_risk": "44.00",
+      "notional": "44.00",
+      "risk_description": "Full premium before fees"
+    },
+    "legs": [
+      {
+        "action": "BUY",
+        "order_type": "LMT",
+        "limit": "0.44",
+        "trigger": null,
+        "tif": "DAY",
+        "expires_at": null,
+        "role": "entry",
+        "order_ref": "ORBIT:P2:d4ba0850-2fab-4e6f-af92-eb2ff7de29e9:1:entry",
+        "quantity": 1,
+        "transmit": true,
+        "conid": 949158486
+      }
+    ],
+    "status_after_2s": "armed",
+    "open_orders_after_2s": 1,
+    "action_taken": "manual_cancel_armed_entry",
+    "post_action_status": "canceled"
+  },
+  "cleanup": {
+    "remaining_test_stock_position": 0,
+    "remaining_test_option_position": 0,
+    "remaining_test_open_orders": 0,
+    "clean": true
+  },
+  "notes": [
+    "Attached temp DB storage after initial connect() so earlier same-day non-plan paper spike fills from the account are not backfilled as unmatched executions into the fresh temp DB."
+  ],
+  "errors": [],
+  "finished_et": "2026-11-24T12:12:51.968158-05:00",
+  "finished_utc": "2026-11-24T17:12:51.968182+00:00"
+}

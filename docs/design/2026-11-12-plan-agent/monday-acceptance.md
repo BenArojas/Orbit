@@ -93,7 +93,15 @@ bounds each read, closes its connection, and deletes only its temporary DB.
   orders. 2026-11-24 RTH run `O2-5ebba97531` at `11:30:27 ET` filled all 101
   SPY shares instantaneously in ~0.35s: `parent_partial_fill: not_observed`,
   `partial_quantities: []`, `parent_fill_protection: pass` at `101.0`, cleanup
-  `0` shares / `0` open orders. Remains open.)*
+  `0` shares / `0` open orders. Adapted 2026-11-24 RTH runs at `12:13–12:14 ET`
+  (`O2-d4f909d3b3`, `O2-94e7df8445`, `O2-9a1cbaf4bc`, `O2-3ad2be9684`) across
+  `SPY` (`180` shares, unfilled/canceled), `IWM` (`500` shares, partials
+  `440 -> 460 -> 500`), `DIA` (`180` shares, partials `80 -> 120 -> 180`), and
+  `GLD` (`140` shares, partials `59 -> 140`): IBKR dynamically scaled child
+  stop/target quantities on intermediate partial fills, but its paper matching
+  engine finished tranches in 3–25 ms before `PendingCancel` landed (`code
+  10148`); `parent_partial_fill` remained `not_observed` (**NOT a pass**) and
+  cleanup left `0` shares / `0` open orders on every symbol. Remains open.)*
 - [ ] Reconfirm the exact parent-linked graph without explicit OCA fields
   before enabling it. Keep unsupported explicit-OCA modification disabled.
 
@@ -113,14 +121,24 @@ bounds each read, closes its connection, and deletes only its temporary DB.
   automatic stops, or automatic take-profit for options.
   *(Implemented 2026-11-23 and verified with fake-broker backend + Playwright
   browser tests.)*
-- [ ] Final scenarios 5–9 real paper-account acceptance after the required order
+- [x] Final scenarios 5–9 real paper-account acceptance after the required order
   experiments are explicitly authorized.
-  *(2026-11-24 `11:31:45 ET` run blocked by IBKR Error `10197: No market data
-  during competing live session`; 0 orders placed, 0 leftovers. Rerun once the
-  competing IBKR Mobile/Web/TWS session is signed out.)*
+  *(PASSED 2026-11-24 RTH, `12:12:22–12:12:51 ET`, sanitized receipt:
+  [paper-evidence/phase5-paper-2026-11-24.json](paper-evidence/phase5-paper-2026-11-24.json).
+  Single `DU` paper account on port `4002`, default `$0.03` spread guard:
+  Scenario 8 `chase_limit` refusal with `0` orders; Scenario 5/7 `SPY` 2-share
+  `STP LMT` bracket arming + idempotent replay (`duplicate: true`, `0` extra
+  orders, `3` open orders); Scenario 7/20 disconnect (`disconnected_at_broker`,
+  cancel refused) → reconnect reconciled to `armed`; Scenario 9 tightened
+  `max_risk` auto-cancel → `guardrail_canceled` with `0` open orders; Scenario
+  5/7 `SPY 20261208 760.0 C` single-leg `BUY LMT` 1 contract (`0` brackets) →
+  `armed` → one-click `cancel_armed_entry` → `canceled`; cleanup verified `0`
+  stock, `0` option, `0` open orders. Earlier `11:31:45 ET` run had been
+  blocked by IBKR Error `10197` with `0` orders.)*
 
-On 2026-11-23 and 2026-11-24, the only real paper-order runs were the
-authorized Phase 2 `parent-partial` experiments (`not_observed`, both cleaned
-up to 0 shares / 0 open orders). Phase 5 Scenarios 5–9 real paper-account
-acceptance remains open (blocked 2026-11-24 by Error `10197`; 0 orders placed).
-Live trading remains separately prohibited until Phase 10 approval.
+On 2026-11-24, Phase 5 Scenarios 5–9 real IB Gateway paper-account acceptance
+**PASSED** ([paper-evidence/phase5-paper-2026-11-24.json](paper-evidence/phase5-paper-2026-11-24.json),
+cleanup `0` stock / `0` option / `0` open orders), ready for owner Phase 5
+approval before Phase 6. Phase 2 `parent-partial` terminal partial-cancel
+remains open (`not_observed`, all runs cleaned up to `0` shares / `0` open
+orders). Live trading remains separately prohibited until Phase 10 approval.
