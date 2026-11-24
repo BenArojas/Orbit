@@ -205,6 +205,14 @@ All data (watchlists, triggers, settings, IBKR gateway) lives in
 
 ---
 
-## 100% Local
+## Local-first, with an optional cloud agent
 
-No cloud. No subscriptions. No external servers. Everything runs on your machine.
+Trading logic, guardrails, drafts, and records run locally. Orbit connects to
+TWS or IB Gateway for broker data and human-confirmed paper orders. You do not
+need an AI account or subscription to use these workflows.
+
+Choose OpenAI, OpenRouter, or Vercel AI Gateway in **Settings → Agent and privacy**,
+then add that provider's API key. Orbit stores each key separately in macOS
+Keychain and sends requests only to the active connection. Position sharing is
+off by default and resets when you switch provider or model. See
+[Orbit privacy](docs/privacy.md) for what gets sent and how to turn it off.

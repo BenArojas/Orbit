@@ -10,6 +10,8 @@ Or directly from the backend/ directory:
     pyinstaller parallax-backend.spec --distpath ../dist-pyinstaller --clean
 """
 
+import sys
+
 from PyInstaller.utils.hooks import collect_all
 
 block_cipher = None
@@ -20,8 +22,7 @@ pandas_ta_datas, pandas_ta_binaries, pandas_ta_hiddenimports = collect_all("pand
 # pandas optional extensions / data files
 pandas_datas, pandas_binaries, pandas_hiddenimports = collect_all("pandas")
 
-# MCP is unmounted in Phase 0 and will get its own transport in Phase 7.
-# Do not collect optional MCP CLI/provider packages into the order sidecar.
+# The separate MCP listener uses the library only, not its CLI.
 
 a = Analysis(
     ["run.py"],
@@ -96,6 +97,7 @@ a = Analysis(
         "websockets.asyncio.server",
         "websockets.asyncio.client",
         "httpx",
+        *(["Security"] if sys.platform == "darwin" else []),
         "pydantic",
         "pydantic_core",
         "sqlite3",

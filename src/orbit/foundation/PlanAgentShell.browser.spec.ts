@@ -30,10 +30,23 @@ test("trusted UI holds, revision invalidation, immediate exits and offline shell
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("request", (request) => { if (request.resourceType() === "script") scripts.push(request.url()); });
   let settingsReads = 0;
+  let agentSettings = { share_positions: false, memory_level: 1,
+    connection: { provider: "openai", model: null, custom_images: false, custom_tools: false } };
   await page.route("http://127.0.0.1:8000/**", (route) => {
-    if (route.request().method() === "GET" && new URL(route.request().url()).pathname === "/settings") {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (request.method() === "GET" && path === "/settings") {
       settingsReads += 1;
       if (settingsReads >= 3) return route.fulfill({ json: { theme_mode: "light" } });
+    }
+    if (request.method() === "GET" && path === "/agent/status") {
+      return route.fulfill({ json: { settings: agentSettings, credential: "missing",
+        credentials: { openai: "missing", openrouter: "missing", vercel: "missing" },
+        supports_images: true, supports_tools: true, memory: [], cli_available: false } });
+    }
+    if (request.method() === "PUT" && path === "/agent/settings") {
+      agentSettings = request.postDataJSON();
+      return route.fulfill({ json: agentSettings });
     }
     return route.abort();
   });
@@ -131,6 +144,7 @@ test("trusted UI holds, revision invalidation, immediate exits and offline shell
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(page.getByRole("button", { name: "Share positions with the model" })).toHaveAttribute("aria-pressed", "false");
   await page.getByRole("button", { name: "Share positions with the model" }).click();
+  await expect(page.getByRole("button", { name: "Share positions with the model" })).toHaveAttribute("aria-pressed", "true");
   await page.reload();
   await expect(page.getByRole("button", { name: "Share positions with the model" })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Share positions with the model" }).click();

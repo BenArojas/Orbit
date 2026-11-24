@@ -50,6 +50,7 @@ async def agent_manifest(request: Request) -> dict:
             "note": "Use conid across module boundaries; ticker text is display metadata only.",
         },
         "interfaces": {
+            "mcp": {"separate_listener": True, "authenticated": True, "scope": "market_quote"},
             "openapi": f"{base}{app.openapi_url}",
             "docs": f"{base}{app.docs_url}" if app.docs_url else None,
             "llms_txt": LLMS_TXT_URL,

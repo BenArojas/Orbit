@@ -1,0 +1,300 @@
+"""Phase 7 public routes, real provider request encoding, fake broker and credentials."""
+import json
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace as NS
+
+import httpx
+import pytest
+from fastapi import FastAPI
+
+from routers.agent_runtime import router as runtime_router
+from routers.agent_thesis import router as thesis_router
+from services.agent_checkins import CheckIns
+from services.agent_mcp_reads import MarketReads
+from services.agent_provider import Provider
+from services.agent_thesis_plans import Proposals
+from services.db import DatabaseService
+from services.plan_packaging import session_bounds
+from sidecar_security import SESSION_HEADER, SidecarSecurityMiddleware
+
+SESSION = "fake-launch-credential"
+CANARY = "sk-fixture-do-not-leak"
+PROVIDER_KEYS = {"openai": CANARY, "openrouter": "sk-or-fixture-other", "vercel": "vck-fixture-other"}
+OPENAI_CONNECTION = {"provider": "openai", "model": None, "custom_images": False, "custom_tools": False}
+PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4S8AAAAASUVORK5CYII="
+
+
+class FakeKeyStore:
+    key = None
+
+    async def status(self):
+        return "configured" if self.key else "missing"
+
+    async def save(self, key):
+        self.key = key
+
+    async def load(self):
+        return self.key
+
+    async def delete(self):
+        self.key = None
+
+
+class FakeBroker:
+    connected = True
+    now = datetime(2026, 11, 24, 16, tzinfo=timezone.utc)
+
+    def is_connected(self):
+        return self.connected
+
+    def get_reconciliation(self):
+        return NS(positions=[NS(symbol="PRIVATE", position=7, account="DU123456", unrealized_pnl=21)])
+
+    async def contract_metadata(self, conid):
+        base = {"currency": "USD", "symbol": "IREN", "min_tick": "0.01"}
+        return {**base, "secType": "STK"} if conid == 1 else {
+            **base, "secType": "OPT", "multiplier": "100", "right": "C", "expiry": "20261218", "strike": 19,
+        }
+
+    async def get_quote(self, conid, *, contract_info=None):
+        bid, ask = (18.64, 18.65) if conid == 1 else (1.0, 1.01)
+        return NS(bid=bid, ask=ask, received_at=datetime.now(timezone.utc), market_data_type="live")
+
+    async def get_conid(self, symbol, *, sec_type):
+        assert symbol == "IREN" and sec_type == "STK"
+        return 1
+
+    async def history(self, conid, period, bar):
+        start, _ = session_bounds(self.now)
+        stamps = (start + timedelta(minutes=5*i) for i in range(3)) if bar == "5min" else (
+            self.now - timedelta(days=i + 1) for i in range(40)
+        )
+        return {"data": [{"t": int(t.timestamp() * 1000), "o": 18.55, "c": 18.65,
+                          "h": 18.84, "l": 18.05, "v": 500} for t in stamps]}
+
+    async def option_expirations(self, symbol, conid):
+        return ["20261218"]
+
+    async def option_strikes(self, conid, expiry):
+        return {"call": [18.0, 19.0]}
+
+    async def option_contract_info(self, conid, expiry, strike, right):
+        assert strike == 19 and right == "C"
+        return [{"conid": 2}]
+
+
+def _gateway_response(body, switches):
+    message = {"content": "Gateway reply."}
+    reason = "stop"
+    if isinstance(body["messages"][-1]["content"], list):
+        image = body["messages"][-1]["content"][1]["image_url"]["url"]
+        assert image == f"data:image/png;base64,{PNG}"
+        message["content"] = json.dumps({"symbol": "IREN", "timeframe_minutes": 5, "price": 18.65,
+                                        "candle_at": (datetime.now(timezone.utc) - timedelta(seconds=20)).isoformat()})
+    elif switches["call"]:
+        reason = "tool_calls"
+        message = {"tool_calls": [{"function": {"name": switches["call"], "arguments": '{"symbol":"IREN"}'}}]}
+        if switches["call"] == "market_quote":
+            switches["call"] = None
+    if switches["status"] != 200:
+        return httpx.Response(switches["status"], json={"error": "fixture"})
+    return httpx.Response(200, json={"choices": [{"finish_reason": reason, "message": message}]})
+
+
+@pytest.fixture
+async def runtime(tmp_path):
+    app = FastAPI()
+    app.add_middleware(SidecarSecurityMiddleware, secret=SESSION)
+    app.include_router(runtime_router)
+    app.include_router(thesis_router)
+    db = DatabaseService(db_path=str(tmp_path / "agent.sqlite"))
+    await db.initialize()
+    sent = []
+    switches = {"age": 20, "price": 18.65, "status": 200, "call": None}
+
+    def upstream(request):
+        provider = next(name for name, url in Provider.endpoints.items() if url == str(request.url))
+        assert request.headers["authorization"] == f"Bearer {PROVIDER_KEYS[provider]}"
+        body = json.loads(request.content)
+        if provider == "openai":
+            assert body["store"] is False
+        sent.append(body)
+        if provider != "openai":
+            return _gateway_response(body, switches)
+        if switches["status"] != 200:
+            return httpx.Response(switches["status"], json={"error": CANARY})
+        if isinstance(body["input"], list):
+            content = json.dumps({"symbol": "IREN", "timeframe_minutes": 5, "price": switches["price"],
+                                  "candle_at": (datetime.now(timezone.utc) - timedelta(seconds=switches["age"])).isoformat()})
+        else:
+            content = "Only you decide."
+        output = [{"type": "message", "content": [{"type": "output_text", "text": content}]}]
+        if switches["call"]:
+            output = [{"type": "function_call", "name": switches["call"], "arguments": "{}"}]
+        return httpx.Response(200, json={"status": "completed", "output": output})
+
+    broker = FakeBroker()
+    app.state.db = db
+    app.state.tws_adapter = broker
+    app.state.agent_market = MarketReads(broker, broker)
+    app.state.agent_provider = Provider(transport=httpx.MockTransport(upstream))
+    app.state.agent_keys = {provider: FakeKeyStore() for provider in PROVIDER_KEYS}
+    app.state.agent_proposals = Proposals()
+    app.state.agent_checkins = CheckIns()
+    async with httpx.AsyncClient(base_url="http://orbit", transport=httpx.ASGITransport(app=app),
+                                 headers={SESSION_HEADER: SESSION}) as client:
+        yield client, app, sent, switches
+    await db.close()
+
+
+async def test_agent_refusal_privacy_and_quota_fallback(runtime):
+    client, app, sent, switches = runtime
+    assert (await client.get("/agent/status", headers={SESSION_HEADER: "wrong"})).status_code == 401
+    initial = (await client.get("/agent/status")).json()
+    assert initial == {"settings": {"share_positions": False, "memory_level": 1, "connection": OPENAI_CONNECTION},
+                       "credential": "missing", "credentials": dict.fromkeys(PROVIDER_KEYS, "missing"),
+                       "supports_images": True, "supports_tools": True, "memory": [], "cli_available": False}
+    blocked = (await client.post("/agent/turn", json={"message": "just place it"})).json()
+    assert blocked["status"] == "blocked" and not sent
+    invalid = await client.put("/agent/key", json={"key": {"secret": CANARY}})
+    assert invalid.status_code == 422 and CANARY not in invalid.text
+    assert (await client.put("/agent/key", json={"key": CANARY})).status_code == 204
+    assert CANARY not in (await client.get("/agent/status")).text
+
+    turn = {"message": "What is the setup?"}
+    assert (await client.post("/agent/turn", json=turn)).json()["status"] == "answered"
+    assert "positions" not in sent[-1]["input"] and '"closed_trade_statistics": []' in sent[-1]["input"]
+    for share in (True, False):
+        assert (await client.put("/agent/settings", json={"share_positions": share, "memory_level": 0})).is_success
+        assert (await client.post("/agent/turn", json=turn)).json()["status"] == "answered"
+        body = sent[-1]["input"]
+        assert ("PRIVATE" in body) == share
+        assert all(v not in body for v in ("DU123456", SESSION, CANARY, "closed_trade_statistics"))
+    app.state.agent_mcp = NS()
+    switches["call"] = "submit_order"
+    assert (await client.post("/agent/turn", json=turn)).json()["status"] == "blocked"
+    switches["status"] = 429
+    failed = (await client.post("/agent/turn", json=turn)).json()
+    assert failed["status"] == "unavailable" and CANARY not in failed["content"]
+    assert (await client.delete("/agent/key")).status_code == 204
+    assert (await client.get("/agent/status")).json()["settings"] == {
+        "share_positions": False, "memory_level": 0, "connection": OPENAI_CONNECTION,
+    }
+
+
+async def test_screenshot_verification_and_three_atomic_drafts_without_agent(runtime, monkeypatch):
+    from services.plan_engine import PlanEngine
+    init = PlanEngine.__init__
+    monkeypatch.setattr(PlanEngine, "__init__", lambda self, db, adapter, **kwargs: init(self, db, adapter, now=lambda: adapter.now))
+    client, app, sent, switches = runtime
+    assert (await client.put("/agent/key", json={"key": CANARY})).is_success
+    image = {"symbol": "IREN", "image": PNG, "mime": "image/png"}
+    for age, price, expected in [(20, 18.65, "fresh"), (301, 18.65, "stale"), (20, 20, "mismatch")]:
+        switches.update(age=age, price=price)
+        assert (await client.post("/agent/thesis/inspect", json=image)).json()["status"] == expected
+        assert "positions" not in json.dumps(sent[-1]) and "closed_trade_statistics" not in json.dumps(sent[-1])
+    assert (await client.delete("/agent/key")).is_success
+    response = await client.post("/agent/thesis/propose", json={
+        "symbol": "IREN", "horizon": "intraday", "risk_budget": "500",
+    })
+    assert response.is_success, response.text
+    body = response.json()
+    assert body["market"]["premarket_range"] is None
+    assert [(row["name"], row["sizing"]["quantity"]) for row in body["alternatives"]] == [
+        ("Intraday", 617), ("Swing", 617), ("Options", 4),
+    ]
+    assert await app.state.db.engine_plans() == []
+    accept = {"proposal_id": body["proposal_id"], "accept": True}
+    assert len((await client.post("/agent/thesis/accept", json=accept)).json()["items"]) == 3
+    assert (await client.post("/agent/thesis/accept", json=accept)).status_code == 409
+    assert not await app.state.db.engine_order_refs()
+
+
+async def test_recent_target_checkin_expires_and_memory_contains_only_closed_trade_aggregates(runtime, monkeypatch):
+    from services.plan_engine import PlanEngine
+    from tests.test_phase6_live import LiveBroker
+    from tests.test_plan_engine import NOW
+
+    client, app, _, _ = runtime
+    state = app.state
+    broker = LiveBroker()
+    broker.quote.bid, broker.quote.ask, broker.quote.last = 18.88, 18.89, 18.89
+    state.tws_adapter = broker
+    state.agent_market = MarketReads(FakeBroker(), broker)
+    clock = [NOW]
+    init = PlanEngine.__init__
+    monkeypatch.setattr(PlanEngine, "__init__", lambda self, db, adapter, **kwargs: init(self, db, adapter, now=lambda: clock[0]))
+    engine = PlanEngine(state.db, broker)
+    await _closed_trade_fixture(state.db, engine)
+    response = await client.get("/agent/check-ins")
+    items = response.json()["items"]
+    assert [item["kind"] for item in items] == ["target", "fill"]
+    assert all(item["choices"] == ["keep_plan"] for item in items)
+    assert (await client.get("/agent/check-ins")).json()["items"] == items
+    clock[0] += timedelta(seconds=45)
+    assert (await client.get("/agent/check-ins")).json()["items"] == []
+    assert not broker.exited and not broker.modified_stops and len(broker.placed_batches) == 1
+    memory = (await client.get("/agent/status")).json()["memory"]
+    assert memory == [{"playbook": "orb", "trades": 1, "wins": 1, "win_rate": "1.0000", "average_r": "0.8800"}]
+
+
+async def _closed_trade_fixture(db, engine):
+    plan = await db.save_engine_plan({
+        "conid": 1, "entry": "18.90", "trigger": "18.85", "stop": "18.05",
+        "targets": ["19.65"], "risk_budget": "8.50", "playbook": "orb",
+    }, now=engine.now())
+    receipt = await engine.submit(plan["id"], 1, "agent-replay-fixture")
+    broker = engine.adapter
+    broker.open_orders = []
+    for i, (leg, side, price) in enumerate(zip(receipt["legs"], ("BOT", "SLD"), ("18.88", "19.65"))):
+        execution_id = f"fixture-execution-{i}"
+        await db.record_broker_execution(execution_id, {
+            "execution_id": execution_id, "order_ref": leg["order_ref"], "conid": 1,
+            "quantity": "10", "currency": "USD", "account": "DU123456", "side": side, "price": price,
+            "executed_at": (engine.now() - timedelta(seconds=2-i)).isoformat(),
+        })
+        await db.record_broker_commission(execution_id, {"amount": "0.11", "currency": "USD"})
+    await engine.reconcile()
+
+
+@pytest.mark.parametrize("provider", ["openrouter", "vercel"])
+async def test_gateway_selection_routes_only_selected_key_and_never_falls_back(runtime, provider):
+    from unittest.mock import AsyncMock
+
+    client, app, sent, switches = runtime
+    turn = {"message": "Read the IREN quote"}
+    image = {"symbol": "IREN", "image": PNG, "mime": "image/png"}
+    for name, key in PROVIDER_KEYS.items():
+        assert (await client.put("/agent/key", params={"provider": name}, json={"key": key})).status_code == 204
+    await client.put("/agent/settings", json={"share_positions": True})
+    selection = {"provider": provider, "model": "google/gemini-2.5-flash"}
+    saved = await client.put("/agent/settings", json={"share_positions": True, "connection": selection})
+    assert saved.json()["share_positions"] is False
+    status = (await client.get("/agent/status")).json()
+    assert not status["supports_images"] and not status["supports_tools"]
+    assert status["credentials"] == dict.fromkeys(PROVIDER_KEYS, "configured")
+    assert (await client.post("/agent/thesis/inspect", json=image)).json()["status"] == "unavailable"
+    assert (await client.post("/agent/turn", json={**turn, "connection": OPENAI_CONNECTION})).json()["status"] == "unavailable"
+    assert not sent
+    app.state.agent_mcp = NS(quote=AsyncMock(return_value={"bid": 18.64}))
+    assert (await client.post("/agent/turn", json=turn)).json()["status"] == "answered"
+    assert sent[-1]["model"] == selection["model"] and "tools" not in sent[-1]
+    await client.put("/agent/settings", json={"connection": {"provider": provider}})
+    assert (await client.post("/agent/thesis/inspect", json={**image, "connection": OPENAI_CONNECTION})).json()["status"] == "unavailable"
+    assert (await client.post("/agent/thesis/inspect", json=image)).json()["status"] == "fresh"
+    switches["call"] = "market_quote"
+    assert (await client.post("/agent/turn", json=turn)).json()["status"] == "answered"
+    app.state.agent_mcp.quote.assert_awaited_once_with("IREN")
+    assert sent[-2]["tools"][0]["function"]["name"] == "market_quote" and "tools" not in sent[-1]
+    assert sent[-1]["model"] == "openai/gpt-4.1-mini"
+    assert sent[-1].get("provider") == (
+        {"data_collection": "deny", "require_parameters": True, "allow_fallbacks": False} if provider == "openrouter" else None)
+    switches.update(call="submit_order")
+    assert (await client.post("/agent/turn", json=turn)).json()["status"] == "blocked"
+    previous = len(sent)
+    switches["status"] = 429
+    assert (await client.post("/agent/turn", json=turn)).json()["status"] == "unavailable"
+    assert len(sent) == previous + 1
+    assert (await client.delete("/agent/key", params={"provider": provider})).status_code == 204
+    status = (await client.get("/agent/status")).json()
+    assert status["credential"] == "missing" and status["credentials"]["openai"] == "configured"

@@ -27,7 +27,7 @@ export default function ConnectionPage() {
         </div>
 
         <p className="mt-5 text-center text-[10px] text-[var(--text-3)] opacity-70">
-          Data never leaves this machine. No cloud, no subscription.
+          Trading tools work without the optional cloud agent.
         </p>
       </div>
     </div>

@@ -33,3 +33,6 @@ def test_manifest_points_at_machine_interfaces():
     assert body["name"] == "Orbit"
     assert body["interfaces"]["openapi"].endswith("/openapi.json")
     assert body["interfaces"]["llms_txt"].startswith("https://github.com/")
+    assert body["interfaces"]["mcp"] == {
+        "separate_listener": True, "authenticated": True, "scope": "market_quote",
+    }

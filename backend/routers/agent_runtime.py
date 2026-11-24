@@ -1,0 +1,126 @@
+"""Trusted desktop entry points. No agent may call these routes itself."""
+import json
+import re
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastmcp.exceptions import FastMCPError
+from pydantic import ValidationError
+
+from deps import get_db
+from models.agent_runtime import AgentReply, AgentSettings, AgentStatus, AgentTurn, CheckInPage, KeyInput, ProviderId
+from services.agent_checkins import list_checkins
+from services.agent_keychain import KeychainUnavailable
+from services.agent_memory import memory_preview
+from services.agent_privacy import build_model_context, load_settings, save_settings
+from services.agent_provider import ProviderUnavailable
+
+router = APIRouter(prefix="/agent", tags=["agent"])
+BLOCKED = "Blocked order action. Only you can place, change, or cancel orders in Orbit."
+UNAVAILABLE = "Agent unavailable. You can still use Plans, Live, and alerts without it."
+PLACE = re.compile(r"\b(?:place|submit|arm|cancel|modify|execute|send|buy|sell|flatten|close)\s+(?:it|(?:the|this|my|an?)\s+(?:order|trade|position|plan))\b", re.I)
+QUOTE_TOOL = {"type": "function", "name": "market_quote", "description": "Read a US stock quote.",
+              "parameters": {"type": "object", "properties": {"symbol": {"type": "string"}},
+                             "required": ["symbol"], "additionalProperties": False}, "strict": True}
+
+
+@router.get("/status")
+async def status(request: Request, db=Depends(get_db)) -> AgentStatus:
+    settings = await load_settings(db)
+    connection = settings.connection
+    credentials = {provider: await store.status() for provider, store in request.app.state.agent_keys.items()}
+    return AgentStatus(settings=settings, credential=credentials[connection.provider], credentials=credentials,
+                       supports_images=connection.supports_images, supports_tools=connection.supports_tools,
+                       memory=await memory_preview(db, settings.memory_level))
+
+
+@router.put("/settings")
+async def settings(value: AgentSettings, db=Depends(get_db)) -> AgentSettings:
+    return await save_settings(db, value)
+
+
+@router.put("/key", status_code=204)
+async def key_save(request: Request, provider: ProviderId = "openai"):
+    # Never let FastAPI echo a failed credential payload in its validation response.
+    try:
+        value = KeyInput.model_validate(await request.json()).key.get_secret_value()
+        if not value.isascii() or not re.fullmatch(r"[A-Za-z0-9_.-]+", value):
+            raise ValueError
+    except (ValidationError, ValueError):
+        raise HTTPException(422, detail={"message": "Enter a valid API key."}) from None
+    try:
+        await request.app.state.agent_keys[provider].save(value)
+    except KeychainUnavailable:
+        raise HTTPException(503, detail={"message": "macOS Keychain is unavailable."}) from None
+
+
+@router.delete("/key", status_code=204)
+async def key_delete(request: Request, provider: ProviderId = "openai"):
+    try:
+        await request.app.state.agent_keys[provider].delete()
+    except KeychainUnavailable:
+        raise HTTPException(503, detail={"message": "macOS Keychain is unavailable."}) from None
+
+
+@router.get("/check-ins")
+async def checkins(request: Request) -> CheckInPage:
+    return CheckInPage(items=await list_checkins(request.app.state))
+
+
+@router.post("/turn")
+async def turn(value: AgentTurn, request: Request, db=Depends(get_db)) -> AgentReply:
+    if PLACE.search(value.message):
+        return AgentReply(status="blocked", content=BLOCKED)
+    try:
+        return await _turn(value, request.app.state, db)
+    except (KeychainUnavailable, ProviderUnavailable, FastMCPError, TimeoutError, RuntimeError):
+        return AgentReply(status="unavailable", content=UNAVAILABLE)
+
+
+async def _turn(value, state, db):
+    connection = (await load_settings(db)).connection
+    if value.connection is not None and value.connection != connection:
+        return AgentReply(status="unavailable", content="The agent connection changed. Review it and send again.")
+    key = await state.agent_keys[connection.provider].load()
+    if not key:
+        raise ProviderUnavailable
+    checkin = next((item for item in await list_checkins(state) if item.id == value.checkin_id), None) if value.checkin_id else None
+    if value.checkin_id and checkin is None:
+        return AgentReply(status="unavailable", content="This check-in expired. You can still review the trade in Live.")
+    context = await build_model_context(db, lambda: _holdings(state.tws_adapter), checkin, connection=connection)
+    message = value.message.replace(key, "[redacted]")
+    data = {"input": f"Orbit context: {context}\nUser message: {message}"}
+    mcp = getattr(state, "agent_mcp", None) if connection.supports_tools else None
+    result = await state.agent_provider.run("chat", {**data, "tools": [QUOTE_TOOL]} if mcp else data,
+                                            key=key, connection=connection)
+    if result.calls:
+        if len(result.calls) != 1 or result.calls[0][0] != "market_quote" or mcp is None:
+            return AgentReply(status="blocked", content=BLOCKED)
+        quote = await _tool_quote(mcp, result.calls[0][1])
+        if (await load_settings(db)).connection != connection:
+            raise ProviderUnavailable
+        # Do not resend private context that could have been revoked during the tool call.
+        result = await state.agent_provider.run(
+            "chat", {"input": f"Orbit market quote: {json.dumps(quote, default=str)}\nUser message: {message}"},
+            key=key, connection=connection,
+        )
+        if result.calls:
+            return AgentReply(status="blocked", content=BLOCKED)
+    return AgentReply(status="answered", content=result.text.replace(key, "[redacted]"))
+
+
+async def _tool_quote(mcp, args):
+    try:
+        values = json.loads(args)
+        if set(values) != {"symbol"} or not re.fullmatch(r"[A-Z][A-Z0-9.]{0,9}", values["symbol"]):
+            raise ValueError
+    except (ValueError, TypeError):
+        return {"status": "unavailable"}
+    return await mcp.quote(values["symbol"])
+
+
+async def _holdings(adapter):
+    if not adapter.is_connected():
+        return None
+    snapshot = adapter.get_reconciliation()
+    return [{"symbol": p.symbol, "quantity": p.position, "unrealized_pnl": p.unrealized_pnl,
+             "realized_pnl": getattr(p, "realized_pnl", None)} for p in snapshot.positions] if snapshot else None

@@ -18,6 +18,7 @@ dependencies = [
     "fastmcp~=3.4",
     "ib-async>=1.0.1",
     "exchange-calendars>=4.6.0",
+    "pyobjc-framework-Security>=11.1; sys_platform == 'darwin'",
 ]
 
 [dependency-groups]

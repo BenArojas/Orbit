@@ -1,0 +1,52 @@
+.agent-thesis,
+.agent-thesis form,
+.agent-upload,
+.agent-key-form,
+.agent-checkins {
+  display: grid;
+  gap: .65rem;
+}
+
+.agent-thesis .agent-upload {
+  padding: .8rem;
+  border: 1px dashed currentColor;
+  border-radius: .5rem;
+}
+
+.agent-thesis input,
+.agent-key-form input:not([type="checkbox"]),
+.agent-key-form select,
+.agent-thesis select {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  border: 1px solid var(--edge);
+  border-radius: .5rem;
+  background: var(--card);
+  color: var(--ink);
+  padding: .5rem .65rem;
+}
+
+.agent-key-form button,
+.agent-thesis button,
+.agent-checkins button {
+  justify-self: start;
+}
+
+.agent-key-form button,
+.agent-checkins button {
+  border: 1px solid var(--edge);
+}
+
+.agent-upload small {
+  overflow-wrap: anywhere;
+}
+
+.agent-memory {
+  max-inline-size: 100%;
+  overflow: auto;
+}
+
+.agent-answer {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

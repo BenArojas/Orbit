@@ -1,0 +1,51 @@
+"""Build outbound context from explicit allowlists, never a raw API response."""
+import json
+
+from pydantic import ValidationError
+
+from models.agent_runtime import AgentSettings
+from services.agent_memory import memory_preview
+from services.agent_provider import ProviderUnavailable
+
+SETTING_KEY = "orbit.agent.privacy"
+
+
+async def load_settings(db):
+    raw = await db.get_setting(SETTING_KEY)
+    try:
+        return AgentSettings.model_validate_json(raw) if raw else AgentSettings()
+    except ValidationError:
+        return AgentSettings()
+
+
+async def save_settings(db, settings):
+    previous = await load_settings(db)
+    if settings.connection != previous.connection:
+        settings = settings.model_copy(update={"share_positions": False})
+    await db.set_setting(SETTING_KEY, settings.model_dump_json())
+    return settings
+
+
+async def build_model_context(db, holdings, checkin=None, *, connection):
+    settings = await load_settings(db)
+    context = {}
+    if settings.share_positions:
+        positions = await holdings()
+        if positions is not None and (await load_settings(db)).share_positions:
+            context["positions"] = [
+                {key: row[key] for key in ("symbol", "quantity", "unrealized_pnl", "realized_pnl")
+                 if key in row}
+                for row in positions[:50]
+            ]
+    memory_level = (await load_settings(db)).memory_level
+    memory = await memory_preview(db, memory_level)
+    latest = await load_settings(db)
+    if latest.connection != connection:
+        raise ProviderUnavailable
+    if not latest.share_positions:
+        context.pop("positions", None)
+    if memory is not None and latest.memory_level == 1:
+        context["closed_trade_statistics"] = [stat.model_dump() for stat in memory]
+    if checkin is not None:
+        context["check_in"] = {"event": checkin.kind, "available_choices": checkin.choices}
+    return json.dumps(context, default=str)

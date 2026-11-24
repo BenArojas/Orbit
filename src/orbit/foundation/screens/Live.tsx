@@ -9,6 +9,7 @@ import { HoldingsPanel } from "../live/HoldingsPanel";
 import { useLiveActions } from "../live/useLiveActions";
 import { useLiveShortcuts, type WidenState } from "../live/useLiveShortcuts";
 import { useCatchUpVisibility } from "../live/useCatchUpVisibility";
+import { AgentCheckIns } from "../agent/AgentCheckIns";
 import "../live/live.css";
 
 function LiveHeader({ fetching, connected, flattenPending, onToggleAway, onRefresh, onFlatten }: {
@@ -109,6 +110,7 @@ export default function Live() {
 
     {live.isPending && <p>Loading live trades and holdings…</p>}
 
+    <AgentCheckIns active={Boolean(snapshot?.connected && snapshot.orbit_trades.length)} />
     {snapshot && <LiveTrades snapshot={snapshot} widenState={widenState} setWidenState={setWidenState} />}
   </div>;
 }

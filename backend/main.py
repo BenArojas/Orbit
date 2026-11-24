@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 
 from config import FRONTEND_ORIGIN, TAURI_ORIGIN, REQUEST_LOG_ENABLED
+from models.agent_runtime import DEFAULT_MODELS
 from exceptions import (
     GatewayError,
     IBKRAuthError,
@@ -28,6 +29,12 @@ from exceptions import (
     ScreenerError,
 )
 from services.broker_session import BrokerSessionService
+from services.agent_keychain import KeyStore
+from services.agent_checkins import CheckIns
+from services.agent_mcp_reads import MarketReads
+from services.agent_mcp_transport import start_mcp, stop_mcp
+from services.agent_provider import Provider
+from services.agent_thesis_plans import Proposals
 from services.execution_plan import ExecutionPlanService
 from services.tws_broker_adapter import TwsBrokerAdapter
 from services.tws_data import TwsDataService
@@ -157,8 +164,22 @@ async def lifespan(app: FastAPI):
     scanner.on_trigger_fired = _on_trigger_fired
     scanner.start()
 
+    app.state.agent_keys = {provider: KeyStore(provider) for provider in DEFAULT_MODELS}
+    app.state.agent_provider = Provider()
+    app.state.agent_market = MarketReads(data, tws_adapter)
+    app.state.agent_proposals = Proposals()
+    app.state.agent_checkins = CheckIns()
+    try:
+        app.state.agent_mcp = await start_mcp(app.state.agent_market)
+    except (OSError, ValueError):
+        app.state.agent_mcp = None
+        log.warning("Agent market listener is unavailable")
     log.info("Backend ready. Waiting for frontend connections.")
-    yield
+    try:
+        yield
+    finally:
+        if app.state.agent_mcp:
+            await stop_mcp(app.state.agent_mcp)
 
     # Shutdown
     log.info("Orbit backend shutting down...")
@@ -400,6 +421,10 @@ app.include_router(options_router)
 
 from routers.agent import router as agent_router
 app.include_router(agent_router)
+from routers.agent_runtime import router as agent_runtime_router
+app.include_router(agent_runtime_router)
+from routers.agent_thesis import router as agent_thesis_router
+app.include_router(agent_thesis_router)
 
 from routers.orbit_session import router as orbit_session_router
 app.include_router(orbit_session_router)
@@ -414,7 +439,7 @@ app.include_router(product_data_router)
 from routers.plan_engine import router as plan_engine_router
 app.include_router(plan_engine_router)
 
-# Routers exposed for in-process reuse (the read-only MCP server + its tests).
+# Router inventory retained for boundary tests.
 ALL_ROUTERS = [
     auth_router, indicators_router, market_router, sectors_router, watchlist_router,
     ws_router, triggers_router, fibonacci_router, screener_router,
@@ -423,10 +448,6 @@ ALL_ROUTERS = [
     orders_router, trading_safety_router, options_router, agent_router,
     orbit_session_router, execution_assistant_router, tws_stream_router,
 ]
-
-
-# MCP stays unmounted during Phase 0. Phase 7 adds a separate read-only
-# transport with no sidecar session credential and runtime sharing controls.
 
 
 # ── Health endpoint ──────────────────────────────────────────

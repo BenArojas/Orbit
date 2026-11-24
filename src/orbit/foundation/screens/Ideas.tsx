@@ -9,6 +9,7 @@ import { Setups } from "../ideas/Setups";
 import { CandidateLists } from "../ideas/CandidateLists";
 import { Alerts } from "../ideas/Alerts";
 import { Playbooks } from "../ideas/Playbooks";
+import { ThesisPanel } from "../agent/ThesisPanel";
 import { errorText, ideasApi, type Candidate } from "../ideas/api";
 import "../ideas/ideas.css";
 
@@ -49,7 +50,8 @@ export default function Ideas() {
         <label htmlFor="idea-notes">Idea notes</label>
         <Textarea id="idea-notes" aria-label="Idea notes" value={notes} onValueChange={setNotes}
           placeholder="What caught your attention? What would change your mind?" rows={6} />
-        <p>Notes stay in memory while Orbit is open, including when you change screens. Plan creation and screenshot analysis arrive in later phases.</p>
+        <p>Notes stay on this device while Orbit is open. Use the ticker and risk fields to turn the thesis into draft alternatives.</p>
+        <ThesisPanel notes={notes} />
       </section>}</>}
   </div>;
 }

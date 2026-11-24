@@ -515,6 +515,44 @@ forward from Phase 5:
   untouched) because IBKR returned `market_data_type=unknown` on all five
   candidate stocks. Full real-paper Live mutation acceptance remains open.
 
+### Phase 7 agent implementation
+
+- API-key providers are OpenAI, OpenRouter, and Vercel AI Gateway on macOS.
+  Orbit stores separate keys in Keychain and never returns them to the webview.
+  Provider and model changes reset position sharing. No local model or plan CLI
+  is launched. Codex and Antigravity remain gated on OS-level sandbox evidence.
+- FastMCP uses a separate, authenticated loopback listener. It registers only
+  `market_quote`. There is no MCP endpoint on the general sidecar listener,
+  and the cloud model never receives a local session or MCP credential.
+- The image reader transcribes chart evidence. Python checks the ticker,
+  timestamp (at most one chart interval old), and price against a fresh live
+  bid/ask. Image evidence never sets plan prices. Intraday opening-range,
+  swing breakout, and long-call alternatives use IBKR data and engine sizing.
+  Premarket data remains unavailable. Saving is an explicit, atomic draft-only
+  operation; the ordinary Plans and Live safety controls are unchanged.
+- Live check-ins derive from recorded fills and targets, a fresh quote near a
+  stop, completed-bar volume, and an intraday checkpoint. They expire without
+  broker actions. Asking the agent to explain is optional and explicit.
+- Settings control Level 0/1 memory and default-off position sharing at runtime.
+  [Privacy](../../privacy.md) explains what is sent and what stays local.
+  See [Phase 7 acceptance](phase-7-acceptance.md) for the remaining owner checks.
+
+Verification used a fake provider, fake broker, and isolated databases.
+Scenarios 3, 10, and 19 passed at the API and browser boundaries, including
+fresh, stale, and mismatched screenshot evidence, review and atomic save of
+three drafts, refusal of an order tool call, runtime sharing off after opt-in,
+and manual planning after quota failure. The check-in API also passed target
+and fill deduplication and expiry, with no actions on expiry.
+
+Final checks: 509 backend tests, 192 frontend unit tests, all five Playwright
+workflows, typecheck, production build, and policy drift. An isolated native
+Keychain item passed create, read, replace, and delete. The packaged WKWebView
+started the authenticated sidecar and its listener closed on app exit. The
+bundled sidecar also passed the Keychain availability, private defaults,
+separate authenticated MCP bind, blocked order, and CLI-gate checks. No real
+broker orders or OpenAI requests were sent. Real-provider and real-market
+acceptance remain unverified.
+
 ## 8. Known risks and non-goals
 
 - `@ui-sdk/react` is beta; wrap it behind small adapters and pin the tested version.

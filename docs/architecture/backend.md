@@ -13,8 +13,10 @@ constants win when this document becomes stale.
   Only health/discovery/docs reads and CORS preflights are public. Rust creates
   a per-launch secret, passes it through private stdin, and never logs it.
 - WebSockets carry the credential as an offered subprotocol, never a URL query.
-- MCP is not mounted on the sidecar listener. Its separate read-only transport
-  and runtime portfolio-sharing controls are gated to redesign Phase 7.
+- MCP is not mounted on the sidecar listener. It runs separately on authenticated
+  loopback and exposes only a market quote tool. Provider requests are made by
+  the sidecar with a Keychain key. Runtime sharing is off by default and never
+  gives the model the sidecar or MCP credential.
 - Errors distinguish authentication, network, rate limit, validation, and data
   failures. Do not add a bare `except Exception`.
 

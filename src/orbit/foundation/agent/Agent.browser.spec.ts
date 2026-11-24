@@ -1,0 +1,137 @@
+import { test, expect } from "@playwright/test";
+import { createServer, type Server } from "node:http";
+import { readFile } from "node:fs/promises";
+import { extname, resolve } from "node:path";
+import type { AddressInfo } from "node:net";
+
+let server: Server;
+let baseURL: string;
+test.beforeAll(async () => {
+  const root = resolve("dist");
+  const mime: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+  server = createServer(async (request, response) => {
+    const path = new URL(request.url ?? "/", "http://localhost").pathname;
+    const file = extname(path) ? resolve(root, `.${path}`) : resolve(root, "index.html");
+    if (!file.startsWith(`${root}/`)) { response.writeHead(403).end(); return; }
+    try {
+      response.setHeader("Content-Type", mime[extname(file)] ?? "application/octet-stream");
+      response.end(await readFile(file));
+    } catch { response.writeHead(404).end(); }
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+test.afterAll(async () => { await new Promise<void>((done) => server.close(() => done())); });
+
+test("agent setup, screenshot drafts, order refusal, and quota fallback", async ({ page }) => {
+  let connection = { provider: "openai", model: null as string | null, custom_images: false, custom_tools: false };
+  const credentials: Record<string, string> = { openai: "missing", openrouter: "missing", vercel: "missing" };
+  let share = false;
+  let memory = 1;
+  let images = 0;
+  let orderActions = 0;
+  const draft = { conid: 1, instrument: "stock", entry: "18.90", stop: "18.05", trigger: "18.85",
+    targets: ["19.85", "20.85"], risk_budget: "500", horizon: "intraday", watching: false };
+  const drafts = [draft, { ...draft, horizon: "swing" },
+    { ...draft, instrument: "option", entry: "1.20", trigger: null, stop: null, targets: [] }];
+  await page.route("http://127.0.0.1:8000/**", async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (/\/(submit|cancel-entry|exit)$/.test(path)) orderActions++;
+    if (path === "/settings") return route.fulfill({ json: { theme_mode: "light" } });
+    if (path === "/agent/status") return route.fulfill({ json: {
+      credential: credentials[connection.provider], credentials, supports_images: !connection.model || connection.custom_images,
+      supports_tools: !connection.model || connection.custom_tools,
+      settings: { share_positions: share, memory_level: memory, connection }, memory: memory ? [] : null,
+    } });
+    if (path === "/agent/key") {
+      const provider = new URL(req.url()).searchParams.get("provider");
+      if (provider) credentials[provider] = req.method() === "PUT" ? "configured" : "missing";
+      return route.fulfill({ status: 204 });
+    }
+    if (path === "/agent/settings") {
+      const body = req.postDataJSON();
+      share = body.share_positions;
+      memory = body.memory_level;
+      connection = body.connection;
+      return route.fulfill({ json: body });
+    }
+    if (path === "/agent/turn") {
+      const block = req.postDataJSON().message === "just place it";
+      return route.fulfill({ json: block
+        ? { status: "blocked", content: "Blocked order action. Only you can place, change, or cancel orders in Orbit." }
+        : { status: "unavailable", content: "Agent unavailable. You can still use Plans, Live, and alerts without it." } });
+    }
+    if (path === "/agent/thesis/inspect") {
+      images++;
+      return route.fulfill({ json: { status: "stale", message: "The screenshot is older than one chart interval." } });
+    }
+    if (path === "/agent/thesis/propose") return route.fulfill({ json: {
+      proposal_id: "proposal", market: { quote: { bid: 18.64, ask: 18.65, market_data_type: "live", entry_data_eligible: true },
+        typical_move: "0.79", max_risk: "600", daily_loss_limit: "900" },
+      alternatives: ["Intraday", "Swing", "Options"].map((name, i) => ({
+        name, draft: drafts[i], sizing: { quantity: i === 2 ? 4 : 588, planned_risk: i === 2 ? "480.00" : "499.80" },
+      })),
+    } });
+    if (path === "/agent/thesis/accept") return route.fulfill({ json: { items: drafts } });
+    if (path === "/engine/plans") return route.fulfill({ json: { items: [] } });
+    return route.fulfill({ status: 503, json: { detail: "Fixture unavailable" } });
+  });
+  await page.goto(baseURL);
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("form", { name: "OpenAI API key" }).locator("input").fill("sk-fixture-browser");
+  await page.getByRole("button", { name: "Save key" }).click();
+  await expect(page.getByText("Agent ready")).toBeVisible();
+  const sharing = page.getByLabel("Share positions with the model");
+  await expect(sharing).toHaveAttribute("aria-pressed", "false");
+  await sharing.click();
+  await expect(sharing).toHaveAttribute("aria-pressed", "true");
+  await page.getByLabel("Agent provider").selectOption("openrouter");
+  await page.getByLabel("Model ID (optional)").fill("google/gemini-2.5-flash");
+  await page.getByRole("button", { name: "Save provider and model" }).click();
+  await expect(sharing).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByText(/Screenshots off · Market quote tool off/)).toBeVisible();
+  await page.getByRole("form", { name: "OpenRouter API key" }).locator("input").fill("sk-or-fixture-browser");
+  await page.getByRole("button", { name: "Save key" }).click();
+  await expect(page.getByText("Agent ready")).toBeVisible();
+  await page.getByLabel("Agent provider").selectOption("openai");
+  await page.getByRole("button", { name: "Save provider and model" }).click();
+  await expect(page.getByRole("form", { name: "OpenAI API key" }).getByRole("button", { name: "Replace key" })).toBeVisible();
+  await expect(page.getByText(/Active: OpenAI · gpt-4.1-mini/)).toBeVisible();
+  await page.getByLabel("Agent memory level").selectOption("0");
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(page.getByText("Level 0. No trade history or statistics are sent.")).toBeVisible();
+
+  const dock = page.getByRole("complementary", { name: "Orbit Agent" });
+  await dock.getByLabel("Message the agent").fill("just place it");
+  await dock.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(dock.getByText(/Blocked order action/)).toBeVisible();
+  await dock.getByLabel("Message the agent").fill("Explain the setup");
+  await dock.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(dock.getByText(/You can still use Plans, Live, and alerts/)).toBeVisible();
+  await page.getByRole("button", { name: "Ideas", exact: true }).click();
+  await page.getByRole("button", { name: "Thesis", exact: true }).click();
+  await page.getByLabel("Idea notes").fill("IREN reported yesterday, up 15% premarket, risk $500");
+  await page.getByRole("button", { name: "Use ticker and risk from notes" }).click();
+  await expect(page.locator("#thesis-stock")).toHaveValue("IREN");
+  await expect(page.getByLabel("Risk per alternative ($)")).toHaveValue("500");
+  await page.locator("#chart-screenshot").setInputFiles({
+    name: "chart.png", mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4S8AAAAASUVORK5CYII=", "base64"),
+  });
+  expect(images).toBe(0);
+  await expect(page.getByRole("button", { name: "Send and check screenshot" })).toBeEnabled();
+  await page.getByRole("button", { name: "Send and check screenshot" }).click();
+  await expect(page.getByText(/older than one chart interval/)).toBeVisible();
+  await page.getByRole("button", { name: "Build three alternatives" }).click();
+  await expect(page.getByText(/4 contracts at/)).toBeVisible();
+  await page.getByRole("button", { name: "Save available drafts" }).click();
+  await expect(page.getByText(/Saved 3 drafts. Nothing was sent to IBKR/)).toBeVisible();
+  await page.getByRole("link", { name: "Open Plans" }).click();
+  await expect(page.getByRole("heading", { name: "A plan before a trade." })).toBeVisible();
+  await page.getByRole("button", { name: "New plan" }).click();
+  await expect(page.getByRole("heading", { name: "Draft a plan" })).toBeVisible();
+  expect(images).toBe(1);
+  expect(orderActions).toBe(0);
+});
