@@ -57,6 +57,13 @@ This is the canonical guide for Orbit's React/Tauri frontend.
 - `src/hooks/`: shared queries, mutations, and subscriptions.
 - `src/store/`: shared Zustand stores.
 - `src/lib/`: transport and framework-neutral utilities.
+- `src/types/`: shared type-only modules with no imports (for example
+  `types/chart.ts` owns `Timeframe`, so module APIs never import a store).
+- Inside a feature folder, `api.ts` owns transport, `*Keys.ts` own React Query
+  keys, pure `*.ts` files own layout and formatting math, `use*.ts` hooks own
+  queries, mutations, timers, and keyboard effects, and `.tsx` files render.
+  UI files never call `sidecarRequest` directly; they go through the feature
+  `*Api` object.
 
 ## Commands
 
@@ -171,6 +178,17 @@ Use `docs/testing.md` before adding or reading tests.
 
 ## Phase 6 Live screen
 
+- `screens/Live.tsx` composes the header, disconnect banner, catch-up card,
+  trade cards, and holdings. Logic lives in `live/use*.ts` hooks
+  (`useLiveSnapshot`, `useLiveActions`, `useLiveShortcuts`,
+  `useCatchUpVisibility`, stop/exit/holding mutations, widen, settled-stop,
+  Escape, and Target 1 fork countdown and keys). `OrbitTradeCard.tsx`,
+  `HoldingsTable.tsx`, `HoldingsTreemap.tsx`, `HoldingsLeaders.tsx`,
+  `AccountStrip.tsx`, and `WorkingOrdersPanel.tsx` render; `treemapLayout.ts`,
+  `holdingsDisplay.ts`, and `stopRailScale.ts` are pure. Plans follows the same
+  pattern: `screens/Plans.tsx` composes `plans/PlanEditor.tsx` and
+  `plans/PlanCard.tsx`, backed by `usePlanDraft`, `usePlanSubmission`, and the
+  other `plans/use*.ts` hooks.
 - `src/orbit/foundation/screens/Live.tsx` and `src/orbit/foundation/live/`
   (`api.ts`, `StopRail.tsx`, `WidenInline.tsx`, `TargetFork.tsx`,
   `CatchUpCard.tsx`, `HoldingsPanel.tsx`, `live.css`) replace the placeholder

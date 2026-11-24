@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEscapeToClose } from "./useEscapeToClose";
 import { Button } from "@ui-sdk/react/button";
 import type { LiveSnapshot } from "./api";
 
@@ -6,13 +6,7 @@ export function CatchUpCard({ catchUp, close }: {
   catchUp: LiveSnapshot["catch_up"];
   close: () => void;
 }) {
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.isTrusted && event.key === "Escape") close();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [close]);
+  useEscapeToClose(close);
 
   return <section className="foundation-card live-catchup" aria-label="While you were away">
     <div className="live-catchup-head">

@@ -103,6 +103,19 @@ constants win when this document becomes stale.
 
 - `backend/routers/`: HTTP and WebSocket boundaries.
 - `backend/services/`: domain behavior and external adapters.
+  `plan_errors.py` and `plan_values.py` hold shared engine errors and values;
+  `plan_packaging.py`, `plan_ledger.py`, `plan_preflight.py`,
+  `plan_order_status.py`, `plan_submission.py`, and `plan_guardrails.py`
+  supply the stateless collaborators behind `PlanEngine`.
+  `live_order_roles.py`, `live_trade_context.py`, `live_market_reads.py`,
+  `live_trade_card.py`, `live_holdings_view.py`, and `live_snapshot.py`
+  separate Live classification, reads, presentation, and snapshot assembly.
+  `tws_errors.py` and `tws_field_values.py` supply broker leaf values;
+  `tws_stream_hub.py`, `tws_market_reads.py`, and `tws_engine_orders.py`
+  provide stateless broker collaborators. `tws_assistant_orders.py`
+  quarantines the unchanged legacy Assistant methods until Phase 8.
+  `TwsBrokerAdapter` remains the only owner of the `ib_async` connection,
+  mutable broker state, event-handler closures, storage queue, and mutation gate.
 - `backend/models/`: shared Pydantic contracts.
 - `backend/exceptions.py`: typed error vocabulary.
 - `backend/main.py`: sidecar lifecycle and dependency wiring.
@@ -198,6 +211,12 @@ actually run.
 
 ## Phase 5 submission and recovery
 
+- `PlanEngine` delegates preflight, ledger reconciliation, order classification,
+  submission, and armed-entry guardrails to the focused `plan_*` modules.
+  Its public methods remain the caller and override boundary.
+  Broker order bodies live in `tws_engine_orders.py`; their adapter delegates
+  retain the original identity and mutation checks.
+
 - `POST /engine/plans/{id}/submit` requires an exact accepted plan revision and
   reruns fresh send-time guardrails (paper port + single `DU` account identity,
   account binding, fresh D54 bid/ask quote, spread/chase/risk limits, fresh
@@ -227,6 +246,12 @@ actually run.
   `not_observed`. Live trading remains separately gated until Phase 10 approval.
 
 ## Phase 6 Live management
+
+- `LiveTradeService` retains the action methods and per-plan locks.
+  `live_snapshot.py` orchestrates snapshot reads through `live_trade_context.py`
+  and `live_market_reads.py`; `live_trade_card.py` and `live_holdings_view.py`
+  build the original ordered presentation payloads. These collaborators do not
+  own broker state and receive the engine or adapter at runtime.
 
 - `services/plan_live.py` (`LiveTradeService`) and `/engine/live/*` endpoints
   own the deterministic Phase 6 Live cockpit: `GET /engine/live`,

@@ -1,0 +1,129 @@
+"""Live trade context: fills, open legs, current stop, and stop-modify eligibility."""
+import json
+from decimal import Decimal
+
+from models.plan_engine import PlanDraft
+from services.live_order_roles import is_stop_role, is_target_role
+from services.plan_store import PlanConflict
+from services.plan_values import is_entry_role, number
+
+
+def _summarize_fills(executions, leg_by_ref, multiplier):
+    bought = Decimal(0)
+    sold = Decimal(0)
+    buy_cost = Decimal(0)
+    realized_cash = Decimal(0)
+    fees = Decimal(0)
+    t1_sold = Decimal(0)
+    t1_price = None
+    t1_at = None
+    for fill in executions:
+        qty = number(fill["quantity"])
+        px = number(fill["price"])
+        if fill.get("side") == "BOT":
+            bought += qty
+            buy_cost += qty * px
+        elif fill.get("side") == "SLD":
+            sold += qty
+            realized_cash += qty * px * multiplier
+            leg = leg_by_ref.get(fill["order_ref"])
+            if leg and leg["role"] == "lot0_target":
+                t1_sold += qty
+                t1_price = px
+                t1_at = fill.get("executed_at")
+        comm = fill.get("commission")
+        if comm and comm.get("currency") == "USD":
+            fees += number(comm["amount"])
+    return {"bought": bought, "sold": sold, "buy_cost": buy_cost, "realized_cash": realized_cash,
+            "fees": fees, "t1_sold": t1_sold, "t1_price": t1_price, "t1_at": t1_at}
+
+
+def _open_legs_by_role(open_orders, leg_by_ref):
+    return (
+        [o for o in open_orders if o.order_ref in leg_by_ref and is_entry_role(leg_by_ref[o.order_ref]["role"])],
+        [o for o in open_orders if o.order_ref in leg_by_ref and is_stop_role(leg_by_ref[o.order_ref]["role"])],
+        [o for o in open_orders if o.order_ref in leg_by_ref and is_target_role(leg_by_ref[o.order_ref]["role"])],
+    )
+
+
+def _resolve_current_stop(open_stops, events, draft):
+    # Determine active stop price from live open stop orders, latest stop event, or plan draft.
+    current_stop = None
+    if open_stops:
+        stop_prices = [number(o.stop_price) for o in open_stops if o.stop_price is not None]
+        if stop_prices:
+            current_stop = min(stop_prices)
+    if current_stop is None:
+        for ev in reversed(events):
+            if ev["kind"] in {"stop_tightened", "stop_to_entry", "stop_widened"} and ev["payload"].get("new_stop"):
+                current_stop = number(ev["payload"]["new_stop"])
+                break
+    if current_stop is None and draft.stop is not None:
+        current_stop = draft.stop
+    return current_stop
+
+
+def _stop_modify_reason(draft, connected, open_qty, open_stops):
+    # Check parent-linked stop modify support: explicit standalone OCA is refused (error 10326).
+    if draft.instrument == "option":
+        return "Options have no automatic stop; exit manually."
+    if not connected:
+        return "Gateway is disconnected. Stops resting at IBKR cannot be changed until reconnect."
+    if open_qty <= 0:
+        return "No open shares to protect."
+    if not open_stops:
+        return "No open protective stop order found at IBKR."
+    if any((not getattr(o, "parent_id", None)) and getattr(o, "oca_group", None) for o in open_stops):
+        return "Explicit OCA stop modification is disabled (IBKR error 10326)."
+    return None
+
+
+async def _plan_executions(db, all_refs):
+    executions = [
+        e for e in await db.broker_executions()
+        if e.get("order_ref") in all_refs
+    ]
+    executions.sort(key=lambda e: (e.get("executed_at") or "", e.get("execution_id") or ""))
+    return executions
+
+
+async def build_trade_context(engine, db, adapter, plan_id, connected_fn):
+    plan = await engine.plan(plan_id)
+    draft = PlanDraft.model_validate(plan["draft"])
+    orders = await db.engine_plan_orders(plan_id)
+    submitted_legs = [json.loads(o["payload"]) for o in orders if o["submitted"]]
+    if not submitted_legs:
+        raise PlanConflict("This plan has not been submitted to the broker")
+    events = await db.engine_plan_events(plan_id)
+    all_refs = {leg["order_ref"] for leg in submitted_legs}
+    leg_by_ref = {leg["order_ref"]: leg for leg in submitted_legs}
+    executions = await _plan_executions(db, all_refs)
+    multiplier = Decimal(100) if draft.instrument == "option" else Decimal(1)
+
+    fills = _summarize_fills(executions, leg_by_ref, multiplier)
+    bought, sold = fills["bought"], fills["sold"]
+    avg_entry = (fills["buy_cost"] / bought) if bought > 0 else None
+    open_qty = max(Decimal(0), bought - sold)
+    planned_qty = sum((Decimal(leg["quantity"]) for leg in submitted_legs if is_entry_role(leg["role"])), Decimal(0))
+    realized_pnl = (fills["realized_cash"] - (avg_entry * sold * multiplier) - fills["fees"]) if (avg_entry is not None and sold > 0) else -fills["fees"]
+
+    connected = connected_fn()
+    recon = adapter.get_reconciliation() if connected else None
+    open_orders = [
+        o for o in (getattr(recon, "open_orders", []) if recon else [])
+        if o.order_ref in all_refs
+    ]
+    open_entries, open_stops, open_targets = _open_legs_by_role(open_orders, leg_by_ref)
+    current_stop = _resolve_current_stop(open_stops, events, draft)
+    stop_modify_reason = _stop_modify_reason(draft, connected, open_qty, open_stops)
+
+    return {
+        "plan": plan, "draft": draft, "submitted_legs": submitted_legs, "leg_by_ref": leg_by_ref,
+        "all_refs": all_refs, "events": events, "executions": executions, "multiplier": multiplier,
+        "bought": bought, "sold": sold, "open_qty": open_qty, "planned_qty": planned_qty,
+        "avg_entry": avg_entry, "realized_pnl": realized_pnl, "current_stop": current_stop,
+        "open_orders": open_orders, "open_entries": open_entries, "open_stops": open_stops,
+        "open_targets": open_targets, "t1_sold": fills["t1_sold"], "t1_price": fills["t1_price"], "t1_at": fills["t1_at"],
+        "connected": connected, "can_modify_stop": stop_modify_reason is None,
+        "stop_modify_reason": stop_modify_reason,
+    }

@@ -1,7 +1,7 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useOrderStatusActions } from "./useOrderStatusActions";
 import { Button } from "@ui-sdk/react/button";
 import { RiskReducingButton } from "../safety";
-import { blockNames, planError, plansApi, type OrderState, type Plan } from "./api";
+import { blockNames, planError, type OrderState, type Plan } from "./api";
 
 const statusTitles: Record<OrderState["status"], string> = {
   not_submitted: "Not submitted",
@@ -20,22 +20,7 @@ const statusTitles: Record<OrderState["status"], string> = {
 export function OrderStatus({ plan, state, onUpdate }: {
   plan: Plan; state: OrderState; onUpdate: (next: OrderState) => void;
 }) {
-  const client = useQueryClient();
-  const refresh = useMutation({
-    mutationFn: () => plansApi.orderStatus(plan),
-    onSuccess: (next) => {
-      onUpdate(next);
-      void client.invalidateQueries({ queryKey: ["plans"] });
-    },
-  });
-  const cancel = useMutation({
-    mutationFn: () => plansApi.cancelEntry(plan),
-    onSuccess: (result) => {
-      onUpdate(result.order_state);
-      void client.invalidateQueries({ queryKey: ["plans"] });
-    },
-  });
-
+  const { refresh, cancel } = useOrderStatusActions(plan, onUpdate);
   if (state.status === "not_submitted") return null;
   const isWarning = state.status === "disconnected_at_broker" || state.status === "interrupted" || state.status === "guardrail_canceled";
 

@@ -1,23 +1,9 @@
-import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSharedRisk } from "./useSharedRisk";
 import { Button } from "@ui-sdk/react/button";
-import { planError, plansApi, type Plan } from "./api";
+import { planError, type Plan } from "./api";
 
 export function SharedRisk({ plans }: { plans: Plan[] }) {
-  const client = useQueryClient();
-  const [selected, setSelected] = useState<string[]>([]);
-  const [budget, setBudget] = useState("500");
-  const [settled, setSettled] = useState(budget);
-  const [review, setReview] = useState("");
-  useEffect(() => { const timer = setTimeout(() => setSettled(budget), 300); return () => clearTimeout(timer); }, [budget]);
-  const request = { plans: plans.filter((plan) => selected.includes(plan.id)).map((plan) => ({ plan_id: plan.id, revision: plan.revision })), risk_budget: settled };
-  const signature = JSON.stringify(request);
-  const preview = useQuery({ queryKey: ["shared-risk", request], queryFn: () => plansApi.riskPreview(request),
-    enabled: request.plans.length > 0 && !!settled, retry: false });
-  const accept = useMutation({ mutationFn: () => plansApi.acceptRisk(request),
-    onSuccess: async () => { await client.invalidateQueries({ queryKey: ["plans"] }); setSelected([]); setReview(""); } });
-  const current = budget === settled && preview.isSuccess && !preview.isFetching;
-  const reset = () => { setReview(""); accept.reset(); };
+  const { selected, setSelected, budget, setBudget, review, setReview, signature, preview, accept, current, reset } = useSharedRisk(plans);
   return <section className="foundation-card shared-risk" data-agent-hidden="" aria-label="Shared risk sizing">
     <h2>Compare plans at the same risk</h2>
     <p>Select up to three saved alternatives, such as Intraday, Swing, and Options. Each gets its own full risk budget, not a split budget. Nothing is sent to IBKR.</p>
@@ -34,7 +20,7 @@ export function SharedRisk({ plans }: { plans: Plan[] }) {
         onChange={(event) => { reset(); setBudget(event.target.value); }} />
       {preview.error && <p role="alert">{planError(preview.error)}</p>}
       {selected.length > 0 && !current && !preview.error && <p>Updating all selected sizes…</p>}
-      {current && <div className="plan-grid">{preview.data.items.map((item) => <div key={item.plan.id} className="plan-sizing">
+      {current && <div className="plan-grid">{preview.data!.items.map((item) => <div key={item.plan.id} className="plan-sizing">
         <h3>{item.plan.draft.horizon} · {item.plan.draft.instrument} · {item.plan.draft.conid}</h3>
         <strong>{item.sizing.quantity} {item.draft.instrument === "option" ? "contracts" : "shares"}</strong>
         <span>Planned risk ${item.sizing.planned_risk}</span>

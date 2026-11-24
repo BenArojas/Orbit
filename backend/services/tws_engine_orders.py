@@ -1,0 +1,275 @@
+"""Orbit engine order lifecycle over adapter-owned state and gates."""
+from __future__ import annotations
+
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from ib_async import Contract, Order, TimeCondition, Trade
+from services.tws_errors import EngineSubmissionInterruptedError, TwsPlaceOrderGuardError
+
+
+class TwsEngineOrders:
+    def __init__(self, adapter) -> None:
+        self._a = adapter
+
+    @staticmethod
+    def _validate_engine_package(metadata, legs):
+        if not legs:
+            raise TwsPlaceOrderGuardError("empty_order_package")
+
+        sec_type = metadata.get("secType")
+        if sec_type not in {"STK", "OPT"} or metadata.get("currency") != "USD":
+            raise TwsPlaceOrderGuardError("unsupported_instrument")
+        if sec_type == "OPT":
+            if (
+                len(legs) != 1
+                or legs[0].get("action") != "BUY"
+                or legs[0].get("order_type") != "LMT"
+                or legs[0].get("parent_role") is not None
+                or legs[0].get("time_condition") is not None
+            ):
+                raise TwsPlaceOrderGuardError("option_brackets_unsupported")
+        return sec_type
+
+    @staticmethod
+    def _engine_contract(conid, metadata, sec_type):
+        if sec_type == "OPT":
+            return Contract(
+                conId=conid,
+                symbol=str(metadata.get("symbol") or ""),
+                secType="OPT",
+                exchange="SMART",
+                currency="USD",
+                lastTradeDateOrContractMonth=str(metadata.get("expiry") or ""),
+                strike=float(metadata["strike"]),
+                right=str(metadata.get("right") or ""),
+                multiplier=str(metadata.get("multiplier") or "100"),
+            )
+        else:
+            return Contract(
+                conId=conid,
+                symbol=str(metadata.get("symbol") or ""),
+                secType="STK",
+                exchange="SMART",
+                currency="USD",
+            )
+
+    @staticmethod
+    def _engine_leg_order(account, order_id, order_id_by_role, eastern, leg):
+        order = Order(
+            account=account,
+            orderId=order_id,
+            action=leg["action"],
+            orderType=leg["order_type"],
+            totalQuantity=leg["quantity"],
+            tif=leg["tif"],
+            transmit=bool(leg["transmit"]),
+            outsideRth=False,
+            orderRef=leg["order_ref"],
+            ocaGroup="",
+            ocaType=0,
+        )
+        if leg.get("limit") is not None:
+            order.lmtPrice = float(leg["limit"])
+        elif leg["order_type"] == "LMT" and leg.get("price") is not None:
+            order.lmtPrice = float(leg["price"])
+        if leg.get("trigger") is not None:
+            order.auxPrice = float(leg["trigger"])
+        elif leg["order_type"] == "STP" and leg.get("price") is not None:
+            order.auxPrice = float(leg["price"])
+        if leg.get("tif") == "GTD" and leg.get("expires_at"):
+            expires = datetime.fromisoformat(leg["expires_at"]).astimezone(eastern)
+            order.goodTillDate = expires.strftime("%Y%m%d %H:%M:%S US/Eastern")
+        if leg.get("parent_role") is not None:
+            order.parentId = order_id_by_role[leg["parent_role"]]
+        if leg.get("time_condition"):
+            order.conditions = [TimeCondition(isMore=True, time=leg["time_condition"])]
+
+        return order
+
+    @staticmethod
+    def _assert_no_advanced_reject(trades, sent_refs):
+        for _, trade in trades:
+            if getattr(trade, "advancedError", ""):
+                raise EngineSubmissionInterruptedError(
+                    f"Broker returned an advanced reject after submission: {trade.advancedError}",
+                    sent_refs=sent_refs,
+                )
+
+    def _place_engine_legs(self, contract, account, legs):
+        order_ids = [self._a._ib.client.getReqId() for _ in legs]
+        order_id_by_role = {leg["role"]: order_ids[i] for i, leg in enumerate(legs)}
+        eastern = ZoneInfo("America/New_York")
+        trades: list[tuple[dict, Trade]] = []
+        sent_refs: list[str] = []
+
+        for i, leg in enumerate(legs):
+            order = self._engine_leg_order(account, order_ids[i], order_id_by_role, eastern, leg)
+
+            try:
+                trade = self._a._ib.placeOrder(contract, order)
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise EngineSubmissionInterruptedError(
+                    "Broker submission was interrupted. Reconnect and reconcile before retrying.",
+                    sent_refs=[*sent_refs, leg["order_ref"]],
+                ) from exc
+            sent_refs.append(leg["order_ref"])
+            trades.append((leg, trade))
+
+        return trades, sent_refs
+
+    def _cancel_own_orders(self, account, cancel_order_ids):
+        canceled = []
+        for oid in cancel_order_ids:
+            trade = self._a._open_trade_by_order_id(oid)
+            if trade is None:
+                continue
+            if trade.order.account and trade.order.account != account:
+                raise TwsPlaceOrderGuardError("not_paper_account")
+            self._a._ib.cancelOrder(trade.order)
+            canceled.append(oid)
+        return canceled
+
+    async def submit_engine_package(
+        self, *, conid: int, metadata: dict, legs: list[dict],
+    ) -> list[dict]:
+        """Submit a Phase 5 paper engine package (parent-linked stock brackets or single-leg long option)."""
+        self._a._ensure_order_mutation_allowed(mode="paper")
+        account = self._a.assert_paper_identity()
+        sec_type = self._validate_engine_package(metadata, legs)
+        contract = self._engine_contract(conid, metadata, sec_type)
+
+        trades, sent_refs = self._place_engine_legs(contract, account, legs)
+        self._assert_no_advanced_reject(trades, sent_refs)
+
+        return [
+            {
+                "role": leg["role"],
+                "order_ref": leg["order_ref"],
+                "order_id": trade.order.orderId,
+                "status": trade.orderStatus.status or "sent_to_tws",
+            }
+            for leg, trade in trades
+        ]
+    def cancel_engine_order(self, order_id: int, *, expected_order_ref: str) -> dict:
+        """Risk-reducing cancel for an unfilled Orbit entry leg; allowed while trading is locked."""
+        self._a._ensure_order_mutation_allowed(mode="paper", reducing=True)
+        trade = self._a._open_trade_by_order_id(order_id)
+        if trade is None:
+            raise TwsPlaceOrderGuardError("order_not_found")
+        if trade.order.account and trade.order.account != self._a.assert_paper_identity():
+            raise TwsPlaceOrderGuardError("not_paper_account")
+        if trade.order.orderRef != expected_order_ref:
+            raise TwsPlaceOrderGuardError("order_ref_mismatch")
+        self._a._ib.cancelOrder(trade.order)
+        return {
+            "order_id": order_id,
+            "order_ref": expected_order_ref,
+            "status": trade.orderStatus.status or "cancel_requested",
+        }
+    def modify_engine_stop(
+        self, order_id: int, *, expected_order_ref: str, new_stop: float, reducing: bool,
+    ) -> dict:
+        """Modify a proven parent-linked protective stop in place (same orderId, never cancel-and-replace)."""
+        self._a._ensure_order_mutation_allowed(mode="paper", reducing=reducing)
+        trade = self._a._open_trade_by_order_id(order_id)
+        if trade is None:
+            raise TwsPlaceOrderGuardError("order_not_found")
+        account = self._a.assert_paper_identity()
+        if trade.order.account and trade.order.account != account:
+            raise TwsPlaceOrderGuardError("not_paper_account")
+        if trade.order.orderRef != expected_order_ref:
+            raise TwsPlaceOrderGuardError("order_ref_mismatch")
+        if trade.order.orderType != "STP" or trade.order.action != "SELL":
+            raise TwsPlaceOrderGuardError("unsupported_stop_order")
+        # Phase 2 paper evidence: parent-linked bracket stops accept same-ID modification
+        # when explicit OCA fields are omitted; standalone explicit-OCA orders return error 10326.
+        if not getattr(trade.order, "parentId", 0) and getattr(trade.order, "ocaGroup", ""):
+            raise TwsPlaceOrderGuardError("oca_group_modify_unsupported")
+        trade.order.auxPrice = float(new_stop)
+        if getattr(trade.order, "parentId", 0):
+            trade.order.ocaGroup = ""
+            trade.order.ocaType = 0
+        trade.order.account = account
+        trade.advancedError = ""
+        result = self._a._ib.placeOrder(trade.contract, trade.order)
+        return {
+            "order_id": order_id,
+            "order_ref": expected_order_ref,
+            "stop_price": float(new_stop),
+            "status": result.orderStatus.status or "modify_requested",
+        }
+    async def exit_engine_position(
+        self, *, conid: int, metadata: dict, quantity: float, order_ref: str, cancel_order_ids: list[int],
+    ) -> dict:
+        """Risk-reducing market exit for an Orbit trade: cancel only its own working orders, then SELL MKT."""
+        self._a._ensure_order_mutation_allowed(mode="paper", reducing=True)
+        account = self._a.assert_paper_identity()
+        canceled = self._cancel_own_orders(account, cancel_order_ids)
+        sec_type = metadata.get("secType") or "STK"
+        contract = self._engine_contract(conid, metadata, sec_type)
+        order = Order(
+            account=account,
+            orderId=self._a._ib.client.getReqId(),
+            action="SELL",
+            orderType="MKT",
+            totalQuantity=float(quantity),
+            tif="DAY",
+            transmit=True,
+            outsideRth=False,
+            orderRef=order_ref,
+        )
+        trade = self._a._ib.placeOrder(contract, order)
+        return {
+            "order_id": trade.order.orderId,
+            "order_ref": order_ref,
+            "quantity": float(quantity),
+            "canceled_order_ids": canceled,
+            "status": trade.orderStatus.status or "sent_to_tws",
+        }
+    def protect_holding_stop(self, *, conid: int, metadata: dict, quantity: float, stop_price: float) -> dict:
+        """Risk-reducing GTC protective stop for an unprotected stock holding (never options)."""
+        self._a._ensure_order_mutation_allowed(mode="paper", reducing=True)
+        account = self._a.assert_paper_identity()
+        if metadata.get("secType") != "STK" or metadata.get("currency") != "USD":
+            raise TwsPlaceOrderGuardError("option_brackets_unsupported")
+        contract = Contract(
+            conId=conid,
+            symbol=str(metadata.get("symbol") or ""),
+            secType="STK",
+            exchange="SMART",
+            currency="USD",
+        )
+        order_ref = f"ORBIT:HOLD:{conid}:stop"
+        order = Order(
+            account=account,
+            orderId=self._a._ib.client.getReqId(),
+            action="SELL",
+            orderType="STP",
+            auxPrice=float(stop_price),
+            totalQuantity=float(quantity),
+            tif="GTC",
+            transmit=True,
+            outsideRth=False,
+            orderRef=order_ref,
+        )
+        trade = self._a._ib.placeOrder(contract, order)
+        return {
+            "order_id": trade.order.orderId,
+            "order_ref": order_ref,
+            "stop_price": float(stop_price),
+            "quantity": float(quantity),
+            "status": trade.orderStatus.status or "sent_to_tws",
+        }
+    def cancel_working_order(self, order_id: int, *, reducing: bool) -> dict:
+        """Cancel a non-Orbit working order; removing a protective stop requires reducing=False."""
+        self._a._ensure_order_mutation_allowed(mode="paper", reducing=reducing)
+        trade = self._a._open_trade_by_order_id(order_id)
+        if trade is None:
+            raise TwsPlaceOrderGuardError("order_not_found")
+        if trade.order.account and trade.order.account != self._a.assert_paper_identity():
+            raise TwsPlaceOrderGuardError("not_paper_account")
+        self._a._ib.cancelOrder(trade.order)
+        return {
+            "order_id": order_id,
+            "status": trade.orderStatus.status or "cancel_requested",
+        }

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { colors, indicators } from "./chartIndicators";
+import { useIdeasPriceChart } from "./useIdeasPriceChart";
+import { ChartToolbar } from "./ChartToolbar";
 import { useMutationState, useQuery } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
 import { Bell } from "lucide-react";
-import { CandlestickSeries, ColorType, createChart, HistogramSeries, LineSeries, type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import DrawingsLayer from "@/components/charts/DrawingsLayer";
 import { useDrawingsStore } from "@/store/drawings";
 import { useDeleteDrawing, useDrawings } from "@/hooks/useDrawings";
@@ -10,58 +12,18 @@ import { useSettingsStore } from "@/store/settings";
 import { PriceAlert } from "./Alerts";
 import { errorText, ideasApi, valueText, type Candidate, type ChartEvidence } from "./api";
 
-const indicators = { ema_21: "EMA 21", sma_50: "SMA 50", sma_200: "SMA 200", weekly_ema_8: "8-week EMA", weekly_ema_9: "9-week EMA" };
-const colors = ["#4B83F2", "#B4500B", "#BA5293", "#0B9273", "#8F6FCD"];
 
 function PriceChart({ data, name, active, timeframe }: { data: ChartEvidence; name: Candidate; active: string[]; timeframe: string }) {
   const host = useRef<HTMLDivElement>(null);
   const detachDrawings = useRef<(() => void) | null>(null);
-  const [chart, setChart] = useState<{ api: IChartApi; candles: ISeriesApi<"Candlestick"> } | null>(null);
-  const [visible, setVisible] = useState("");
   const theme = useSettingsStore((state) => state.themeMode);
   const tool = useDrawingsStore((state) => state.activeTool);
-  const setTool = useDrawingsStore((state) => state.setActiveTool);
-  const selected = useDrawingsStore((state) => state.selectedDrawingId);
-  const hide = useDrawingsStore((state) => state.toggleDrawingsHidden);
-  const hidden = useDrawingsStore((state) => state.drawingsHidden);
   const drawings = useDrawings(name.conid);
   const writes = useMutationState({ filters: { mutationKey: ["drawings", name.conid, "create"] }, select: (mutation) => mutation.state.status });
   const remove = useDeleteDrawing(name.conid);
   useEffect(() => { useDrawingsStore.getState().resetDrawingsForConidChange(); }, [name.conid]);
-  useEffect(() => {
-    const node = host.current;
-    if (!node) return;
-    const css = getComputedStyle(node);
-    const api = createChart(node, { width: node.clientWidth, height: node.clientHeight,
-      layout: { background: { type: ColorType.Solid, color: css.getPropertyValue("--card").trim() }, textColor: css.getPropertyValue("--ink2").trim(), fontFamily: "Geist Mono Variable, monospace", attributionLogo: false },
-      grid: { vertLines: { visible: false }, horzLines: { color: css.getPropertyValue("--edge").trim() } },
-      rightPriceScale: { minimumWidth: 70, borderVisible: false }, timeScale: { timeVisible: timeframe === "5min", borderVisible: false, rightOffset: 5 },
-      handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: true }, handleScroll: { pressedMouseMove: true, mouseWheel: true, horzTouchDrag: true, vertTouchDrag: false },
-    });
-    const candles = api.addSeries(CandlestickSeries, { upColor: css.getPropertyValue("--up").trim(), downColor: css.getPropertyValue("--down").trim(), borderVisible: false,
-      wickUpColor: css.getPropertyValue("--up").trim(), wickDownColor: css.getPropertyValue("--down").trim(), priceLineVisible: false });
-    candles.setData(data.candles.map((bar) => ({ ...bar, time: bar.time as UTCTimestamp })));
-    const volume = api.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, color: theme === "light" ? "#2459C455" : "#4B83F255", lastValueVisible: false, priceLineVisible: false }, 1);
-    volume.setData(data.candles.map((bar) => ({ time: bar.time as UTCTimestamp, value: bar.volume })));
-    api.panes()[1]?.setHeight(80);
-    active.forEach((key) => {
-      const points = data.series[key]?.points;
-      if (!points?.length) return;
-      const index = Object.keys(indicators).indexOf(key);
-      const line = api.addSeries(LineSeries, { color: colors[index], lineWidth: 2, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
-      line.setData(points.map((point) => ({ ...point, time: point.time as UTCTimestamp })));
-    });
-    api.timeScale().fitContent();
-    api.timeScale().subscribeVisibleLogicalRangeChange((range) => { if (range) setVisible(`${range.from.toFixed(1)} to ${range.to.toFixed(1)}`); });
-    const resize = new ResizeObserver(() => api.applyOptions({ width: node.clientWidth, height: node.clientHeight }));
-    resize.observe(node); setChart({ api, candles });
-    return () => { resize.disconnect(); detachDrawings.current?.(); api.remove(); };
-  }, [data, theme, active, timeframe]);
-  return <><div className="ideas-row drawing-tools" aria-label="Chart tools">
-    {([null, "horizontal_line", "trend_line", "ray", "rectangle"] as const).map((id, i) => <Button key={id ?? "pointer"} aria-pressed={tool === id} onClick={() => setTool(tool === id ? null : id)}>{["Pointer", "Horizontal level", "Trend line", "Ray", "Rectangle"][i]}</Button>)}
-    <Button onClick={hide} aria-pressed={hidden}>{hidden ? "Show drawings" : "Hide drawings"}</Button>
-    <Button disabled={!selected || remove.isPending} onClick={() => { if (selected) remove.mutate(selected); }}>Delete selected drawing</Button>
-    <Button onClick={() => chart?.api.timeScale().fitContent()}>Fit chart</Button></div>
+  const { chart, visible } = useIdeasPriceChart({ host, detachDrawings, data, theme, active, timeframe });
+  return <><ChartToolbar chart={chart?.api ?? null} remove={remove} />
     <p>Scroll to zoom. Drag to pan. Drag the lower edge to resize. {tool ? "Click the chart to place drawing anchors; Escape cancels." : "Select a tool to draw."}</p>
     <div className="ideas-chart-resize"><div className="ideas-chart-host" ref={host} aria-label={`${name.symbol} price chart`} />
       {chart && <DrawingsLayer chart={chart.api} series={chart.candles} containerRef={host} conid={name.conid} candles={data.candles} beforeChartRemove={detachDrawings} hidePriceLabels />}</div>

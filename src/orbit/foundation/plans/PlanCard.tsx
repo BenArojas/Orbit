@@ -1,0 +1,62 @@
+import { Button } from "@ui-sdk/react/button";
+import { playbookNames } from "../ideas/api";
+import { blockNames, planError, type Plan } from "./api";
+import { OrderStatus } from "./OrderStatus";
+import { WatchPrice } from "./WatchPrice";
+import { RiskAddingButton } from "../safety";
+import { Sizing } from "./Sizing";
+import { usePlanSubmission } from "./usePlanSubmission";
+
+export function PlanCard({ plan, edit }: { plan: Plan; edit: () => void }) {
+  const { liveState, setLiveState, preview, submit, watch } = usePlanSubmission(plan);
+  const { draft } = plan;
+  const orderState = liveState ?? plan.order_state;
+  const hasSubmitted = !!orderState && orderState.status !== "not_submitted";
+  const actionLabel = draft.instrument === "option"
+    ? "Place long option"
+    : draft.trigger ? "Arm breakout" : "Place stock plan";
+  const holdRevision = `${plan.id}:${plan.revision}:${preview.data?.checked_at ?? ""}:${preview.data?.quote.received_at ?? ""}`;
+
+  return <article className="foundation-card plan-card" data-agent-hidden="">
+    <h3>{draft.horizon === "intraday" ? "Intraday" : "Swing"} · {draft.instrument === "option" ? "Option" : "Stock"} · contract {draft.conid}</h3>
+    <p>Revision {plan.revision} · {draft.playbook ? playbookNames[draft.playbook] : "No playbook"}</p>
+    <p>Budget ${draft.risk_budget} · limit ${draft.entry}{draft.trigger && ` · trigger $${draft.trigger}`}</p>
+    {draft.instrument === "stock" ? <p>Stop ${draft.stop} · targets {draft.targets.map((t) => `$${t}`).join(" / ")}</p>
+      : <p>Full premium at risk. Manual exit only; no bracket, automatic stop, or automatic target.</p>}
+    <div className="plan-actions">
+      <Button disabled={hasSubmitted} onClick={edit}>Edit plan</Button>
+      <Button disabled={watch.isPending || hasSubmitted} onClick={() => watch.mutate()}>{draft.watching ? "Stop watching" : "Watch it"}</Button>
+      <Button disabled={preview.isPending || hasSubmitted} onClick={() => preview.mutate()}>Check preflight</Button>
+    </div>
+    {watch.error && <p role="alert">{planError(watch.error)}</p>}
+    {draft.watching && !hasSubmitted && <WatchPrice plan={plan} />}
+    {preview.error && <p role="alert">{planError(preview.error)}</p>}
+    {preview.data && !hasSubmitted && <PreflightConsole plan={plan} preview={preview} submit={submit} actionLabel={actionLabel} holdRevision={holdRevision} />}
+    {!preview.data && !hasSubmitted && (
+      <div className="plan-actions"><Button disabled>Check preflight before placing</Button></div>
+    )}
+    {orderState && <OrderStatus plan={plan} state={orderState} onUpdate={setLiveState} />}
+  </article>;
+}
+
+
+function PreflightConsole({ plan, preview, submit, actionLabel, holdRevision }: { plan: Plan; preview: ReturnType<typeof usePlanSubmission>["preview"]; submit: ReturnType<typeof usePlanSubmission>["submit"]; actionLabel: string; holdRevision: string }) {
+  const { draft } = plan;
+  if (!preview.data) return null;
+  return <section aria-label="Preflight console" className="plan-console">
+      <h3>Preflight snapshot</h3>
+      <Sizing size={preview.data.sizing} />
+      <p>{preview.data.market_data_type === "delayed" ? "Delayed" : preview.data.market_data_type} data · {preview.data.quote.freshness} when checked · {preview.data.quote.received_at ?? "timestamp unavailable"}</p>
+      {preview.data.blocks.length
+        ? <ul>{preview.data.blocks.map((block) => <li key={block}>{blockNames[block] ?? block}</li>)}</ul>
+        : <p>Preflight checks passed. Hold 0.4 s to submit revision {plan.revision} to your paper account; guards re-check at send time.</p>}
+      <details><summary>{draft.instrument === "option" ? "Single-leg long option order" : "Parent-linked stock order graph"}</summary><ul>{preview.data.legs.map((leg) =>
+        <li key={leg.role}>{leg.role}: {leg.quantity} · {leg.order_type} · {leg.tif}{leg.time_condition && ` · ${leg.time_condition}`}</li>)}</ul></details>
+      <div className="plan-actions">
+        {preview.data.eligible && !submit.isPending
+          ? <RiskAddingButton label={actionLabel} revision={holdRevision} onAction={() => submit.mutate()} />
+          : <Button disabled>{submit.isPending ? "Submitting…" : "Blocked by guardrails"}</Button>}
+      </div>
+      {submit.error && <p role="alert">{planError(submit.error)}</p>}
+    </section>;
+}

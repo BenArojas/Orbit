@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import type { UseQueryResult } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
-import { toast } from "sonner";
 import { RiskAddingButton } from "../safety";
 import { blockNames } from "../plans/api";
-import { fmtMoney, liveApi, liveError, type LiveOrbitTrade } from "./api";
+import { fmtMoney, liveError, type LiveOrbitTrade, type WidenPreview } from "./api";
+import { useSettledStop } from "./useSettledStop";
+import { useEscapeToClose } from "./useEscapeToClose";
+import { useWidenStop } from "./useWidenStop";
 
 const REASON_CHIPS = [
   "Support is just below",
@@ -12,92 +14,45 @@ const REASON_CHIPS = [
   "News is moving it",
 ] as const;
 
-export function WidenInline({ trade, initialStop, close }: {
-  trade: LiveOrbitTrade;
-  initialStop?: string;
-  close: () => void;
+function WidenStopInputs({ newStop, setNewStop, sliderMin, sliderMax }: {
+  newStop: string;
+  setNewStop: (stop: string) => void;
+  sliderMin: number;
+  sliderMax: number;
 }) {
-  const client = useQueryClient();
-  const currentStop = Number(trade.current_stop ?? "0");
-  const defaultNew = initialStop ?? Math.max(0.01, currentStop - 0.10).toFixed(2);
-  const [newStop, setNewStop] = useState(defaultNew);
-  const [settledStop, setSettledStop] = useState(defaultNew);
-  const [reason, setReason] = useState("");
+  return <div>
+    <label>
+      New stop ($)
+      <input aria-label="New stop price" inputMode="decimal" value={newStop} onChange={(e) => setNewStop(e.target.value)} />
+    </label>
+    <input
+      aria-label="New stop slider"
+      type="range"
+      min={sliderMin}
+      max={sliderMax}
+      step="0.01"
+      value={Number(newStop) || sliderMax}
+      onChange={(e) => setNewStop(Number(e.target.value).toFixed(2))}
+    />
+  </div>;
+}
 
-  useEffect(() => {
-    const timer = setTimeout(() => setSettledStop(newStop), 180);
-    return () => clearTimeout(timer);
-  }, [newStop]);
+function WidenRiskPreview({ preview }: { preview: UseQueryResult<WidenPreview, Error> }) {
+  return <div className="plan-sizing">
+    {preview.isPending && <span>Checking risk limit…</span>}
+    {preview.error && <span role="alert">{liveError(preview.error)}</span>}
+    {preview.data && <>
+      <span>Planned stop loss moves from <strong className="live-mono">{fmtMoney(preview.data.current_risk)}</strong> to <strong className={`live-mono ${preview.data.allowed ? "" : "live-down"}`}>{fmtMoney(preview.data.new_risk)}</strong>.</span>
+      <span>Per-trade limit: {fmtMoney(preview.data.max_risk)}.</span>
+      {!preview.data.allowed && (
+        <p role="alert">Blocked: {preview.data.blocks.map((b) => blockNames[b] ?? b).join(" ")}</p>
+      )}
+    </>}
+  </div>;
+}
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.isTrusted && event.key === "Escape") close();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [close]);
-
-  const preview = useQuery({
-    queryKey: ["widen-preview", trade.plan_id, trade.current_stop, settledStop],
-    queryFn: () => liveApi.widenPreview(trade.plan_id, settledStop),
-    enabled: !!settledStop && Number(settledStop) > 0 && Number(settledStop) < currentStop,
-    retry: false,
-  });
-
-  const widen = useMutation({
-    mutationFn: () => liveApi.widen(trade.plan_id, {
-      new_stop: newStop,
-      expected_stop: trade.current_stop ?? "",
-      reason: reason.trim(),
-    }),
-    onSuccess: async (res) => {
-      toast.warning(`Stop widened to $${res.new_stop}.`);
-      await client.invalidateQueries({ queryKey: ["live-snapshot"] });
-      close();
-    },
-  });
-
-  const sliderMin = Math.max(0.01, Number((currentStop - 1.50).toFixed(2)));
-  const sliderMax = Math.max(0.01, Number((currentStop - 0.01).toFixed(2)));
-  const reasonReady = reason.trim().length >= 8;
-  const canHold = newStop === settledStop && preview.isSuccess && preview.data.allowed && reasonReady && !widen.isPending;
-
-  return <section className="live-widen" aria-label="Widen stop inline" data-agent-hidden="">
-    <div className="live-catchup-head">
-      <div>
-        <h3>Widen your stop</h3>
-        <p>You would risk more than planned. It must fit your per-trade limit and include a reason saved to your log.</p>
-      </div>
-      <Button onClick={close}>Cancel <kbd>Esc</kbd></Button>
-    </div>
-    <div className="live-widen-grid">
-      <div>
-        <label>
-          New stop ($)
-          <input aria-label="New stop price" inputMode="decimal" value={newStop} onChange={(e) => setNewStop(e.target.value)} />
-        </label>
-        <input
-          aria-label="New stop slider"
-          type="range"
-          min={sliderMin}
-          max={sliderMax}
-          step="0.01"
-          value={Number(newStop) || sliderMax}
-          onChange={(e) => setNewStop(Number(e.target.value).toFixed(2))}
-        />
-      </div>
-      <div className="plan-sizing">
-        {preview.isPending && <span>Checking risk limit…</span>}
-        {preview.error && <span role="alert">{liveError(preview.error)}</span>}
-        {preview.data && <>
-          <span>Planned stop loss moves from <strong className="live-mono">{fmtMoney(preview.data.current_risk)}</strong> to <strong className={`live-mono ${preview.data.allowed ? "" : "live-down"}`}>{fmtMoney(preview.data.new_risk)}</strong>.</span>
-          <span>Per-trade limit: {fmtMoney(preview.data.max_risk)}.</span>
-          {!preview.data.allowed && (
-            <p role="alert">Blocked: {preview.data.blocks.map((b) => blockNames[b] ?? b).join(" ")}</p>
-          )}
-        </>}
-      </div>
-    </div>
+function WidenReasonPicker({ reason, setReason }: { reason: string; setReason: (reason: string) => void }) {
+  return <>
     <div className="live-chips" role="group" aria-label="Common widen reasons">
       {REASON_CHIPS.map((chip) => (
         <Button key={chip} aria-pressed={reason === chip} onClick={() => setReason(chip)}>{chip}</Button>
@@ -113,19 +68,63 @@ export function WidenInline({ trade, initialStop, close }: {
         onChange={(e) => setReason(e.target.value)}
       />
     </label>
-    <div className="live-actions">
-      {canHold ? (
-        <RiskAddingButton
-          label="Hold to widen stop"
-          revision={`${trade.plan_id}:${trade.current_stop}:${newStop}:${reason.trim()}`}
-          onAction={() => widen.mutate()}
-        />
-      ) : (
-        <Button disabled>
-          {!reasonReady ? "Enter a reason (8+ chars)" : preview.data && !preview.data.allowed ? "Blocked by risk limit" : "Hold to widen stop"}
-        </Button>
-      )}
+  </>;
+}
+
+function WidenHoldAction({ trade, newStop, reason, preview, reasonReady, canHold, onWiden }: {
+  trade: LiveOrbitTrade;
+  newStop: string;
+  reason: string;
+  preview: UseQueryResult<WidenPreview, Error>;
+  reasonReady: boolean;
+  canHold: boolean;
+  onWiden: () => void;
+}) {
+  return <div className="live-actions">
+    {canHold ? (
+      <RiskAddingButton
+        label="Hold to widen stop"
+        revision={`${trade.plan_id}:${trade.current_stop}:${newStop}:${reason.trim()}`}
+        onAction={onWiden}
+      />
+    ) : (
+      <Button disabled>
+        {!reasonReady ? "Enter a reason (8+ chars)" : preview.data && !preview.data.allowed ? "Blocked by risk limit" : "Hold to widen stop"}
+      </Button>
+    )}
+  </div>;
+}
+
+export function WidenInline({ trade, initialStop, close }: {
+  trade: LiveOrbitTrade;
+  initialStop?: string;
+  close: () => void;
+}) {
+  const currentStop = Number(trade.current_stop ?? "0");
+  const defaultNew = initialStop ?? Math.max(0.01, currentStop - 0.10).toFixed(2);
+  const [newStop, setNewStop] = useState(defaultNew);
+  const [reason, setReason] = useState("");
+  const settledStop = useSettledStop(newStop);
+  useEscapeToClose(close);
+  const { preview, widen, reasonReady, canHold } = useWidenStop({ trade, newStop, settledStop, reason, close });
+
+  const sliderMin = Math.max(0.01, Number((currentStop - 1.50).toFixed(2)));
+  const sliderMax = Math.max(0.01, Number((currentStop - 0.01).toFixed(2)));
+
+  return <section className="live-widen" aria-label="Widen stop inline" data-agent-hidden="">
+    <div className="live-catchup-head">
+      <div>
+        <h3>Widen your stop</h3>
+        <p>You would risk more than planned. It must fit your per-trade limit and include a reason saved to your log.</p>
+      </div>
+      <Button onClick={close}>Cancel <kbd>Esc</kbd></Button>
     </div>
+    <div className="live-widen-grid">
+      <WidenStopInputs newStop={newStop} setNewStop={setNewStop} sliderMin={sliderMin} sliderMax={sliderMax} />
+      <WidenRiskPreview preview={preview} />
+    </div>
+    <WidenReasonPicker reason={reason} setReason={setReason} />
+    <WidenHoldAction trade={trade} newStop={newStop} reason={reason} preview={preview} reasonReady={reasonReady} canHold={canHold} onWiden={() => widen.mutate()} />
     {widen.error && <p role="alert">{liveError(widen.error)}</p>}
   </section>;
 }

@@ -76,6 +76,8 @@ export const plansApi = {
   riskPreview: (request: RiskRequest) => sidecarRequest<RiskPreview>("POST", "/engine/risk-preview", request),
   acceptRisk: (request: RiskRequest) => sidecarRequest<{ items: Plan[] }>("POST", "/engine/risk-revisions", { ...request, accept: true }),
   watchStatus: (plan: Plan) => sidecarRequest<WatchStatus>("GET", `/engine/plans/${plan.id}/watch-status`),
+  stockConid: (symbol: string, signal?: AbortSignal) =>
+    sidecarRequest<{ conid: number }>("GET", `/market/conid/${encodeURIComponent(symbol)}?sec_type=STK`, undefined, signal),
 };
 export function planError(error: unknown) {
   if (error instanceof ApiError) {

@@ -7,7 +7,7 @@ from models.tws_execution_assistant import (
     TwsLiveArmRequest,
     TwsLivePolicyStatus,
 )
-from services.tws_broker_adapter import TwsPlaceOrderGuardError
+from services.tws_errors import TwsPlaceOrderGuardError
 
 
 @dataclass(frozen=True)

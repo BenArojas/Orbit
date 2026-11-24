@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { stopRailScale } from "./stopRailScale";
 import type { LiveOrbitTrade } from "./api";
 
 export function StopRail({ trade, onTighten, onOpenWiden }: {
@@ -9,26 +10,10 @@ export function StopRail({ trade, onTighten, onOpenWiden }: {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [dragPrice, setDragPrice] = useState<number | null>(null);
 
-  const stopVal = trade.current_stop ? Number(trade.current_stop) : null;
-  const entryVal = trade.avg_entry ? Number(trade.avg_entry) : null;
-  const nowVal = trade.current_price ? Number(trade.current_price) : null;
-  const targetVals = trade.targets.map((t) => Number(t.price)).filter(Number.isFinite);
+  const scale = stopRailScale(trade);
+  if (!scale) return <div className="live-rail"><p>Price rail waiting for entry or quote.</p></div>;
+  const { stopVal, entryVal, nowVal, rawMin, min, span, toPct, tick, tickDecimals } = scale;
 
-  const points = [stopVal, entryVal, nowVal, ...targetVals].filter((v): v is number => v != null && Number.isFinite(v));
-  if (points.length === 0) {
-    return <div className="live-rail"><p>Price rail waiting for entry or quote.</p></div>;
-  }
-
-  const rawMin = Math.min(...points);
-  const rawMax = Math.max(...points);
-  const pad = Math.max(0.25, (rawMax - rawMin) * 0.14);
-  const min = rawMin - pad;
-  const max = rawMax + pad;
-  const span = Math.max(0.01, max - min);
-  const toPct = (price: number) => Math.max(3, Math.min(97, ((price - min) / span) * 100));
-
-  const tick = Math.max(0.0001, Number(trade.min_tick ?? "0.01") || 0.01);
-  const tickDecimals = Math.max(2, (String(tick).split(".")[1] ?? "").length);
   const clientXToPrice = (clientX: number) => {
     const rect = svgRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0) return stopVal ?? rawMin;
@@ -42,6 +27,19 @@ export function StopRail({ trade, onTighten, onOpenWiden }: {
   return <div className="live-rail" aria-label="Trade price rail">
     <svg ref={svgRef} viewBox="0 0 600 72" role="img" aria-label={`${trade.symbol} stop, entry, current price, and targets`}>
       <line x1="18" y1="36" x2="582" y2="36" stroke="var(--edge)" strokeWidth="4" strokeLinecap="round" />
+      <RailRiskSpan shownStop={shownStop} entryVal={entryVal} toPct={toPct} />
+      <RailMarkers trade={trade} entryVal={entryVal} nowVal={nowVal} toPct={toPct} />
+      <StopHandle trade={trade} shownStop={shownStop} entryVal={entryVal} stopVal={stopVal} dragPrice={dragPrice} setDragPrice={setDragPrice} clientXToPrice={clientXToPrice} toPct={toPct} onTighten={onTighten} onOpenWiden={onOpenWiden} />
+    </svg>
+    <RailLegend trade={trade} shownStop={shownStop} entryVal={entryVal} nowVal={nowVal} />
+    {trade.can_modify_stop && (
+      <p>Drag the stop right to tighten immediately. Dragging left opens the inline widen check.</p>
+    )}
+  </div>;
+}
+
+function RailRiskSpan({ shownStop, entryVal, toPct }: { shownStop: number | null; entryVal: number | null; toPct: (price: number) => number }) {
+  return <>
       {shownStop != null && entryVal != null && (
         <line
           x1={toPct(Math.min(shownStop, entryVal)) * 6}
@@ -52,6 +50,11 @@ export function StopRail({ trade, onTighten, onOpenWiden }: {
           strokeWidth="4"
         />
       )}
+  </>;
+}
+
+function RailMarkers({ trade, entryVal, nowVal, toPct }: { trade: LiveOrbitTrade; entryVal: number | null; nowVal: number | null; toPct: (price: number) => number }) {
+  return <>
       {entryVal != null && (
         <g transform={`translate(${toPct(entryVal) * 6}, 36)`}>
           <circle r="5" fill="var(--ink2)" />
@@ -71,6 +74,11 @@ export function StopRail({ trade, onTighten, onOpenWiden }: {
           <rect x="-3" y="-12" width="6" height="24" rx="2" fill="var(--c30)" />
         </g>
       )}
+  </>;
+}
+
+function StopHandle({ trade, shownStop, entryVal, stopVal, dragPrice, setDragPrice, clientXToPrice, toPct, onTighten, onOpenWiden }: { trade: LiveOrbitTrade; shownStop: number | null; entryVal: number | null; stopVal: number | null; dragPrice: number | null; setDragPrice: Dispatch<SetStateAction<number | null>>; clientXToPrice: (x: number) => number; toPct: (price: number) => number; onTighten: (stop: string) => void; onOpenWiden: (stop: string) => void }) {
+  return <>
       {shownStop != null && (
         <g
           transform={`translate(${toPct(shownStop) * 6}, 36)`}
@@ -97,15 +105,14 @@ export function StopRail({ trade, onTighten, onOpenWiden }: {
           <text y="24" textAnchor="middle" fill="var(--ink)" fontSize="10" fontWeight="600">Stop</text>
         </g>
       )}
-    </svg>
-    <div className="live-rail-legend live-mono">
+  </>;
+}
+
+function RailLegend({ trade, shownStop, entryVal, nowVal }: { trade: LiveOrbitTrade; shownStop: number | null; entryVal: number | null; nowVal: number | null }) {
+  return <div className="live-rail-legend live-mono">
       {shownStop != null && <span>Stop ${shownStop.toFixed(2)}</span>}
       {entryVal != null && <span>Entry ${entryVal.toFixed(2)}</span>}
       {nowVal != null && <span>Now ${nowVal.toFixed(2)}</span>}
       {trade.targets.map((t) => <span key={t.index}>T{t.index + 1} ${t.price}{t.filled ? " (filled)" : ""}</span>)}
-    </div>
-    {trade.can_modify_stop && (
-      <p>Drag the stop right to tighten immediately. Dragging left opens the inline widen check.</p>
-    )}
-  </div>;
+    </div>;
 }

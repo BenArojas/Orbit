@@ -11,7 +11,7 @@
  */
 
 import { sidecarRequest } from "@/lib/sidecarClient";
-import { Timeframe } from "@/store/chart";
+import { Timeframe } from "@/types/chart";
 
 // ── Market / instruments ────────────────────────────────────
 export interface QuoteResponse {
