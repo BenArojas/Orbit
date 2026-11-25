@@ -8,13 +8,11 @@ dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.34.0",
     "httpx>=0.28.0",
-    "aiolimiter>=1.2.1",
     "pydantic>=2.10.0",
     "polars>=1.20.0",
     "pandas>=2.2.0",
     "pandas-ta>=0.4.71b0",
     "websockets>=14.0",
-    "psutil>=6.0.0",
     "fastmcp~=3.4",
     "ib-async>=1.0.1",
     "exchange-calendars>=4.6.0",
@@ -26,7 +24,6 @@ dev = [
     "pyinstaller>=6.0",
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
-    "syrupy>=4.6.0",
 ]
 
 [tool.pytest.ini_options]

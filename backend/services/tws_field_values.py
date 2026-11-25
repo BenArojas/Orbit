@@ -2,12 +2,9 @@
 import logging
 import math
 import re
-from typing import TYPE_CHECKING
 
 from ib_async import Order
 
-if TYPE_CHECKING:
-    from models.execution_plan import ExecutionPlan
 
 
 _IBKR_UNSET = 1.7976931348623157e+308
@@ -80,10 +77,3 @@ def _order_oca_group(order: Order) -> str | None:
 
 def _order_ref(order: Order) -> str | None:
     return order.orderRef or None
-
-
-def _apply_plan_prices(order: Order, plan: "ExecutionPlan") -> None:
-    if plan.order_type in ("LMT", "STP LMT") and plan.limit_price is not None:
-        order.lmtPrice = plan.limit_price
-    if plan.order_type in ("STP", "STP LMT") and plan.stop_price is not None:
-        order.auxPrice = plan.stop_price

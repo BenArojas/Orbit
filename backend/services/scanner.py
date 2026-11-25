@@ -51,9 +51,11 @@ from constants.ibkr_history import TIMEFRAME_SPEC
 from exceptions import IBKRAuthError, IBKRConnectionError, IBKRRateLimitError, IBKRRequestError
 from models import CandleData
 from services.db import DatabaseService
-from services.ibkr import IBKRService
+from services.scanner_alert_delivery import ScannerAlertDelivery
+from domain.alert_conditions import _NEWS_CANDLE_LOOKBACK, _evaluate_news_candle_metric, _passes, _scalar_pair
+from services.tws_data import TwsDataService
 from services.indicators import IndicatorService
-from services.moonmarket import MoonMarketService
+from services.tws_account_scope import selected_account_scope
 from services.rs_leaders import _is_verified_us_stock
 from services.setup_evidence import US_EXTENDED, US_RTH, evidence_is_current
 
@@ -77,13 +79,13 @@ _MIN_RULE_INTERVAL = 60  # seconds
 _DEFAULT_INTERVAL = 300  # 5 minutes
 
 # News candle detection — fixed 20-bar lookback for all averages.
-_NEWS_CANDLE_LOOKBACK = 20
+
 
 # Indicators that are derived from raw OHLCV directly without IndicatorService.
 _RAW_BAR_FIELDS = {"close", "open", "high", "low", "volume"}
 
 
-class ScannerService:
+class ScannerService(ScannerAlertDelivery):
     """
     Background trigger scanner — the heartbeat of the Parallax alert system.
 
@@ -101,7 +103,7 @@ class ScannerService:
         scanner.on_trigger_fired = cb
     """
 
-    def __init__(self, ibkr: IBKRService, db: DatabaseService) -> None:
+    def __init__(self, ibkr: TwsDataService, db: DatabaseService) -> None:
         self.ibkr = ibkr
         self.db = db
         self._task: asyncio.Task | None = None
@@ -266,7 +268,7 @@ class ScannerService:
     async def _evaluate_due_setup_plans(self) -> None:
         """Evaluate only plans owned by the currently provider-selected account."""
         try:
-            scope = await MoonMarketService(self.ibkr).selected_account_scope()
+            scope = await selected_account_scope(self.ibkr)
         except (IBKRAuthError, IBKRConnectionError, IBKRRateLimitError, IBKRRequestError) as exc:
             log.info("Setup plan scan has no current account scope: %s", exc.message)
             return
@@ -433,7 +435,7 @@ class ScannerService:
             log.exception("Setup plan %s evaluation failed", plan["id"])
 
         try:
-            current_scope = await MoonMarketService(self.ibkr).selected_account_scope()
+            current_scope = await selected_account_scope(self.ibkr)
         except (IBKRAuthError, IBKRConnectionError, IBKRRateLimitError, IBKRRequestError):
             return
         if current_scope != scope:
@@ -708,312 +710,3 @@ class ScannerService:
         ]
 
     # ── Hit recording + IBKR mirror ──────────────────────────
-
-    async def _resolve_expire_days(self, rule: dict) -> int | None:
-        """
-        For IBKR-mirror hits, look up watchlist_config[ibkr_mirror_target]
-        for an auto_expire_days override. Returns None when no override
-        is configured (tag-only or "no expiry").
-
-        Returns None when no watchlist_config row exists for the mirror target —
-        caller treats this as "permanent until manual move." This is intentional:
-        auto-expire is now exclusively a watchlist-level setting, no per-rule fallback.
-        """
-        target = rule.get("ibkr_mirror_target")
-        if not target:
-            return None
-        try:
-            cfg = await self.db.get_watchlist_config(target)
-        except sqlite3.Error as exc:
-            log.warning(
-                "watchlist_config DB lookup failed for '%s': %s",
-                target, exc,
-            )
-            return None
-        if cfg is None:
-            return None
-        return cfg.get("auto_expire_days")
-
-    async def _record_hit(
-        self,
-        rule: dict,
-        target: dict,
-        values: list[dict],
-    ) -> bool:
-        """
-        Persist a trigger hit. Optionally mirrors to an IBKR watchlist when
-        rule['ibkr_mirror_target'] is set. Returns True on a fresh insert,
-        False on dedup.
-        """
-        today = time.strftime("%Y-%m-%d")
-        timeframe = rule.get("timeframe", "1D")
-        revision = int(rule.get("revision", 1))
-        revision_tag = f":r{revision}" if revision > 1 else ""
-        dedup_key = f"{rule['id']}{revision_tag}:{target['conid']}:{today}:{timeframe}"
-        mirror = rule.get("ibkr_mirror_target")
-        source = rule.get("watchlist_name") if mirror else None
-
-        expires_at: str | None = None
-        if mirror:
-            expire_days = await self._resolve_expire_days(rule)
-            if expire_days is not None and expire_days > 0:
-                # +N days from now in UTC SQLite text format.
-                from datetime import datetime, timedelta, timezone
-                expires_at = (
-                    datetime.now(timezone.utc) + timedelta(days=expire_days)
-                ).strftime("%Y-%m-%d %H:%M:%S")
-
-        hit_id = await self.db.record_trigger_hit(
-            rule_id=rule["id"],
-            conid=target["conid"],
-            symbol=target.get("symbol", ""),
-            dedup_key=dedup_key,
-            condition_values=values,
-            watchlist_name=rule.get("watchlist_name"),
-            rule_revision=revision,
-            source_watchlist=source,
-            target_watchlist=mirror,
-            expires_at=expires_at,
-            repeat_on_transition=not bool(mirror),
-        )
-        if hit_id is None:
-            log.debug("Rule %d/%s has no new alert (dedup)", rule["id"], target["conid"])
-            return False
-
-        log.info(
-            "Trigger FIRED: rule_id=%d %s (%s)",
-            rule["id"], target.get("symbol", ""), target["conid"],
-        )
-
-        if mirror and source:
-            try:
-                await self.ibkr.move_between_watchlists(
-                    conid=int(target["conid"]),
-                    source_name=source,
-                    target_name=mirror,
-                )
-            except (IBKRAuthError, IBKRConnectionError, IBKRRateLimitError, IBKRRequestError) as exc:
-                log.error(
-                    "ibkr_mirror move failed for hit %s (rule %d, conid %d): %s — "
-                    "hit recorded but stock not moved in IBKR",
-                    hit_id, rule["id"], target["conid"],
-                    exc.message,
-                )
-
-        await self._broadcast_trigger_alert(hit_id, rule, target, values)
-        return True
-
-    async def _broadcast_trigger_alert(
-        self,
-        hit_id: int,
-        rule: dict,
-        target: dict,
-        values: list[dict],
-    ) -> None:
-        """Fire the on_trigger_fired callback used for WS push to the frontend."""
-        if self.on_trigger_fired is None:
-            return
-        try:
-            await self.on_trigger_fired(hit_id, rule, target, values)
-        except Exception as exc:  # noqa: BLE001 — callback errors must never crash the scanner
-            log.error("on_trigger_fired callback raised: %s", exc, exc_info=True)
-
-    # ── Auto-expire return (Phase 6.8) ───────────────────────
-
-    async def _return_expired_hits(self) -> None:
-        """
-        Find trigger hits whose expiry has passed and move their stock back
-        to the original source watchlist (target → source). Runs once per
-        heartbeat before evaluating due rules.
-        """
-        try:
-            expired = await self.db.get_expired_hits()
-        except sqlite3.Error as exc:
-            log.error("get_expired_hits DB error: %s", exc)
-            return
-
-        for hit in expired:
-            hit_id = hit.get("id")
-            conid = hit.get("conid")
-            source = hit.get("source_watchlist")
-            target = hit.get("target_watchlist")
-            if hit_id is None or conid is None or not source or not target:
-                log.warning("Expired hit %s missing fields — skipping", hit_id)
-                continue
-
-            try:
-                await self.ibkr.move_between_watchlists(
-                    conid=int(conid),
-                    source_name=target,   # reverse: move BACK from target
-                    target_name=source,   # to the original source watchlist
-                )
-            except IBKRRequestError as exc:
-                if exc.status_code == 404:
-                    log.warning(
-                        "Auto-expire: watchlist not found for hit %s (%s → %s) — "
-                        "marking moved_back to stop retrying",
-                        hit_id, target, source,
-                    )
-                else:
-                    log.error(
-                        "Auto-expire move failed for hit %s (conid %s, %s → %s): %s — "
-                        "will retry next tick",
-                        hit_id, conid, target, source, exc.detail,
-                    )
-                    continue
-            except (IBKRAuthError, IBKRConnectionError) as exc:
-                log.warning(
-                    "Auto-expire: IBKR unavailable (%s) — aborting expire pass this tick",
-                    exc.message,
-                )
-                return
-            except IBKRRateLimitError:
-                log.warning("Auto-expire: rate limited — aborting expire pass this tick")
-                return
-
-            try:
-                await self.db.mark_moved_back(int(hit_id))
-            except sqlite3.Error as exc:
-                log.error(
-                    "mark_moved_back DB error for hit %s after successful IBKR move: %s",
-                    hit_id, exc,
-                )
-
-
-# ── Module-level helpers ─────────────────────────────────────
-
-
-def _passes(op: str, actual: float, thr: float | None, prev: float | None) -> bool:
-    """Per-condition predicate. Module-level so tests can call it directly."""
-    if thr is None:
-        return bool(actual)
-    if op == "above":
-        return actual > thr
-    if op == "below":
-        return actual < thr
-    if op == "crosses_above":
-        return prev is not None and prev <= thr and actual > thr
-    if op == "crosses_below":
-        return prev is not None and prev >= thr and actual < thr
-    if op == "fires":
-        return actual >= thr
-    return False
-
-
-def _scalar_pair(
-    indicator: str,
-    result: Any,
-    last_close: float,
-    last_volume: float,
-    candles: list[CandleData],
-) -> tuple[float | None, float | None]:
-    """
-    Return (current, previous) scalar values for one indicator, applying
-    the per-indicator semantics documented in the module docstring.
-
-    `result` is the IndicatorResult from IndicatorService or None when the
-    indicator failed to compute.
-    """
-    if indicator == "volume":
-        prev = float(candles[-2].volume) if len(candles) >= 2 else None
-        return last_volume, prev
-
-    if result is None or not getattr(result, "values", None):
-        return None, None
-
-    vals = result.values
-
-    def _scalar(entry: Any) -> float | None:
-        if entry is None:
-            return None
-
-        if indicator == "macd":
-            return entry.histogram if entry.histogram is not None else entry.value
-
-        if indicator == "stoch":
-            return entry.value
-
-        if indicator.startswith("ema_"):
-            if entry.value is None:
-                return None
-            return last_close - entry.value
-
-        if indicator == "vwap":
-            if entry.value is None:
-                return None
-            return last_close - entry.value
-
-        if indicator == "bbands":
-            upper = entry.upper
-            lower = entry.lower
-            if upper is None or lower is None:
-                return None
-            band_width = upper - lower
-            if band_width == 0:
-                return None
-            return (last_close - lower) / band_width
-
-        # Default: rsi, atr, adx, obv
-        return entry.value
-
-    curr = _scalar(vals[-1])
-    prev = _scalar(vals[-2]) if len(vals) >= 2 else None
-    return curr, prev
-
-
-def _evaluate_news_candle_metric(
-    method: str | None,
-    candles: list[CandleData],
-) -> float | None:
-    """
-    Compute the news-candle metric for the last bar using a 20-bar lookback.
-
-    Methods:
-      - volume_spike: last.volume / avg(prev 20 volumes)     (multiplier)
-      - range_spike:  (high-low) / avg(prev 20 ranges)       (multiplier)
-      - gap:          |open - prev.close| / prev.close * 100 (percentage)
-      - long_wick:    max(upper_wick, lower_wick) / body     (ratio)
-
-    Returns the metric value or None if it can't be computed. The caller
-    feeds this into the bar dict as `bar["news_candle"]` and `_passes`
-    compares it against the rule threshold using "above"/"fires".
-    """
-    if not method or len(candles) < 2:
-        return None
-
-    last = candles[-1]
-
-    if method == "volume_spike":
-        if len(candles) < _NEWS_CANDLE_LOOKBACK + 1:
-            return None
-        window = candles[-_NEWS_CANDLE_LOOKBACK - 1:-1]
-        avg_vol = sum(c.volume for c in window) / len(window)
-        if avg_vol <= 0:
-            return None
-        return float(last.volume) / avg_vol
-
-    if method == "range_spike":
-        if len(candles) < _NEWS_CANDLE_LOOKBACK + 1:
-            return None
-        window = candles[-_NEWS_CANDLE_LOOKBACK - 1:-1]
-        avg_range = sum((c.high - c.low) for c in window) / len(window)
-        if avg_range <= 0:
-            return None
-        return float(last.high - last.low) / avg_range
-
-    if method == "gap":
-        prev = candles[-2]
-        if prev.close == 0:
-            return None
-        return abs(last.open - prev.close) / prev.close * 100.0
-
-    if method == "long_wick":
-        body = abs(last.close - last.open)
-        if body == 0:
-            return None
-        upper_wick = last.high - max(last.open, last.close)
-        lower_wick = min(last.open, last.close) - last.low
-        return max(upper_wick, lower_wick) / body
-
-    log.warning("Scanner: unknown news_candle_method '%s'", method)
-    return None

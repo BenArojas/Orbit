@@ -2,7 +2,7 @@
 import logging
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from deps import get_db, get_scanner, require_ibkr_auth
+from deps import get_db, get_scanner, require_product_data
 from models import (
     TriggerRuleCreate, TriggerRuleUpdate, TriggerRuleResponse,
     TriggerHitResponse, RuleTemplateResponse, RuleTemplateCreate,
@@ -10,9 +10,9 @@ from models import (
     SetupPlanDetail, SetupPlanReviewRequest,
 )
 from services.db import DatabaseService
-from services.ibkr import IBKRService
+from services.tws_data import TwsDataService
 from services.instrument_identity import InstrumentIdentityService
-from services.moonmarket import MoonMarketService
+from services.tws_account_scope import selected_account_scope
 from services.scanner import ScannerService
 from exceptions import InstrumentCacheMissError
 
@@ -20,9 +20,9 @@ log = logging.getLogger("parallax.triggers")
 router = APIRouter(prefix="/triggers", tags=["triggers"])
 
 
-async def _setup_plan_scope(ibkr: IBKRService) -> tuple[str, str]:
+async def _setup_plan_scope(ibkr: TwsDataService) -> tuple[str, str]:
     """Resolve ownership from IBKR's provider-selected account, never request data."""
-    scope = await MoonMarketService(ibkr).selected_account_scope()
+    scope = await selected_account_scope(ibkr)
     if scope is None:
         raise HTTPException(
             503,
@@ -92,7 +92,7 @@ async def delete_rule(rule_id: int, db: DatabaseService = Depends(get_db)):
 @router.get("/setup-plans", response_model=list[SetupPlanSummary])
 async def list_setup_plans(
     db: DatabaseService = Depends(get_db),
-    ibkr: IBKRService = Depends(require_ibkr_auth),
+    ibkr: TwsDataService = Depends(require_product_data),
 ):
     owner_account_id, account_mode = await _setup_plan_scope(ibkr)
     return await db.list_setup_plans(owner_account_id, account_mode)
@@ -102,7 +102,7 @@ async def list_setup_plans(
 async def get_setup_plan(
     plan_id: int,
     db: DatabaseService = Depends(get_db),
-    ibkr: IBKRService = Depends(require_ibkr_auth),
+    ibkr: TwsDataService = Depends(require_product_data),
 ):
     owner_account_id, account_mode = await _setup_plan_scope(ibkr)
     plan = await db.get_setup_plan(plan_id, owner_account_id, account_mode)
@@ -115,7 +115,7 @@ async def get_setup_plan(
 async def create_setup_plan(
     body: SetupPlanCreate,
     db: DatabaseService = Depends(get_db),
-    ibkr: IBKRService = Depends(require_ibkr_auth),
+    ibkr: TwsDataService = Depends(require_product_data),
 ):
     owner_account_id, account_mode = await _setup_plan_scope(ibkr)
     try:
@@ -152,7 +152,7 @@ async def update_setup_plan(
     plan_id: int,
     updates: SetupPlanUpdate,
     db: DatabaseService = Depends(get_db),
-    ibkr: IBKRService = Depends(require_ibkr_auth),
+    ibkr: TwsDataService = Depends(require_product_data),
 ):
     owner_account_id, account_mode = await _setup_plan_scope(ibkr)
     fields = updates.model_dump(exclude_unset=True)
@@ -175,7 +175,7 @@ async def review_setup_plan(
     plan_id: int,
     body: SetupPlanReviewRequest,
     db: DatabaseService = Depends(get_db),
-    ibkr: IBKRService = Depends(require_ibkr_auth),
+    ibkr: TwsDataService = Depends(require_product_data),
 ):
     owner_account_id, account_mode = await _setup_plan_scope(ibkr)
     try:
@@ -193,7 +193,7 @@ async def review_setup_plan(
 async def archive_setup_plan(
     plan_id: int,
     db: DatabaseService = Depends(get_db),
-    ibkr: IBKRService = Depends(require_ibkr_auth),
+    ibkr: TwsDataService = Depends(require_product_data),
 ):
     owner_account_id, account_mode = await _setup_plan_scope(ibkr)
     if not await db.archive_setup_plan(plan_id, owner_account_id, account_mode):

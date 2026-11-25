@@ -48,10 +48,10 @@ low-risk one-off bug may use manual verification.
 
 | Promise | Existing anchors |
 |---|---|
-| Trading safety | `backend/tests/test_orders_router.py`, `src/orbit/OrderTicket/__tests__/OrderTicket.test.tsx` |
+| Trading safety | `backend/tests/test_sidecar_boundary.py`, `backend/tests/test_orders_router.py`, `backend/tests/test_phase5_submission.py`, and `src/orbit/foundation/PlanAgentShell.browser.spec.ts` |
 | Stored-data integrity | `backend/tests/test_db_concurrent_writes.py` |
 | Review and migration recovery | `backend/tests/test_review_workflow.py`, `backend/tests/test_db_migrations.py`, and `src/orbit/foundation/review/Review.browser.spec.ts`; fake broker and temporary SQLite only |
-| Sidecar/external failure | `backend/tests/test_gateway.py`, `src/lib/sidecarClient.test.ts` |
+| Sidecar/external failure | `backend/tests/test_execution_assistant_connect.py`, `src/lib/sidecarClient.test.ts`, `scripts/check-sidecar-boundary.py` |
 | Module entry/main flows | tests beside `src/orbit/` and each `src/modules/<module>/` surface |
 | Backend trust boundaries | `backend/tests/test_agent_manifest.py`, `backend/tests/test_mcp_readonly.py` |
 

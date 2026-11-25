@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { moonmarketApi } from "@/modules/moonmarket/api";
+import { optionsApi } from "@/services/optionsApi";
 import { plansApi } from "./api";
 
 export function useOptionPicker() {
@@ -14,13 +14,13 @@ export function useOptionPicker() {
     enabled: !!lookup, retry: false });
   const cid = underlying.isError ? undefined : underlying.data?.conid;
   const expirations = useQuery({ queryKey: ["option-expirations", cid],
-    queryFn: ({ signal }) => moonmarketApi.moonmarketOptionExpirations(cid!, lookup, signal),
+    queryFn: ({ signal }) => optionsApi.expirations(cid!, lookup, signal),
     enabled: !!cid, retry: false });
   const chain = useQuery({ queryKey: ["option-strikes", cid, expiration],
-    queryFn: ({ signal }) => moonmarketApi.moonmarketOptionChain(cid!, expiration, signal),
+    queryFn: ({ signal }) => optionsApi.chain(cid!, expiration, signal),
     enabled: !!cid && !!expiration, retry: false });
   const contract = useQuery({ queryKey: ["option-contract", cid, expiration, strike],
-    queryFn: ({ signal }) => moonmarketApi.moonmarketOptionContract(cid!, expiration, Number(strike), signal),
+    queryFn: ({ signal }) => optionsApi.contract(cid!, expiration, Number(strike), signal),
     enabled: !!cid && !!expiration && !!strike, retry: false });
   const picked = contract.isSuccess && !contract.isFetching ? contract.data.data[right] : undefined;
   const error = underlying.error || expirations.error || chain.error || contract.error;

@@ -30,7 +30,7 @@ from constants import (
     SECTORS_DEFENSIVE,
     SECTORS_OFFENSIVE,
 )
-from services.ibkr import IBKRService
+from services.tws_data import TwsDataService
 from services.indicators import IndicatorService
 
 log = logging.getLogger("parallax.services.sectors")
@@ -42,7 +42,7 @@ class SectorService:
     Created once in the sector router, reused across requests.
     """
 
-    def __init__(self, ibkr: IBKRService) -> None:
+    def __init__(self, ibkr: TwsDataService) -> None:
         self.ibkr = ibkr
         # Cache: symbol → conid (populated on first call)
         self._conid_cache: dict[str, int] = {}

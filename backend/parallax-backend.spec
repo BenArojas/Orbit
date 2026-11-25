@@ -57,19 +57,19 @@ a = Analysis(
         "sidecar_security",
         "config",
         "constants",
-        "state",
+
         "deps",
         "exceptions",
         "cache",
-        "rate_control",
+
         "models",
-        "routers.auth",
+
         "routers.fibonacci",
-        "routers.gateway",
+
         "routers.health",
         "routers.indicators",
         "routers.market",
-        "routers.screener",
+
         "routers.sectors",
         "routers.settings",
         "routers.triggers",
@@ -77,18 +77,18 @@ a = Analysis(
         "routers.watchlist_config",
         "routers.ws",
         "services.db",
-        "services.gateway",
-        "services.ibkr",
+
+
         "services.indicators",
         "services.scanner",
-        "services.screener",
+
         "services.sectors",
         # ── Third-party ───────────────────────────────────────────────────
         *pandas_ta_hiddenimports,
         *pandas_hiddenimports,
-        "polars",
-        "polars._utils",
-        "aiolimiter",
+
+
+
         "websockets",
         "websockets.legacy",
         "websockets.legacy.server",

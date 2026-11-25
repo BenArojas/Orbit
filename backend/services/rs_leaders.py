@@ -19,7 +19,7 @@ import httpx
 
 from exceptions import IBKRAuthError, IBKRError
 from models.rs import RSItem, RSLeadersResponse, RSLeadersSourceResponse, RSRatingItem, RSRatingsResponse
-from services.ibkr import IBKRService
+from services.tws_data import TwsDataService
 from services.instrument_identity import InstrumentIdentityService
 
 log = logging.getLogger("parallax.services.rs_leaders")
@@ -182,7 +182,7 @@ class RSLeadersService:
 
     def __init__(
         self,
-        ibkr: IBKRService,
+        ibkr: TwsDataService,
         identity: InstrumentIdentityService,
         *,
         cache_path: Path | None = None,

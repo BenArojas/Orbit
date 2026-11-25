@@ -7,10 +7,7 @@ import exchange_calendars as xcals
 from zoneinfo import ZoneInfo
 
 from constants import SECTOR_ETFS
-from cache import cache
 from services.market_assessment import ALL_SYMBOLS, INDEX_SYMBOLS, MarketAssessmentService
-from services.ibkr import IBKRService
-import services.ibkr as ibkr_module
 
 
 class _AssessmentIbkr:
@@ -125,28 +122,6 @@ async def test_reconciliation_replaces_cached_preclose_close_with_corrected_prov
     assert corrected.indices[0].close == 99.0
     assert corrected.indices[0].ema21_distance_pct == pytest.approx((99 / corrected.indices[0].ema21 - 1) * 100)
     assert ibkr.cached_daily[1]["data"][-1]["c"] == 101.0
-
-
-@pytest.mark.asyncio
-async def test_ibkr_fresh_history_bypasses_cached_history_and_reads_corrected_provider_value(monkeypatch):
-    cache_key = "history:1:bar=1d:outside_rth=False:period=1y"
-    await cache.delete(cache_key)
-    client = object.__new__(IBKRService)
-    client.ensure_accounts = AsyncMock()
-    client._request = AsyncMock(side_effect=[
-        {"data": [{"t": "20261002", "c": 101}]},
-        {"data": [{"t": "20261002", "c": 99}]},
-    ])
-    monkeypatch.setattr(ibkr_module, "dump_if_first", lambda *_args: None)
-
-    try:
-        cached = await client.history(1, period="1y", bar="1d", outside_rth=False)
-        fresh = await client.history_fresh(1, period="1y", bar="1d", outside_rth=False)
-        assert cached["data"][-1]["c"] == 101
-        assert fresh["data"][-1]["c"] == 99
-        assert client._request.await_count == 2
-    finally:
-        await cache.delete(cache_key)
 
 
 def _shared_calculation_service():

@@ -21,10 +21,10 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
-from deps import get_db, get_product_data as get_ibkr
+from deps import get_db, get_product_data
 from exceptions import IBKRError
 from services.db import DatabaseService
-from services.ibkr import IBKRService
+from services.tws_data import TwsDataService
 
 log = logging.getLogger("parallax.watchlist_config")
 router = APIRouter(prefix="/watchlist-config", tags=["watchlist-config"])
@@ -75,7 +75,7 @@ async def put_watchlist_config(
     name: str,
     body: WatchlistConfigUpdate,
     db: DatabaseService = Depends(get_db),
-    ibkr: IBKRService = Depends(get_ibkr),
+    ibkr: TwsDataService = Depends(get_product_data),
 ) -> dict[str, Any]:
     if not name.strip():
         raise HTTPException(status_code=400, detail="Watchlist name cannot be empty")

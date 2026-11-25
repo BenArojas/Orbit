@@ -12,46 +12,30 @@ from zoneinfo import ZoneInfo
 from typing import TYPE_CHECKING, Literal
 
 from fastapi import WebSocket
-from ib_async import IB, Contract, Fill, Order, PnL, PnLSingle, PriceCondition, TimeCondition, Trade
+from ib_async import IB, Contract, Fill, Order, PnLSingle, PriceCondition, TimeCondition, Trade
 from starlette.websockets import WebSocketState
 
-from models.broker_session import BrokerSessionMode
-from models.tws_order_capabilities import can_modify_order_type
-from services.tws_order_packages import derive_package_warnings
+from models.broker_connection import BrokerAdapterState, BrokerStatus, ReconciliationSummary
 from exceptions import IBKRConnectionError, IBKRRequestError
 from services.market_data_quality import quote_quality
 
-if TYPE_CHECKING:
-    from models.execution_plan import ExecutionPlan
 from models.tws_execution_assistant import (
     BarSnapshot,
-    BarsResponse,
-    InstrumentResult,
     MarketDataType,
     OrderSnapshot,
     PAPER_PORTS,
-    PaperOrderSubmission,
     PositionSnapshot,
     QuoteSnapshot,
     ReconciliationSnapshot,
-    TwsFlattenResult,
-    ReconciliationSummary,
-    TwsAdapterState,
     TwsAdvancedReject,
     TwsBarUpdateEvent,
     TwsDepthLevel,
     TwsDepthUpdateEvent,
     TwsFillEvent,
-    TwsModifyOrderRequest,
-    TwsOrderActionResult,
-    TwsOrderPackageLegSubmission,
-    TwsOrderPackagePreview,
-    TwsOrderPackageSubmission,
     TwsQuoteStreamEvent,
     TwsReconChangedEvent,
     TwsStreamStatusEvent,
     TwsStreamSubscribeRequest,
-    TwsStatusResponse,
 )
 
 from services.tws_reconnect_log import record_reconnected_positions, utc_timestamp
@@ -63,13 +47,12 @@ from services.tws_field_values import (
     _IBKR_UNSET, PAPER_ACCOUNT_PATTERN, _MDT_MAP, _EXPECTED_MDT_ERRORS,
     _ib_log, _EXPECTED_MDT_PATTERN, _SuppressExpectedMdtWarnings,
     _quote_val, _lmt_price, _nan_to_none, _order_stop_price,
-    _order_parent_id, _order_oca_group, _order_ref, _apply_plan_prices,
+    _order_parent_id, _order_oca_group, _order_ref,
 )
 
 from services.tws_stream_hub import TwsStreamHub
 from services.tws_market_reads import TwsMarketReads
 from services.tws_engine_orders import TwsEngineOrders
-from services.tws_assistant_orders import TwsAssistantOrders
 
 log = logging.getLogger(__name__)
 
@@ -83,7 +66,7 @@ class TwsBrokerAdapter:
 
     def _init_state(self) -> None:
         self._ib = IB()
-        self._state: TwsAdapterState = "not_initialized"
+        self._state: BrokerAdapterState = "not_initialized"
         self._client_id: int = 1
         self._last_host: str = "127.0.0.1"
         self._connected_port: int | None = None
@@ -94,7 +77,6 @@ class TwsBrokerAdapter:
         self._depth_streams: dict[int, dict[str, object]] = {}
         self._recon_changed_task: asyncio.Task | None = None
         self._pnl_singles: dict[int, PnLSingle] = {}
-        self._account_pnl: PnL | None = None
         self._data_semaphore = asyncio.Semaphore(4)
         self._entry_account_lock = asyncio.Lock()
         self._storage = None
@@ -106,7 +88,6 @@ class TwsBrokerAdapter:
         self._streams = TwsStreamHub(self)
         self._reads = TwsMarketReads(self)
         self._engine_orders = TwsEngineOrders(self)
-        self._assistant = TwsAssistantOrders(self)
 
     def _make_recon_changed_handler(self):
         def _on_recon_changed(*_args: object) -> None:
@@ -153,7 +134,6 @@ class TwsBrokerAdapter:
             await self._broadcast_stream_status(False)
             self._clear_stream_registry()
             self._pnl_singles.clear()
-            self._account_pnl = None
             self._contract_metadata_cache.clear()
 
         self._stream_connected_handler = _on_connected
@@ -401,7 +381,7 @@ class TwsBrokerAdapter:
                 continue
         return False
 
-    def get_status(self, mode: BrokerSessionMode, api_server_available: bool = False) -> TwsStatusResponse:
+    def get_status(self, api_server_available: bool = False) -> BrokerStatus:
         connected = self._state == "connected" and self._ib.isConnected()
         if connected:
             trades = self._ib.openTrades()
@@ -410,28 +390,18 @@ class TwsBrokerAdapter:
                 open_order_count=len(trades),
                 unmanaged_order_count=sum(1 for t in trades if t.order.clientId != self._client_id),
             )
-            if self._account_pnl is None:
-                accounts = self._ib.managedAccounts()
-                if accounts:
-                    self._account_pnl = self._ib.reqPnL(accounts[0], "")
         else:
             summary = ReconciliationSummary()
-        return TwsStatusResponse(
-            mode=mode,
+        return BrokerStatus(
             connected=connected,
             adapter_state=self._state,
             kill_switch_active=self._kill_switch_active,
             reconciliation_summary=summary,
             api_server_available=api_server_available,
-            day_pnl=_nan_to_none(self._account_pnl.dailyPnL) if self._account_pnl else None,
         )
 
     async def get_sec_type(self, conid: int) -> str | None:
         return await self._reads.get_sec_type(conid)
-
-
-    async def search_instruments(self, symbol: str) -> list[InstrumentResult]:
-        return await self._assistant.search_instruments(symbol)
 
 
     async def get_quote(self, conid: int, *, contract_info: dict | None = None) -> QuoteSnapshot:
@@ -440,36 +410,6 @@ class TwsBrokerAdapter:
 
     def get_reconciliation(self) -> ReconciliationSnapshot:
         return self._reads.get_reconciliation()
-
-
-    async def place_order(
-        self,
-        plan: "ExecutionPlan",
-        *,
-        mode: str,
-        live_policy: object | None = None,
-        advanced_override: list[str] | None = None,
-    ) -> PaperOrderSubmission:
-        return await self._assistant.place_order(plan, mode=mode, live_policy=live_policy, advanced_override=advanced_override)
-
-
-    async def place_paper_order(
-        self,
-        plan: "ExecutionPlan",
-        advanced_override: list[str] | None = None,
-    ) -> PaperOrderSubmission:
-        return await self._assistant.place_paper_order(plan, advanced_override)
-
-
-    async def place_order_package(
-        self,
-        preview: TwsOrderPackagePreview,
-        *,
-        mode: str,
-        live_policy: object | None = None,
-        advanced_override: list[str] | None = None,
-    ) -> TwsOrderPackageSubmission:
-        return await self._assistant.place_order_package(preview, mode=mode, live_policy=live_policy, advanced_override=advanced_override)
 
 
     def _ensure_order_mutation_allowed(
@@ -625,40 +565,3 @@ class TwsBrokerAdapter:
 
     def cancel_working_order(self, order_id: int, *, reducing: bool) -> dict:
         return self._engine_orders.cancel_working_order(order_id, reducing=reducing)
-
-
-    def cancel_order(self, order_id: int, *, mode: str = "paper", live_policy: object | None = None) -> TwsOrderActionResult:
-        return self._assistant.cancel_order(order_id, mode=mode, live_policy=live_policy)
-
-
-    async def modify_order(
-        self,
-        order_id: int,
-        req: TwsModifyOrderRequest,
-        *,
-        mode: str = "paper",
-        live_policy: object | None = None,
-        advanced_override: list[str] | None = None,
-    ) -> TwsOrderActionResult:
-        return await self._assistant.modify_order(order_id, req, mode=mode, live_policy=live_policy, advanced_override=advanced_override)
-
-
-    async def flatten_position(
-        self, conid: int, *, mode: str = "paper", live_policy: object | None = None,
-    ) -> TwsFlattenResult:
-        return await self._assistant.flatten_position(conid, mode=mode, live_policy=live_policy)
-
-
-    # Timeframe → (IBKR barSizeSetting, durationStr)
-    _TF_MAP: dict[str, tuple[str, str]] = {
-        "1m":  ("1 min",   "1 D"),
-        "5m":  ("5 mins",  "5 D"),
-        "15m": ("15 mins", "10 D"),
-        "30m": ("30 mins", "20 D"),
-        "4h":  ("4 hours", "30 D"),
-        "1D":  ("1 day",   "1 Y"),
-        "1W":  ("1 week",  "3 Y"),
-    }
-
-    async def get_bars(self, conid: int, timeframe: str) -> BarsResponse:
-        return await self._assistant.get_bars(conid, timeframe)

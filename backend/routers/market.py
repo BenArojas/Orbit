@@ -1,6 +1,6 @@
 """
 Market data routes — quotes, candles, and symbol search.
-All data comes from IBKR Client Portal via the IBKRService.
+All data comes from IBKR Client Portal via the TwsDataService.
 
 Endpoints:
   GET  /market/quote/{conid}     — Full quote snapshot for a single instrument
@@ -26,9 +26,10 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from constants import DEFAULT_QUOTE_FIELDS_STR, PERIOD_BAR
-from deps import get_product_data as get_ibkr, get_instrument_identity, get_market_assessment, require_product_data as require_ibkr_auth
+from deps import get_product_data, get_instrument_identity, get_market_assessment, require_product_data
 from exceptions import IBKRError, SymbolNotFoundError
-from services.ibkr import IBKRService, _safe_float
+from services.tws_data import TwsDataService
+from services.tws_field_values import _quote_val as _safe_float
 from services.instrument_identity import InstrumentIdentityService
 from services.market_assessment import MarketAssessmentService
 from models.market_assessment import MarketAssessmentResponse
@@ -42,7 +43,7 @@ router = APIRouter(prefix="/market", tags=["market"])
 @router.get("/assessment", response_model=MarketAssessmentResponse)
 async def get_market_assessment_view(
     request: Request,
-    _ibkr: IBKRService = Depends(require_ibkr_auth),
+    _ibkr: TwsDataService = Depends(require_product_data),
     service: MarketAssessmentService = Depends(get_market_assessment),
 ) -> MarketAssessmentResponse:
     """Read the current completed-session Parallax market assessment."""
@@ -60,7 +61,7 @@ async def get_market_assessment_view(
 @router.get("/quote/{conid}")
 async def get_quote(
     conid: int,
-    ibkr: IBKRService = Depends(get_ibkr),
+    ibkr: TwsDataService = Depends(get_product_data),
     identity: InstrumentIdentityService = Depends(get_instrument_identity),
 ):
     """
@@ -135,7 +136,7 @@ def _quality_fields(data: dict) -> dict:
 @router.get("/quotes")
 async def get_quotes(
     conids: str = Query(..., description="Comma-separated IBKR conids, e.g. 1,2,3"),
-    ibkr: IBKRService = Depends(get_ibkr),
+    ibkr: TwsDataService = Depends(get_product_data),
 ):
     """
     Bundled market-data snapshot for many conids in a single request.
@@ -145,7 +146,7 @@ async def get_quotes(
     endpoint collapses that fan-out: the frontend builds one conid list
     and gets all quotes back via one HTTP round-trip.
 
-    Internally `IBKRService.snapshot()` chunks at 50 conids per IBKR
+    Internally `TwsDataService.snapshot()` chunks at 50 conids per IBKR
     call (Phase 8 / Task 2.1), pre-flights cold conids, and coalesces
     concurrent identical batches.
 
@@ -212,13 +213,13 @@ def _resolve_period(period: str) -> tuple[str, str] | dict:
 async def get_candles_bundled(
     conids: str = Query(..., description="Comma-separated IBKR conids, e.g. 1,2,3"),
     period: str = Query("1M", description="Time period: 1D, 5D, 1M, 3M, 6M, 1Y, 5Y, YTD"),
-    ibkr: IBKRService = Depends(get_ibkr),
+    ibkr: TwsDataService = Depends(get_product_data),
 ):
     """
     Bundled historical candles for many conids in one request.
 
     The backend fans out to one /iserver/marketdata/history call per conid,
-    bounded by IBKR's 5-concurrent cap (IBKRService._history_semaphore).
+    bounded by IBKR's 5-concurrent cap (TwsDataService._history_semaphore).
     On 429, per-conid retries honor Retry-After (up to 3 attempts). One
     conid failure never cancels the others.
 
@@ -254,7 +255,7 @@ async def get_candles_bundled(
 async def get_candles(
     conid: int,
     period: str = Query("1M", description="Time period: 1D, 5D, 1M, 3M, 6M, 1Y, 5Y, YTD"),
-    ibkr: IBKRService = Depends(get_ibkr),
+    ibkr: TwsDataService = Depends(get_product_data),
 ):
     """
     Fetch historical OHLCV candle data for charting (single conid).
@@ -290,7 +291,7 @@ async def get_candles(
 @router.get("/search")
 async def search_securities(
     q: str = Query(..., description="Symbol or company name to search"),
-    ibkr: IBKRService = Depends(get_ibkr),
+    ibkr: TwsDataService = Depends(get_product_data),
     identity: InstrumentIdentityService = Depends(get_instrument_identity),
 ):
     """
@@ -340,7 +341,7 @@ async def resolve_conid(
             "(e.g. GLD as the ARCA ETF vs. HKFE Gold Futures)."
         ),
     ),
-    ibkr: IBKRService = Depends(get_ibkr),
+    ibkr: TwsDataService = Depends(get_product_data),
     identity: InstrumentIdentityService = Depends(get_instrument_identity),
 ):
     """

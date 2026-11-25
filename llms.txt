@@ -10,8 +10,7 @@ sidecar). There is no public website or hosted API for external agents to crawl
 or transact with. Agents interact with Orbit in two ways:
 
 1. **Coding agents** read this repo (see `AGENTS.md`) to plan and implement work.
-2. **Runtime agents** (an MCP/HTTP client) call the
-   local FastAPI backend at `http://localhost:8000`.
+2. **Runtime agents** use the separate authenticated read-only market listener. The trusted desktop API is not an agent tool.
 
 ## Safety policy (non-negotiable)
 
@@ -20,11 +19,9 @@ or transact with. Agents interact with Orbit in two ways:
 - All broker and persistence access flows through the FastAPI backend.
 - Machine-readable version of this policy: `GET /.well-known/agent.json` on the running backend.
 
-## Modules
+## Workspace
 
-- **Parallax**: technical analysis, screening, watchlists, and alerts.
-- **MoonMarket**: portfolio, account, options, and order workflows (human-confirmed).
-- **TWS Assistant**: live execution planning and broker workflow support.
+Ideas, Plans, Live, Review, and Settings are the supported desktop workflow. Review is local-only; the agent receives only its approved Level 0/1 historical-memory payload.
 
 Cross-module identity uses `conid` (IBKR contract id); ticker text is display metadata only.
 

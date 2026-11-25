@@ -1,11 +1,12 @@
-"""MoonMarket options-chain read model."""
+"""Orbit options-chain read model."""
 
 from __future__ import annotations
 
 from typing import Literal
 
-from models import MoonMarketOptionContract
-from services.ibkr import IBKRService, _safe_float
+from models.option_picker import OptionContract
+from services.tws_data import TwsDataService
+from services.tws_field_values import _quote_val as _safe_float
 
 OPTION_QUOTE_FIELDS = "31,84,86,85,88,7762,7308"
 
@@ -15,9 +16,9 @@ class OptionLookupError(LookupError):
 
 
 class OptionService:
-    """Normalize IBKR option secdef and snapshot payloads for MoonMarket."""
+    """Normalize IBKR option secdef and snapshot payloads for Orbit."""
 
-    def __init__(self, ibkr: IBKRService) -> None:
+    def __init__(self, ibkr: TwsDataService) -> None:
         self.ibkr = ibkr
 
     async def expirations(self, underlying_conid: int, symbol: str) -> list[str]:
@@ -44,7 +45,7 @@ class OptionService:
         underlying_conid: int,
         expiration: str,
         strike: float,
-    ) -> dict[str, MoonMarketOptionContract]:
+    ) -> dict[str, OptionContract]:
         call_rows = await self.ibkr.option_contract_info(underlying_conid, expiration, strike, "C")
         put_rows = await self.ibkr.option_contract_info(underlying_conid, expiration, strike, "P")
         raw_contracts = [
@@ -65,7 +66,7 @@ class OptionService:
                 continue
             quotes_by_conid[row_conid] = row
 
-        result: dict[str, MoonMarketOptionContract] = {}
+        result: dict[str, OptionContract] = {}
         for row in raw_contracts:
             right = str(row.get("right") or "").upper()
             if right not in {"C", "P"}:
@@ -83,25 +84,6 @@ class OptionService:
             )
         return result
 
-    async def contract_window(
-        self,
-        underlying_conid: int,
-        expiration: str,
-        strikes: list[float],
-    ) -> dict[str, dict[str, MoonMarketOptionContract]]:
-        """Load call/put pairs for a strike window in one request.
-
-        Strikes are fetched sequentially so each strike triggers its own IBKR
-        snapshot burst rather than one giant burst — this is the server-side
-        pacing that keeps the upstream gateway from rate-limiting the window load.
-        """
-        result: dict[str, dict[str, MoonMarketOptionContract]] = {}
-        for strike in strikes:
-            pair = await self.contract_pair(underlying_conid, expiration, strike)
-            if pair:
-                result[f"{strike:.2f}"] = pair
-        return result
-
     def _contract(
         self,
         row: dict[str, object],
@@ -110,10 +92,10 @@ class OptionService:
         expiration: str,
         strike: float,
         right: Literal["C", "P"],
-    ) -> MoonMarketOptionContract:
+    ) -> OptionContract:
         side = "call" if right == "C" else "put"
         contract_id = int(row["conid"])
-        return MoonMarketOptionContract(
+        return OptionContract(
             contractId=contract_id,
             underlyingConid=underlying_conid,
             expiration=expiration,

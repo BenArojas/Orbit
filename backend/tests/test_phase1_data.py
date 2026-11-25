@@ -13,18 +13,17 @@ from ib_async import Contract, ContractDetails
 
 from exceptions import IBKRError
 from fastapi.responses import JSONResponse
-from routers.execution_assistant import router as execution_router
+from routers.plan_engine import router as execution_router, engine
+from services.plan_engine import PlanEngine
+from tests.test_plan_engine import NOW
 from routers.market import router as market_router
 from routers.product_data import router as data_router
 from routers.watchlist import router as watchlist_router
 from routers.ws import router as ws_router
 from routers.options import router as options_router
-from routers.moonmarket import router as portfolio_router
 from services.db import DatabaseService
-from services.execution_plan import ExecutionPlanService
 from services.tws_broker_adapter import TwsBrokerAdapter
 from services.tws_data import TwsDataService
-from services.tws_live_policy import TwsLivePolicyService
 from services.scanner import ScannerService
 from sidecar_security import SidecarSecurityMiddleware
 
@@ -68,7 +67,7 @@ class FakeIB:
                 multiplier="100" if option else "", strike=150 if option else 0,
                 right=("P" if conid == 3 else "C") if option else "", lastTradeDateOrContractMonth="20270115" if option else "",
             ),
-            longName="NVIDIA", industry="Technology", category="Semiconductors",
+            longName="NVIDIA", industry="Technology", category="Semiconductors", minTick=.01,
         )]
 
     async def reqHistoricalDataAsync(self, contract, **kwargs):
@@ -120,7 +119,8 @@ class FakeIB:
         return []
 
     async def accountSummaryAsync(self, account):
-        return [NS(account=account, tag="DayTradesRemaining", value="3", currency="")]
+        return [NS(account=account, tag="DayTradesRemaining", value="3", currency=""),
+                NS(account=account, tag="BuyingPower", value="100000", currency="USD")]
 
     async def reqSecDefOptParamsAsync(self, *args):
         return [NS(exchange="SMART", tradingClass="NVDA", multiplier="100", expirations={"20270115"}, strikes={150})]
@@ -133,11 +133,10 @@ class FakeIB:
 
 def application(db, adapter):
     app = FastAPI()
-    app.state.db, app.state.tws_adapter, app.state.ibkr = db, adapter, None
+    app.state.db, app.state.tws_adapter = db, adapter
     app.state.product_data = TwsDataService(adapter, db)
-    app.state.execution_plan_service = ExecutionPlanService()
-    app.state.tws_live_policy = TwsLivePolicyService()
-    for router in (market_router, data_router, watchlist_router, execution_router, ws_router, options_router, portfolio_router):
+    app.dependency_overrides[engine] = lambda: PlanEngine(db, adapter, now=lambda: NOW)
+    for router in (market_router, data_router, watchlist_router, execution_router, ws_router, options_router):
         app.include_router(router)
     app.add_middleware(SidecarSecurityMiddleware, secret="a" * 64)
 
@@ -234,7 +233,7 @@ async def test_tws_data_import_and_broker_records_survive_restart_without_cp(tmp
         assert (position["account"], position["sec_type"], position["multiplier"], position["strike"],
                 position["right"], position["expiry"]) == ("DU12345", "OPT", "100", 150, "C", "20270115")
         assert position["market_price"] is None and position["market_data_freshness"] == "unknown"
-        option = (await client.get("/moonmarket/options/contract/1?expiration=20270115&strike=150")).json()["data"]["call"]
+        option = (await client.get("/data/options/contract/1?expiration=20270115&strike=150")).json()["data"]["call"]
         assert option["right"] == "C" and option["greeks_status"] == "unavailable"
         assert option["bidSize"] == 3 and option["askSize"] == 4
         account = (await client.get("/data/account")).json()
@@ -256,11 +255,6 @@ async def test_tws_data_import_and_broker_records_survive_restart_without_cp(tmp
         records = (await client.get("/data/executions")).json()["items"]
         assert len(records) == 1 and records[0]["commission"]["amount"] == "1.25"
         assert records[0]["ownership"] == "unmatched"
-        assert (await client.get("/moonmarket/accounts")).json()["selected_account_id"] == "DU12345"
-        assert len((await client.get("/moonmarket/trades")).json()["trades"]) == 1
-        missing_valuation = await client.get("/moonmarket/portfolio")
-        assert missing_valuation.status_code == 502
-        assert "Holdings valuation unavailable" in missing_valuation.json()["error"]
     await adapter.flush_storage()
     # The existing /ws caller receives TWS ticks and resubscribes after reconnect.
     with TestClient(app) as sync_client:
@@ -308,21 +302,11 @@ async def test_unusable_quotes_cannot_authorize_paper_entry(tmp_path, monkeypatc
     app = application(db, adapter)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test",
                                 headers={"X-Orbit-Session": "a" * 64}) as client:
-        draft = (await client.post("/execution-assistant/plans/draft", json={
-            "conid": 1, "symbol": "NVDA", "side": "BUY", "quantity": 1, "order_type": "MKT",
-        })).json()
-        plan_id = draft["plan_id"]
-        assert (await client.post(f"/execution-assistant/plans/{plan_id}/validate")).json()["status"] == "valid"
-        denied = await client.post(f"/execution-assistant/plans/{plan_id}/place-paper")
-        assert denied.status_code == 409
-        assert denied.json()["detail"]["error"] == "entry_market_data_unavailable"
+        result = await submit_quote_case(client, adapter)
+        assert result.status_code == 409
+        assert "quote_not_eligible" in result.json()["detail"]["blocks"]
         assert adapter._ib.sent == 0
-        override = await client.post("/execution-assistant/orders/override", json={
-            "intent": "place", "plan_id": plan_id, "override_codes": ["TEST"],
-        })
-        # The legacy override route must not bypass quote authorization.
-        assert override.status_code == 409
-        assert adapter._ib.sent == 0
+        assert (await client.post("/execution-assistant/orders/override", json={})).status_code == 404
     await db.close()
 
 
@@ -354,13 +338,26 @@ async def test_fresh_delayed_quote_authorizes_paper_entry(tmp_path, monkeypatch)
         assert quote["market_data_type"] == "delayed"
         assert quote["entry_data_eligible"] is True
 
-        draft = (await client.post("/execution-assistant/plans/draft", json={
-            "conid": 1, "symbol": "NVDA", "side": "BUY", "quantity": 1, "order_type": "MKT",
-        })).json()
-        plan_id = draft["plan_id"]
-        assert (await client.post(f"/execution-assistant/plans/{plan_id}/validate")).json()["status"] == "valid"
-        placed = await client.post(f"/execution-assistant/plans/{plan_id}/place-paper")
-        assert placed.status_code == 200
-        assert adapter._ib.sent == 1
+        result = await submit_quote_case(client, adapter)
+        assert result.status_code == 200, result.text
+        assert adapter._ib.sent > 0
     await db.close()
+
+
+async def submit_quote_case(client, adapter):
+    quote = await adapter.get_quote(1)
+    adapter.get_quote = lambda *_a, **_kw: asyncio.sleep(0, result=quote.model_copy(update={
+        "bid": 100.99, "ask": 101, "received_at": NOW - timedelta(seconds=adapter._ib.age),
+    }))
+    adapter.entry_account_snapshot = lambda: asyncio.sleep(0, result={
+        "summary": {"BuyingPower": {"value": "100000", "currency": "USD"}},
+        "summary_freshness": "fresh", "received_at": NOW.isoformat(),
+    })
+    adapter._ib.client = NS(getReqId=iter(range(10, 30)).__next__)
+    plan = (await client.post("/engine/plans", json={
+        "conid": 1, "entry": "101", "stop": "100", "targets": ["102"], "risk_budget": "10",
+    })).json()
+    return await client.post(f"/engine/plans/{plan['id']}/submit", json={
+        "revision": 1, "idempotency_key": "quote-phase1", "confirmed_hold": True,
+    })
 

@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from deps import require_ibkr_auth
+from deps import require_product_data
 from routers.options import router as options_router
 
 
@@ -105,13 +105,13 @@ class _FakeIbkr:
 def _client(fake: _FakeIbkr) -> TestClient:
     app = FastAPI()
     app.include_router(options_router)
-    app.dependency_overrides[require_ibkr_auth] = lambda: fake
+    app.dependency_overrides[require_product_data] = lambda: fake
     return TestClient(app)
 
 
 def test_expirations_use_symbol_hint_but_underlying_conid_route_key():
     fake = _FakeIbkr()
-    resp = _client(fake).get("/moonmarket/options/expirations/265598?symbol=AAPL")
+    resp = _client(fake).get("/data/options/expirations/265598?symbol=AAPL")
 
     assert resp.status_code == 200
     assert resp.json() == {
@@ -123,7 +123,7 @@ def test_expirations_use_symbol_hint_but_underlying_conid_route_key():
 
 def test_chain_returns_sorted_union_of_call_and_put_strikes():
     fake = _FakeIbkr()
-    resp = _client(fake).get("/moonmarket/options/chain/265598?expiration=JUN24")
+    resp = _client(fake).get("/data/options/chain/265598?expiration=JUN24")
 
     assert resp.status_code == 200
     assert resp.json() == {
@@ -136,7 +136,7 @@ def test_chain_returns_sorted_union_of_call_and_put_strikes():
 
 def test_contract_loads_call_put_contracts_and_snapshots_quotes():
     fake = _FakeIbkr()
-    resp = _client(fake).get("/moonmarket/options/contract/265598?expiration=JUN24&strike=180")
+    resp = _client(fake).get("/data/options/contract/265598?expiration=JUN24&strike=180")
 
     assert resp.status_code == 200
     body = resp.json()
@@ -147,29 +147,3 @@ def test_contract_loads_call_put_contracts_and_snapshots_quotes():
     assert body["data"]["call"]["delta"] == 0.62
     assert body["data"]["put"]["contractId"] == 7002
     assert body["data"]["put"]["delta"] == -0.38
-
-
-def test_window_loads_multiple_strike_pairs_in_one_request():
-    fake = _FakeIbkr()
-    resp = _client(fake).get(
-        "/moonmarket/options/window/265598?expiration=JUN24&strikes=180&strikes=185"
-    )
-
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["underlying_conid"] == 265598
-    assert body["expiration"] == "JUN24"
-    assert sorted(body["strikes"].keys()) == ["180.00", "185.00"]
-    assert body["strikes"]["180.00"]["call"]["contractId"] == 7001
-    assert body["strikes"]["180.00"]["put"]["contractId"] == 7002
-    assert body["strikes"]["185.00"]["call"]["contractId"] == 7001
-    # Pacing path exercised: one snapshot burst per strike, not one giant burst.
-    snapshot_calls = [req for req in fake.requests if req[0] == "SNAPSHOT"]
-    assert len(snapshot_calls) == 2
-
-
-def test_window_requires_at_least_one_strike():
-    fake = _FakeIbkr()
-    resp = _client(fake).get("/moonmarket/options/window/265598?expiration=JUN24")
-
-    assert resp.status_code == 422

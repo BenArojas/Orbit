@@ -1,4 +1,4 @@
-"""Compatibility stream for existing product callers, backed by TWS events."""
+"""Desktop quote and status stream backed by TWS events."""
 
 import json
 from datetime import datetime

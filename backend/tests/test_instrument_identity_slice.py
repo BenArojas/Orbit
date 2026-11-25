@@ -7,7 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from deps import get_db, get_ibkr, get_instrument_identity
+from deps import get_db, get_product_data, get_instrument_identity
 from routers.instruments import router as instruments_router
 from routers.market import router as market_router
 from services.db import DatabaseService
@@ -90,7 +90,7 @@ def _client(db: DatabaseService) -> TestClient:
     identity = InstrumentIdentityService(db)
     app.include_router(market_router)
     app.include_router(instruments_router)
-    app.dependency_overrides[get_ibkr] = lambda: _FakeIbkr()
+    app.dependency_overrides[get_product_data] = lambda: _FakeIbkr()
     app.dependency_overrides[get_db] = lambda: db
     app.dependency_overrides[get_instrument_identity] = lambda: identity
     return TestClient(app)
@@ -99,7 +99,7 @@ def _client(db: DatabaseService) -> TestClient:
 def _client_with_identity(identity: _RecordingIdentity) -> TestClient:
     app = FastAPI()
     app.include_router(market_router)
-    app.dependency_overrides[get_ibkr] = lambda: _FakeIbkr()
+    app.dependency_overrides[get_product_data] = lambda: _FakeIbkr()
     app.dependency_overrides[get_instrument_identity] = lambda: identity
     return TestClient(app)
 

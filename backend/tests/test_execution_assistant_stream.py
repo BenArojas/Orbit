@@ -251,7 +251,7 @@ def test_tws_stream_sends_initial_status_typed_error_and_cleans_up():
     app.include_router(tws_stream_router)
 
     with TestClient(app) as client:
-        with client.websocket_connect("/execution-assistant/ws") as websocket:
+        with client.websocket_connect("/broker/ws") as websocket:
             assert websocket.receive_json() == {
                 "type": "tws_stream_status",
                 "connected": False,

@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BROKER_SESSION_KEY } from "@/context/BrokerSessionContext";
 import { useSidecar } from "@/hooks/useSidecar";
-import { twsApi, TWS_CONNECT_DEFAULTS } from "@/modules/tws-execution-assistant/api";
+import { brokerApi } from "@/services/brokerConnectionApi";
+import type { PaperPort } from "@/types/brokerConnection";
 
-// Same key as TwsExecutionAssistantModule — shares TanStack Query cache.
 const TWS_STATUS_KEY = ["tws-status"] as const;
 
 const PORT_PRESETS = [
@@ -27,7 +26,7 @@ export function GatewayStatusPill() {
   const sidecar = useSidecar();
   const { data: twsStatus } = useQuery({
     queryKey: TWS_STATUS_KEY,
-    queryFn: twsApi.getStatus,
+    queryFn: brokerApi.status,
     enabled: sidecar.status === "ready",
     refetchInterval: 5000,
     staleTime: 2000,
@@ -36,23 +35,21 @@ export function GatewayStatusPill() {
   const isTwsConnected = twsStatus?.connected === true;
   const isTwsReady = !isTwsConnected && twsStatus?.api_server_available === true;
 
-  const [port, setPort] = useState<number>(TWS_CONNECT_DEFAULTS.port);
+  const [port, setPort] = useState<PaperPort>(4002);
 
-  const onSession = (result: Awaited<ReturnType<typeof twsApi.connect>>) => {
+  const onSession = (result: Awaited<ReturnType<typeof brokerApi.connect>>) => {
     queryClient.setQueryData(TWS_STATUS_KEY, result);
-    queryClient.invalidateQueries({ queryKey: BROKER_SESSION_KEY });
-    queryClient.invalidateQueries({ queryKey: ["gateway-status"] });
   };
   const connectMutation = useMutation({
-    mutationFn: () => twsApi.connect({ ...TWS_CONNECT_DEFAULTS, port }),
+    mutationFn: () => brokerApi.connect(port),
     onSuccess: onSession,
   });
   const disconnectMutation = useMutation({
-    mutationFn: twsApi.disconnect,
+    mutationFn: brokerApi.disconnect,
     onSuccess: onSession,
   });
 
-  const [open, setOpen] = useState(!isTwsConnected);
+  const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Close automatically once the broker is connected.
@@ -153,7 +150,7 @@ export function GatewayStatusPill() {
               <select
                 aria-label="Paper API port"
                 value={port}
-                onChange={(e) => setPort(Number(e.target.value))}
+                onChange={(e) => setPort(e.target.value === "7497" ? 7497 : 4002)}
                 disabled={busy}
                 className="flex-1 rounded-md border border-border bg-[var(--bg-1)] px-2 py-1.5 text-[12px] text-[var(--text-2)] disabled:opacity-50"
               >

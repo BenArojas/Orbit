@@ -25,10 +25,11 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from constants import DEFAULT_QUOTE_FIELDS_STR
-from deps import get_product_data as get_ibkr, get_instrument_identity, get_db
+from deps import get_product_data, get_instrument_identity, get_db
 from exceptions import IBKRAuthError, IBKRConnectionError, IBKRRateLimitError, IBKRRequestError, SymbolNotFoundError
 from models import WatchlistAddRequest, WatchlistCreateRequest, WatchlistTickerImportRequest
-from services.ibkr import IBKRService, _safe_float
+from services.tws_data import TwsDataService
+from services.tws_field_values import _quote_val as _safe_float
 from services.instrument_identity import InstrumentIdentityService
 
 log = logging.getLogger("parallax.routers.watchlist")
@@ -46,7 +47,7 @@ _MAX_IMPORT_SYMBOLS = 200
 async def import_ticker_watchlist(
     body: WatchlistTickerImportRequest,
     db=Depends(get_db),
-    ibkr: IBKRService = Depends(get_ibkr),
+    ibkr: TwsDataService = Depends(get_product_data),
 ):
     """Create one local watchlist from pasted ticker symbols (D58).
 
@@ -102,7 +103,7 @@ _SNAPSHOT_BATCH_SIZE = 50
 
 @router.get("/lists")
 async def get_watchlists(
-    ibkr: IBKRService = Depends(get_ibkr),
+    ibkr: TwsDataService = Depends(get_product_data),
 ):
     """
     List all IBKR watchlists for the authenticated user.
@@ -119,7 +120,7 @@ async def get_watchlists(
 @router.post("/lists", status_code=201)
 async def create_watchlist(
     body: WatchlistCreateRequest,
-    ibkr: IBKRService = Depends(get_ibkr),
+    ibkr: TwsDataService = Depends(get_product_data),
 ):
     """Create a new IBKR watchlist (initially empty)."""
     name = body.name.strip()
@@ -136,7 +137,7 @@ async def create_watchlist(
 @router.delete("/lists/{watchlist_id}", status_code=204)
 async def delete_watchlist(
     watchlist_id: str,
-    ibkr: IBKRService = Depends(get_ibkr),
+    ibkr: TwsDataService = Depends(get_product_data),
 ):
     """Delete an IBKR watchlist by id."""
     try:
@@ -151,7 +152,7 @@ async def delete_watchlist(
 @router.get("/membership")
 async def get_watchlist_membership(
     conid: int = Query(..., description="IBKR contract ID to look up"),
-    ibkr: IBKRService = Depends(get_ibkr),
+    ibkr: TwsDataService = Depends(get_product_data),
 ):
     """
     Return all watchlist IDs that contain the given conid.
@@ -191,7 +192,7 @@ async def get_watchlist_membership(
 async def add_watchlist_instrument(
     watchlist_id: str,
     body: WatchlistAddRequest,
-    ibkr: IBKRService = Depends(get_ibkr),
+    ibkr: TwsDataService = Depends(get_product_data),
 ):
     """
     Add a conid to an IBKR watchlist.
@@ -214,7 +215,7 @@ async def add_watchlist_instrument(
 async def remove_watchlist_instrument(
     watchlist_id: str,
     conid: int,
-    ibkr: IBKRService = Depends(get_ibkr),
+    ibkr: TwsDataService = Depends(get_product_data),
 ):
     """
     Remove a conid from an IBKR watchlist.
@@ -236,7 +237,7 @@ async def remove_watchlist_instrument(
 @router.get("/{watchlist_id}/instruments")
 async def get_watchlist_instruments(
     watchlist_id: str,
-    ibkr: IBKRService = Depends(get_ibkr),
+    ibkr: TwsDataService = Depends(get_product_data),
     identity: InstrumentIdentityService = Depends(get_instrument_identity),
 ):
     """
@@ -282,7 +283,7 @@ async def get_watchlist_instruments(
 async def get_watchlist_quotes(
     watchlist_id: str,  # noqa: ARG001 — reserved for future per-watchlist auth
     conids: str = Query(..., description="Comma-separated list of conids"),
-    ibkr: IBKRService = Depends(get_ibkr),
+    ibkr: TwsDataService = Depends(get_product_data),
 ):
     """
     Fetch live quote snapshots for a pre-known list of conids.

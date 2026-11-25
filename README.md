@@ -1,19 +1,8 @@
 # Orbit
 
-Local desktop trading decision-support platform. Orbit unifies Parallax
-(technical analysis), MoonMarket (portfolio/trading), and the TWS Assistant
-in one Tauri app with one Python sidecar and one SQLite
-database.
+Orbit is a local-first desktop workspace for market research, paper trade planning and management, and reviewing the durable trade log. It uses one Tauri app, one Python sidecar, and SQLite. Connect an already-running IB Gateway or TWS paper session from Settings. Client Portal is not used.
 
-Orbit was previously called **IBKR Hub** during planning. That name is kept
-only as historical context; Orbit is not affiliated with IBKR.
-
-Orbit connects to Interactive Brokers through the TWS API using IB Gateway
-or Trader Workstation for market data. It supports any instrument IBKR provides — stocks, ETFs, futures,
-forex, options.
-
-**Not a trading bot** — technical analysis, screening, and watchlists with
-trigger-based alerts to help make better trading decisions.
+Orbit does not trade autonomously. The optional agent sends only approved context to the configured provider. Review works offline and does not import older trades.
 
 ## Documentation map
 

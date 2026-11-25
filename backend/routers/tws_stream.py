@@ -26,7 +26,7 @@ def _socket_is_open(websocket: WebSocket) -> bool:
     )
 
 
-@router.websocket("/execution-assistant/ws")
+@router.websocket("/broker/ws")
 async def tws_stream(websocket: WebSocket) -> None:
     app = websocket.scope["app"]
     adapter: TwsBrokerAdapter = app.state.tws_adapter

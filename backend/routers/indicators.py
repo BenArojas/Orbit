@@ -14,7 +14,7 @@ import logging
 from fastapi import APIRouter, Depends
 
 from constants.ibkr_history import TIMEFRAME_SPEC, IBKR_BAR_LIMIT, clamp_period_to_bar
-from deps import get_db, get_product_data as get_ibkr
+from deps import get_db, get_product_data
 from exceptions import IBKRBarLimitExceededError
 from models import (
     CandleData,
@@ -22,7 +22,7 @@ from models import (
     IndicatorRequest,
 )
 from services.db import DatabaseService
-from services.ibkr import IBKRService
+from services.tws_data import TwsDataService
 from services.indicators import IndicatorService, get_active_fib_weights
 from services.setup_evidence import INTRADAY_SECONDS
 
@@ -40,7 +40,7 @@ _indicator_service = IndicatorService()
 @router.post("/compute", response_model=IndicatorComputeResponse)
 async def compute_indicators(
     request: IndicatorRequest,
-    ibkr: IBKRService = Depends(get_ibkr),
+    ibkr: TwsDataService = Depends(get_product_data),
     db: DatabaseService = Depends(get_db),
 ):
     """

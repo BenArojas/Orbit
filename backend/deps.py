@@ -7,31 +7,19 @@ and stashed on app.state. These helpers let any router grab them
 without knowing how they were created.
 """
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request
 
-from services.broker_session import BrokerSessionService
-from services.execution_plan import ExecutionPlanService
 from services.tws_broker_adapter import TwsBrokerAdapter
-from services.tws_live_policy import TwsLivePolicyService
 from services.db import DatabaseService
-from services.ibkr import IBKRService
-from services.screener import ScreenerService
 from services.sectors import SectorService
 from services.market_assessment import MarketAssessmentService
-from services.gateway import GatewayLifecycle
 from services.instrument_identity import InstrumentIdentityService
 from services.scanner import ScannerService
 from services.rs_leaders import RSLeadersService
 
 
-def get_ibkr(request: Request) -> IBKRService:
-    """Get the IBKR service singleton stashed on app.state during lifespan."""
-    return request.app.state.ibkr
-
-
-def get_product_data(request: Request, legacy=Depends(get_ibkr)):
-    """Data migration boundary, never an order transport."""
-    return getattr(request.app.state, "product_data", legacy)
+def get_product_data(request: Request):
+    return request.app.state.product_data
 
 
 async def require_product_data(data=Depends(get_product_data)):
@@ -64,19 +52,9 @@ def get_market_assessment(request: Request) -> MarketAssessmentService:
     return request.app.state.market_assessment
 
 
-def get_screener(request: Request) -> ScreenerService:
-    """Get the screener service singleton stashed on app.state during lifespan."""
-    return request.app.state.screener
-
-
 def get_rs_leaders(request: Request) -> RSLeadersService:
     """Get the published Parallax RS snapshot service."""
     return request.app.state.rs_leaders
-
-
-def get_gateway(request: Request) -> GatewayLifecycle:
-    """Get the Gateway lifecycle manager from app.state during lifespan."""
-    return request.app.state.gateway
 
 
 def get_scanner(request: Request) -> ScannerService:
@@ -84,71 +62,6 @@ def get_scanner(request: Request) -> ScannerService:
     return request.app.state.scanner
 
 
-def get_broker_session(request: Request) -> BrokerSessionService:
-    """Get the broker session service singleton stashed on app.state during lifespan."""
-    return request.app.state.broker_session
-
-
 def get_tws_adapter(request: Request) -> TwsBrokerAdapter:
     """Get the TWS broker adapter singleton stashed on app.state during lifespan."""
     return request.app.state.tws_adapter
-
-
-def get_execution_plan_service(request: Request) -> ExecutionPlanService:
-    """Get the execution plan service singleton stashed on app.state during lifespan."""
-    return request.app.state.execution_plan_service
-
-
-def get_tws_live_policy(request: Request) -> TwsLivePolicyService:
-    """Get the TWS live policy service singleton stashed on app.state during lifespan."""
-    return request.app.state.tws_live_policy
-
-
-async def require_cp_mode(
-    session: BrokerSessionService = Depends(get_broker_session),
-) -> None:
-    """Guard Client Portal mutation routes against execution while in TWS mode.
-
-    Raises 409 when broker session mode is 'tws' so CP mutations fail closed
-    before reaching the execution adapter. Preview and read routes must NOT
-    use this dependency — they remain available in any mode.
-    """
-    if session.current_mode() == "tws":
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "error": "broker_session_mode_conflict",
-                "message": (
-                    "Client Portal order mutations are disabled while broker "
-                    "session is in TWS mode. Switch to Client Portal mode first."
-                ),
-                "current_mode": "tws",
-            },
-        )
-
-
-async def require_ibkr_auth(ibkr: IBKRService = Depends(get_product_data)) -> IBKRService:
-    """
-    Dependency that gates IBKR-backed routes behind authentication.
-
-    Returns the IBKRService if authenticated.
-    Raises 503 (not 401) so the frontend can distinguish "not yet authed"
-    from "bad credentials" — 401 is reserved for token expiry mid-session.
-
-    Usage:
-        @router.get("/my-route")
-        async def my_route(ibkr: IBKRService = Depends(require_ibkr_auth)):
-            ...
-    """
-    if not ibkr.state.authenticated:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail={
-                "error": "ibkr_not_authenticated",
-                "message": (
-                    "IBKR session is not authenticated. "
-                    "Start and log into the Gateway first."
-                ),
-            },
-        )
-    return ibkr

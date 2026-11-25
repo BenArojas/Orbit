@@ -11,7 +11,6 @@ const screens = [
   ["settings", lazy(() => import("./foundation/screens/Settings"))],
   ["foundation-test", lazy(() => import("./foundation/TestWorkspace").then((m) => ({ default: () => <m.TestWorkspace live /> })))],
 ] as const;
-const LegacyModule = lazy(() => import("./LegacyModule"));
 
 export const orbitRoutes: RouteObject[] = [
   {
@@ -25,10 +24,6 @@ export const orbitRoutes: RouteObject[] = [
       { path: "*", element: <Navigate to="/ideas" replace /> },
     ],
   },
-  ...(["parallax", "moonmarket", "tws"] as const).map((path) => ({
-    path: `/${path}/*`,
-    element: <Suspense fallback={<ScreenLoading />}><LegacyModule moduleId={path === "tws" ? "tws-execution-assistant" : path} /></Suspense>,
-  })),
 ];
 
 export const orbitRouter = createBrowserRouter(orbitRoutes);

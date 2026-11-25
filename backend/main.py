@@ -28,26 +28,19 @@ from exceptions import (
     ParallaxError,
     ScreenerError,
 )
-from services.broker_session import BrokerSessionService
 from services.agent_keychain import KeyStore
 from services.agent_checkins import CheckIns
 from services.agent_mcp_reads import MarketReads
 from services.agent_mcp_transport import start_mcp, stop_mcp
 from services.agent_provider import Provider
 from services.agent_thesis_plans import Proposals
-from services.execution_plan import ExecutionPlanService
 from services.tws_broker_adapter import TwsBrokerAdapter
 from services.tws_data import TwsDataService
-from services.tws_live_policy import TwsLivePolicyService
 from services.db import DatabaseService
 from services.templates import seed_builtin_templates
-from services.gateway import GatewayLifecycle
-from services.ibkr import IBKRService
-from services.screener import ScreenerService
 from services.sectors import SectorService
 from services.market_assessment import MarketAssessmentService
 from services.scanner import ScannerService
-from services.moonmarket import MoonMarketService
 from services.rs_leaders import RSLeadersService
 from services.instrument_identity import InstrumentIdentityService
 from sidecar_security import SidecarSecurityMiddleware, launch_secret
@@ -58,9 +51,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
 )
-# httpx logs every upstream request at INFO, including the expected 401s from
-# IBKR /iserver/auth/status when the user is not logged into Client Portal.
-# Those are handled correctly by IBKRService; suppress the access-log spam.
+# Keep response and request details out of upstream access logs.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger("parallax")
 
@@ -79,36 +70,8 @@ async def lifespan(app: FastAPI):
     """
     log.info("Orbit backend starting (v%s)...", APP_VERSION)
 
-    # Gateway lifecycle — provision JRE + IBKR Gateway, manage process
-    # Must start before IBKRService since IBKR talks to the running Gateway.
-    # On first launch with no provisioned files, it stays in NOT_PROVISIONED
-    # and the frontend triggers /gateway/provision to show progress UI.
-    gateway = GatewayLifecycle()
-    app.state.gateway = gateway
-    try:
-        await gateway.startup(auto_start=False)
-        log.info("Gateway state: %s", gateway.state.value)
-    except GatewayError as e:
-        log.warning("Gateway startup: %s (non-fatal, user can set up later)", e.message)
-
-    # Create the IBKR service and stash it on app.state
-    ibkr = IBKRService()
-    app.state.ibkr = ibkr
-
-    # TWS broker adapter — owns the ib_async IB connection; starts disconnected.
-    # Must be created before BrokerSessionService so mode can be derived from it.
     tws_adapter = TwsBrokerAdapter()
     app.state.tws_adapter = tws_adapter
-
-    # Broker session — mode derived from tws_adapter.is_connected() + ibkr auth.
-    broker_session = BrokerSessionService(ibkr, tws_adapter, product_data_enabled=True)
-    app.state.broker_session = broker_session
-
-    # Execution plan service — process-local draft store; lost on restart by design.
-    app.state.execution_plan_service = ExecutionPlanService()
-
-    # TWS live policy — process-local allowlist and arm state; lost on restart by design.
-    app.state.tws_live_policy = TwsLivePolicyService()
 
     # Initialize SQLite database (Step 1.4)
     db = DatabaseService()
@@ -117,9 +80,6 @@ async def lifespan(app: FastAPI):
     await seed_builtin_templates(db)
     app.state.db = db
 
-    # Phase 8 / Task 1.5: wire the SQLite conid cache into IBKRService.
-    # Must come AFTER db.initialize() so the conid_cache table exists.
-    ibkr.set_db(db)
     data = TwsDataService(tws_adapter, db)
     app.state.product_data = data
     tws_adapter.attach_storage(db)
@@ -129,9 +89,6 @@ async def lifespan(app: FastAPI):
     app.state.sectors = SectorService(data)
     app.state.market_assessment = MarketAssessmentService(data)
     app.state.rs_leaders = RSLeadersService(data, InstrumentIdentityService(db))
-
-    # Screener service (Phase 5)
-    app.state.screener = ScreenerService(data)
 
     # Background trigger scanner (Phase 6.1 / 6.2)
     # Evaluates active trigger rules every N minutes while the app is open.
@@ -187,8 +144,6 @@ async def lifespan(app: FastAPI):
     await tws_adapter.disconnect()
     await tws_adapter.flush_storage()
     await db.close()
-    await ibkr.shutdown()
-    await gateway.shutdown()
     log.info("Shutdown complete.")
 
 
@@ -203,9 +158,7 @@ human confirmation. All broker and persistence access flows through this
 backend. Machine-readable policy: `GET /.well-known/agent.json`.
 
 **Modules**
-- **Parallax** — technical analysis, screening, watchlists, alerts.
-- **MoonMarket** — portfolio, account, options, human-confirmed order workflows.
-- **TWS Assistant** — live execution planning and broker workflow support.
+- **Orbit** — Ideas, Plans, Live, Review, Settings, and read-only agent market tools.
 
 Use `conid` across module boundaries; ticker text is display metadata only.
 Agent briefing: see `llms.txt` in the repository root.
@@ -358,7 +311,6 @@ async def parallax_error_handler(request: Request, exc: ParallaxError):
 
 # ── Routers ──────────────────────────────────────────────────
 
-from routers.auth import router as auth_router
 from routers.indicators import router as indicators_router
 from routers.market import router as market_router
 from routers.sectors import router as sectors_router
@@ -366,7 +318,6 @@ from routers.watchlist import router as watchlist_router
 from routers.rs import router as rs_router
 from routers.ws import router as ws_router
 
-app.include_router(auth_router)
 app.include_router(indicators_router)
 app.include_router(market_router)
 app.include_router(sectors_router)
@@ -380,11 +331,6 @@ from routers.fibonacci import router as fibonacci_router
 app.include_router(triggers_router)
 app.include_router(fibonacci_router)
 
-from routers.screener import router as screener_router
-app.include_router(screener_router)
-
-from routers.gateway import router as gateway_router
-app.include_router(gateway_router)
 
 from routers.watchlist_config import router as watchlist_config_router
 app.include_router(watchlist_config_router)
@@ -407,14 +353,6 @@ app.include_router(instruments_router)
 from routers.drawings import router as drawings_router
 app.include_router(drawings_router)
 
-from routers.moonmarket import router as moonmarket_router
-app.include_router(moonmarket_router)
-
-from routers.orders import router as orders_router
-app.include_router(orders_router)
-
-from routers.trading_safety import router as trading_safety_router
-app.include_router(trading_safety_router)
 
 from routers.options import router as options_router
 app.include_router(options_router)
@@ -426,11 +364,6 @@ app.include_router(agent_runtime_router)
 from routers.agent_thesis import router as agent_thesis_router
 app.include_router(agent_thesis_router)
 
-from routers.orbit_session import router as orbit_session_router
-app.include_router(orbit_session_router)
-
-from routers.execution_assistant import router as execution_assistant_router
-app.include_router(execution_assistant_router)
 
 from routers.tws_stream import router as tws_stream_router
 app.include_router(tws_stream_router)
@@ -441,16 +374,8 @@ app.include_router(plan_engine_router)
 from routers.review import router as review_router
 app.include_router(review_router)
 
-# Router inventory retained for boundary tests.
-ALL_ROUTERS = [
-    auth_router, indicators_router, market_router, sectors_router, watchlist_router,
-    ws_router, triggers_router, fibonacci_router, screener_router,
-    gateway_router, watchlist_config_router, settings_router, pulse_config_router,
-    health_router, instruments_router, drawings_router, moonmarket_router,
-    orders_router, trading_safety_router, options_router, agent_router,
-    orbit_session_router, execution_assistant_router, tws_stream_router,
-]
-
+from routers.broker_connection import router as broker_router
+app.include_router(broker_router)
 
 # ── Health endpoint ──────────────────────────────────────────
 
@@ -460,23 +385,10 @@ async def health(request: Request):
     Health check — frontend calls this to verify the backend is alive.
     Also reports IBKR connection status so the UI can show appropriate state.
     """
-    ibkr: IBKRService = request.app.state.ibkr
-    gw: GatewayLifecycle = request.app.state.gateway
-    data = getattr(request.app.state, "product_data", None)
-    if data is not None:
-        connected = data.adapter.is_connected()
-        return {
-            "status": "ok" if connected else "degraded", "source": "tws",
-            "ibkr_connected": connected, "ibkr_authenticated": connected,
-            "ws_ready": connected, "gateway_running": connected,
-            "gateway_state": "running" if connected else "error", "version": APP_VERSION,
-        }
+    connected = request.app.state.tws_adapter.is_connected()
     return {
-        "status": "ok" if ibkr.state.authenticated else "degraded",
-        "ibkr_connected": ibkr.state.authenticated,
-        "ibkr_authenticated": ibkr.state.authenticated,
-        "ws_ready": ibkr.state.ws_connected,
-        "gateway_running": gw.state.value == "running",
-        "gateway_state": gw.state.value,
-        "version": APP_VERSION,
+        "status": "ok" if connected else "degraded", "source": "tws",
+        "ibkr_connected": connected, "ibkr_authenticated": connected,
+        "ws_ready": connected, "gateway_running": connected,
+        "gateway_state": "running" if connected else "error", "version": APP_VERSION,
     }

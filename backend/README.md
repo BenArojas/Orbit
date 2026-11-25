@@ -1,34 +1,15 @@
 # Orbit Backend Sidecar
 
-Shared Python FastAPI sidecar for Orbit. Routes serve Parallax, MoonMarket, and the TWS Assistant through one backend.
+The local FastAPI sidecar owns the single TWS connection and SQLite storage. The desktop authenticates with a per-launch credential. The separate MCP listener exposes market reads only.
 
-Python FastAPI server that sits between the Tauri frontend and external
-services (IB Gateway / TWS through the TWS API). Runs on `localhost:8000`.
-The frontend never talks to IBKR directly — everything flows
-through this process.
-
-## Module map
-
-| Path | Purpose |
-|------|---------|
-| `main.py` | FastAPI app + lifespan (startup/shutdown wiring for every service). |
-| `run.py` | Native development and packaged entry point. Sets up `~/.parallax/`, installs `SIGHUP → SIGTERM` handler, then `uvicorn.run(app)`. |
-| `config.py` | Environment-driven config (ports, paths, IBKR base URLs, gateway home). |
-| `state.py` | `IBKRState` — in-memory auth/session flags, mutated by services. |
-| `deps.py` | FastAPI dependency providers (`get_ibkr`, `get_gateway`, `get_db`, …). |
-| `exceptions.py` | Typed exception hierarchy. **Never `except Exception`** — see project rule 4. |
-| `cache.py` / `rate_control.py` | TTL cache + aiolimiter token-bucket for IBKR endpoints. |
-| `services/ibkr.py` | Retained legacy Client Portal HTTP + WebSocket integration (httpx, websockets, ibind). |
-| `services/gateway.py` | Retained legacy Client Portal provisioning, JVM lifecycle, pid-file orphan recovery, `/v1/api/logout`. See [`docs/gateway-lifecycle.md`](docs/gateway-lifecycle.md). |
-| `services/indicators.py` | Indicator computation (Polars → pandas-ta bridge). |
-| `services/scanner.py` | Background trigger scanner (asyncio task, per-rule cadence, dedup). |
-| `services/screener.py` | IBKR scanner orchestration and deterministic filter handling. |
-| `services/sectors.py` | Sector performance + RRG calculations (singleton, conid cache). |
-| `services/db.py` | SQLite connection + schema management (WAL mode, full CRUD). |
-| `routers/` | FastAPI route handlers (auth, gateway, market, indicators, screener, sectors, watchlist, triggers, settings, health, ws, …). |
-| `models/` | Pydantic request/response models (mirrors `src/lib/api.ts`). |
-| `constants/` | Static IBKR catalogues — filter codes, scanner presets, etc. |
-| `tests/` | pytest suite. Asyncio mode auto, mocks all network calls. |
+| Path | Owner |
+| --- | --- |
+| `main.py`, `run.py`, `sidecar_security.py` | Sidecar lifecycle and authenticated desktop boundary |
+| `services/tws_broker_adapter.py`, `services/tws_data.py` | Broker connection and data reads |
+| `services/plan_engine.py`, `services/plan_live.py` | Paper plan orders and management |
+| `services/db.py`, `services/db_migrations.py` | SQLite lifecycle, migration rehearsal, and backup |
+| `services/review.py` | Read-only trade stories and playbook results |
+| `services/agent_mcp_transport.py` | Separate read-only market listener |
 
 ## Running in development
 

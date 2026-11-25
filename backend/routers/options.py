@@ -1,21 +1,20 @@
-"""MoonMarket options-chain router."""
+"""TWS options picker router."""
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from deps import require_ibkr_auth
-from models import (
-    MoonMarketOptionChainResponse,
-    MoonMarketOptionExpirationsResponse,
-    MoonMarketOptionWindowResponse,
-    MoonMarketSingleOptionStrikeResponse,
+from deps import require_product_data
+from models.option_picker import (
+    OptionChainResponse,
+    OptionExpirationsResponse,
+    SingleOptionStrikeResponse,
 )
-from services.ibkr import IBKRService
+from services.tws_data import TwsDataService
 from services.options import OptionLookupError, OptionService
 
-router = APIRouter(prefix="/moonmarket/options", tags=["moonmarket-options"])
+router = APIRouter(prefix="/data/options", tags=["options"])
 
 
-def _service(ibkr: IBKRService) -> OptionService:
+def _service(ibkr: TwsDataService) -> OptionService:
     return OptionService(ibkr)
 
 
@@ -26,31 +25,31 @@ def _lookup_error(exc: OptionLookupError) -> HTTPException:
     )
 
 
-@router.get("/expirations/{underlying_conid}", response_model=MoonMarketOptionExpirationsResponse)
+@router.get("/expirations/{underlying_conid}", response_model=OptionExpirationsResponse)
 async def option_expirations(
     underlying_conid: int,
     symbol: str = Query(..., min_length=1),
-    ibkr: IBKRService = Depends(require_ibkr_auth),
-) -> MoonMarketOptionExpirationsResponse:
+    ibkr: TwsDataService = Depends(require_product_data),
+) -> OptionExpirationsResponse:
     try:
         expirations = await _service(ibkr).expirations(underlying_conid, symbol)
     except OptionLookupError as exc:
         raise _lookup_error(exc) from exc
-    return MoonMarketOptionExpirationsResponse(
+    return OptionExpirationsResponse(
         underlying_conid=underlying_conid,
         symbol=symbol.upper(),
         expirations=expirations,
     )
 
 
-@router.get("/chain/{underlying_conid}", response_model=MoonMarketOptionChainResponse)
+@router.get("/chain/{underlying_conid}", response_model=OptionChainResponse)
 async def option_chain(
     underlying_conid: int,
     expiration: str = Query(..., min_length=1),
-    ibkr: IBKRService = Depends(require_ibkr_auth),
-) -> MoonMarketOptionChainResponse:
+    ibkr: TwsDataService = Depends(require_product_data),
+) -> OptionChainResponse:
     strikes = await _service(ibkr).strikes(underlying_conid, expiration)
-    return MoonMarketOptionChainResponse(
+    return OptionChainResponse(
         underlying_conid=underlying_conid,
         expiration=expiration,
         all_strikes=strikes,
@@ -58,27 +57,12 @@ async def option_chain(
     )
 
 
-@router.get("/contract/{underlying_conid}", response_model=MoonMarketSingleOptionStrikeResponse)
+@router.get("/contract/{underlying_conid}", response_model=SingleOptionStrikeResponse)
 async def option_contract(
     underlying_conid: int,
     expiration: str = Query(..., min_length=1),
     strike: float = Query(..., gt=0),
-    ibkr: IBKRService = Depends(require_ibkr_auth),
-) -> MoonMarketSingleOptionStrikeResponse:
+    ibkr: TwsDataService = Depends(require_product_data),
+) -> SingleOptionStrikeResponse:
     pair = await _service(ibkr).contract_pair(underlying_conid, expiration, strike)
-    return MoonMarketSingleOptionStrikeResponse(strike=strike, data=pair)
-
-
-@router.get("/window/{underlying_conid}", response_model=MoonMarketOptionWindowResponse)
-async def option_window(
-    underlying_conid: int,
-    expiration: str = Query(..., min_length=1),
-    strikes: list[float] = Query(..., min_length=1, max_length=12),
-    ibkr: IBKRService = Depends(require_ibkr_auth),
-) -> MoonMarketOptionWindowResponse:
-    data = await _service(ibkr).contract_window(underlying_conid, expiration, strikes)
-    return MoonMarketOptionWindowResponse(
-        underlying_conid=underlying_conid,
-        expiration=expiration,
-        strikes=data,
-    )
+    return SingleOptionStrikeResponse(strike=strike, data=pair)

@@ -553,6 +553,12 @@ separate authenticated MCP bind, blocked order, and CLI-gate checks. No real
 broker orders or OpenAI requests were sent. Real-provider and real-market
 acceptance remain unverified.
 
+### Phase 8 Review and cleanup
+
+Review projects trade stories and playbook results from durable SQLite records and shows the exact Level 0/1 memory payload. Unmatched fills and unexplained position changes are displayed separately from Orbit trades. Migration 5 adds reconciliation records without dropping existing data.
+
+Client Portal, broker mode switching, and the free-form ticket are retired. See the [Phase 8 ownership audit](phase-8-ownership.md) for retained data paths. Scenario 17 and migration recovery are exercised with an isolated database and fake broker. Separate real-paper and real-provider acceptance for Phases 2, 6, and 7 remains open. No Flex import or Phase 9/10 work is included.
+
 ## 8. Known risks and non-goals
 
 - `@ui-sdk/react` is beta; wrap it behind small adapters and pin the tested version.

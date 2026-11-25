@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from unittest.mock import AsyncMock
 
-from deps import get_ibkr
+from deps import get_product_data
 from main import app  # root FastAPI app
 
 
@@ -38,14 +38,14 @@ def make_ibkr(
 
 
 def _client(ibkr):
-    """Return a TestClient with get_ibkr overridden for this test."""
-    app.dependency_overrides[get_ibkr] = lambda: ibkr
+    """Return a TestClient with get_product_data overridden for this test."""
+    app.dependency_overrides[get_product_data] = lambda: ibkr
     client = TestClient(app, headers={"X-Orbit-Session": app.state.session_secret})
     return client
 
 
 def _cleanup():
-    app.dependency_overrides.pop(get_ibkr, None)
+    app.dependency_overrides.pop(get_product_data, None)
 
 
 # ─── POST /{watchlist_id}/instruments ────────────────────────────────────────

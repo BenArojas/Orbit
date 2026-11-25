@@ -41,9 +41,7 @@ async def agent_manifest(request: Request) -> dict:
             ),
         },
         "modules": [
-            {"name": "Parallax", "does": "technical analysis, screening, watchlists, alerts"},
-            {"name": "MoonMarket", "does": "portfolio, account, options, human-confirmed order workflows"},
-            {"name": "TWS Assistant", "does": "live execution planning and broker workflow support"},
+            {"name": "Orbit", "does": "Ideas, Plans, Live, Review, and Settings"},
         ],
         "conventions": {
             "instrument_id": "conid",

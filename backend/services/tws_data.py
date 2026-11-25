@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from exceptions import IBKRError, IBKRConnectionError, IBKRRequestError, SymbolNotFoundError
 from services.db import DatabaseService
 from services.tws_broker_adapter import TwsBrokerAdapter
-from services.tws_portfolio_reads import TwsPortfolioReads
+from services.tws_field_values import PAPER_ACCOUNT_PATTERN
 
 BAR_SIZES = {
     "1min": "1 min", "5min": "5 mins", "15min": "15 mins", "30min": "30 mins",
@@ -25,7 +25,6 @@ class TwsDataService:
         self.adapter = adapter
         self.db = db
         self._snapshot_slots = asyncio.Semaphore(4)
-        self.portfolio_reads = TwsPortfolioReads(adapter, db)
 
     @property
     def state(self):
@@ -36,33 +35,13 @@ class TwsDataService:
             session_dropped=False, accounts_fetched=connected,
         )
 
-    async def _request(self, *args, **kwargs):
-        raise IBKRRequestError(503, "This legacy Client Portal feature is unavailable on the TWS data path")
-
-    async def scanner_params(self):
-        raise IBKRRequestError(503, "Legacy scans are outside Orbit v1 scope")
-
-    async def scanner_run(self, *args, **kwargs):
-        raise IBKRRequestError(503, "Legacy scans are outside Orbit v1 scope")
-
     async def brokerage_accounts(self) -> list[dict]:
         self.adapter._require_data_connection()
         account = self.adapter.connected_account_id()
         if account is None:
             raise IBKRRequestError(422, "Exactly one TWS account is required")
         return [{"accountId": account, "selected": True,
-                 "isPaper": self.adapter.is_paper_port() and account.startswith("DU")}]
-
-    def connection_status(self, legacy_status: dict) -> dict:
-        connected = self.adapter.is_connected()
-        return {
-            **legacy_status, "source": "tws", "client_portal": legacy_status,
-            "running": connected, "authenticated": connected, "auth_required": not connected,
-            "state": "running" if connected else "error",
-            "auth_message": "Connected to TWS / IB Gateway." if connected else "Connect to TWS / IB Gateway.",
-            "error": None if connected else "TWS / IB Gateway is disconnected.",
-            "session_dropped": False,
-        }
+                 "isPaper": self.adapter.is_paper_port() and bool(PAPER_ACCOUNT_PATTERN.fullmatch(account))}]
 
     async def search(self, symbol: str, sec_type: str = "") -> list[dict]:
         rows = await self.adapter.search_contract_metadata(symbol, sec_type)

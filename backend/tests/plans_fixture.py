@@ -14,7 +14,7 @@ from models.tws_execution_assistant import QuoteSnapshot
 from routers.plan_engine import engine
 from services.plan_engine import PlanEngine
 from deps import get_db
-from deps import require_ibkr_auth
+from deps import require_product_data
 from routers import options
 
 
@@ -51,7 +51,7 @@ def app(path):
     broker = PlansBroker()
     application.dependency_overrides[engine] = lambda: PlanEngine(db, broker, now=lambda: NOW)
     application.include_router(options.router)
-    application.dependency_overrides[require_ibkr_auth] = lambda: OptionData()
+    application.dependency_overrides[require_product_data] = lambda: OptionData()
 
     @application.post("/fixture/broker")
     async def control_broker(payload: dict = Body(default={})):

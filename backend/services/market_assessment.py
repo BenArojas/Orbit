@@ -23,7 +23,7 @@ from models.market_assessment import (
     PreviousMarketAssessment,
 )
 from services.indicators import IndicatorService
-from services.ibkr import IBKRService
+from services.tws_data import TwsDataService
 
 log = logging.getLogger("parallax.services.market_assessment")
 
@@ -85,7 +85,7 @@ class MarketAssessmentService:
 
     def __init__(
         self,
-        ibkr: IBKRService,
+        ibkr: TwsDataService,
         *,
         now: Callable[[], dt.datetime] | None = None,
         calendar: Any | None = None,

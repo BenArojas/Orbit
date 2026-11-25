@@ -3,57 +3,10 @@ from typing import Literal, get_args
 
 from pydantic import BaseModel
 
-from models.broker_session import BrokerSessionMode
 from models.tws_order_capabilities import TwsOrderType
 
 # Ports recognized as IBKR paper environments. Unknown/live ports are read-only.
 PAPER_PORTS: frozenset[int] = frozenset({4002, 7497})
-
-
-class TwsConnectRequest(BaseModel):
-    host: str = "127.0.0.1"
-    port: int = 4002  # IB Gateway paper default; TWS paper is 7497
-    client_id: int = 1
-
-
-class TwsLiveAllowlistRequest(BaseModel):
-    account_id: str
-    host: str = "127.0.0.1"
-    port: int
-
-
-class TwsLiveArmRequest(BaseModel):
-    account_id: str
-    host: str = "127.0.0.1"
-    port: int
-
-
-class TwsLivePolicyStatus(BaseModel):
-    connected_account_id: str | None = None
-    connected_host: str = "127.0.0.1"
-    connected_port: int | None = None
-    is_paper_port: bool = False
-    allowlisted: bool = False
-    armed: bool = False
-    arm_expires_on: list[str] = ["disconnect", "app_restart", "account_change"]
-
-TwsAdapterState = Literal["not_initialized", "connecting", "connected", "disconnected", "error"]
-
-
-class ReconciliationSummary(BaseModel):
-    position_count: int = 0
-    open_order_count: int = 0
-    unmanaged_order_count: int = 0
-
-
-class TwsStatusResponse(BaseModel):
-    mode: BrokerSessionMode
-    connected: bool
-    adapter_state: TwsAdapterState
-    kill_switch_active: bool
-    reconciliation_summary: ReconciliationSummary
-    api_server_available: bool = False  # TCP-reachable; True even before Orbit's adapter connects
-    day_pnl: float | None = None
 
 
 class PositionSnapshot(BaseModel):

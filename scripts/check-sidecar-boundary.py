@@ -52,8 +52,6 @@ def smoke(binary: Path | None):
             env = {
                 **os.environ, "BACKEND_PORT": str(port),
                 "SQLITE_DB_PATH": str(data / "test.db"),
-                "PARALLAX_GATEWAY_HOME": str(data / "gateway"),
-                "IBKR_GATEWAY_PORT": "9", "PARALLAX_REQUEST_LOG": "0",
             }
             env.pop("ORBIT_SESSION_SECRET", None)
             base = f"http://127.0.0.1:{port}"
@@ -79,7 +77,7 @@ def smoke(binary: Path | None):
                             raise RuntimeError("Sidecar did not become ready")
                         time.sleep(0.1)
                     for origin in ("http://localhost:1420", "http://127.0.0.1:1420", "tauri://localhost"):
-                        preflight = Request(base + "/execution-assistant/connect", method="OPTIONS", headers={
+                        preflight = Request(base + "/broker/connect", method="OPTIONS", headers={
                             "Origin": origin,
                             "Access-Control-Request-Method": "POST",
                             "Access-Control-Request-Headers": "content-type,x-orbit-session",
@@ -95,7 +93,7 @@ def smoke(binary: Path | None):
                     assert request(base, "POST", "/moonmarket/orders", secret, {})[0] == 403
                     if old_secret:
                         assert request(base, "GET", "/session/status", old_secret)[0] == 401
-                    stream_url = f"ws://127.0.0.1:{port}/execution-assistant/ws"
+                    stream_url = f"ws://127.0.0.1:{port}/broker/ws"
                     try:
                         with connect(stream_url, open_timeout=2):
                             raise AssertionError("Anonymous stream accepted")
