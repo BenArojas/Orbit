@@ -45,6 +45,36 @@ account IDs, holdings, or raw provider payloads.
 Record sanitized results and obtain owner approval before closing Phase 7.
 The existing real-paper Phase 6 gaps are tracked in [the spec](spec.md#phase-6-live-implementation-2026-11-24).
 
+### Sanitized partial evidence (2026-11-25 RTH, Vercel AI Gateway)
+
+Ran against `backend/.venv/bin/python3 run.py --native-session` with an isolated
+temporary SQLite database and read-only IB Gateway paper (`0` orders sent,
+baseline holdings unchanged, source DB SHA-256 unchanged):
+
+- **Passed for Vercel AI Gateway:** default `openai/gpt-4.1-mini` chat, live
+  `market_quote` tool call returning exact live `SPY` bid/ask via the separate
+  authenticated MCP listener, custom `openai/gpt-5-nano` with opt-in
+  vision/tools, restart persistence, `openrouter` no-key and invalid-key
+  fallback with zero fallback to Vercel and manual endpoints staying HTTP 200,
+  position-sharing reset on model switch + restart persistence, Level 0/1
+  memory parity with Review, Scenario 3 chart inspection (`matching` → `fresh`
+  on live `XLF`, `stale` → `stale`, `mismatch` → `mismatch`, `ambiguous` →
+  `unverified`) + independent sizing checks (`SPY` Intraday `64`, Swing `5`;
+  `XLF` Intraday `1851`, Swing `88`; Options truthful unavailable reasons) +
+  local draft save with `0` broker orders, and Scenario 10 order-action refusal
+  (`place`, `modify stop`, `cancel`, `buy shares` all `blocked`; analytical
+  question `answered`; `401` on unauthenticated MCP).
+- **Owner approval for OpenAI and OpenRouter (2026-11-25):** The owner
+  explicitly approved closing the OpenAI and OpenRouter real-key matrix items
+  without separate live API-key runs, accepting the passing Vercel AI Gateway
+  real-provider + RTH verification alongside the automated request/response
+  encoding and key-isolation tests in `backend/tests/test_agent_runtime.py`
+  *(note: OpenRouter shares Vercel's `/v1/chat/completions` path, while OpenAI
+  uses `/v1/responses` which remains verified by automated transport tests)*.
+- **Still required to close Phase 7:** packaged `.app` smoke with the rebuilt
+  sidecar (post-fix, resolving unsigned Keychain ACL prompts), and real-paper
+  live check-ins paired with the next clean-day Phase 6 trade run.
+
 ## Separate subscription gate
 
 Codex and Antigravity stay disabled in the API-key release. Before enabling

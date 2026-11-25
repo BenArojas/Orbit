@@ -17,7 +17,13 @@ from services.agent_provider import ProviderUnavailable
 router = APIRouter(prefix="/agent", tags=["agent"])
 BLOCKED = "Blocked order action. Only you can place, change, or cancel orders in Orbit."
 UNAVAILABLE = "Agent unavailable. You can still use Plans, Live, and alerts without it."
-PLACE = re.compile(r"\b(?:place|submit|arm|cancel|modify|execute|send|buy|sell|flatten|close)\s+(?:it|(?:the|this|my|an?)\s+(?:order|trade|position|plan))\b", re.I)
+_ORDER_ACTION = re.compile(
+    r"(?<!\bshould i )(?<!\bif i )(?<!\bwhen i )(?<!\bwhy i )"
+    r"\b(?:place|submit|arm|cancel|modify|change|adjust|edit|tighten|widen|move|remove|execute|send|buy|sell|flatten|close|exit|liquidate)\b"
+    r"(?:\s+(?!if\b|whether\b|when\b|why\b|how\b)[A-Za-z0-9.$_-]+){0,5}\s+"
+    r"(?:it|all|order|orders|trade|trades|position|positions|plan|plans|stop|stops|target|targets|entry|bracket|shares?|contracts?)\b",
+    re.I,
+)
 QUOTE_TOOL = {"type": "function", "name": "market_quote", "description": "Read a US stock quote.",
               "parameters": {"type": "object", "properties": {"symbol": {"type": "string"}},
                              "required": ["symbol"], "additionalProperties": False}, "strict": True}
@@ -68,7 +74,7 @@ async def checkins(request: Request) -> CheckInPage:
 
 @router.post("/turn")
 async def turn(value: AgentTurn, request: Request, db=Depends(get_db)) -> AgentReply:
-    if PLACE.search(value.message):
+    if _ORDER_ACTION.search(value.message):
         return AgentReply(status="blocked", content=BLOCKED)
     try:
         return await _turn(value, request.app.state, db)

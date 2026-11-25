@@ -53,6 +53,6 @@ low-risk one-off bug may use manual verification.
 | Review and migration recovery | `backend/tests/test_review_workflow.py`, `backend/tests/test_db_migrations.py`, and `src/orbit/foundation/review/Review.browser.spec.ts`; fake broker and temporary SQLite only |
 | Sidecar/external failure | `backend/tests/test_execution_assistant_connect.py`, `src/lib/sidecarClient.test.ts`, `scripts/check-sidecar-boundary.py` |
 | Module entry/main flows | tests beside `src/orbit/` and each `src/modules/<module>/` surface |
-| Backend trust boundaries | `backend/tests/test_agent_manifest.py`, `backend/tests/test_mcp_readonly.py` |
+| Backend trust boundaries | `backend/tests/test_agent_manifest.py`, `backend/tests/test_mcp_readonly.py`, and `backend/tests/test_agent_runtime.py` |
 
 These are discovery pointers, not commands to read or run every listed file.

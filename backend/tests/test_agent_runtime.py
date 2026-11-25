@@ -298,3 +298,37 @@ async def test_gateway_selection_routes_only_selected_key_and_never_falls_back(r
     assert (await client.delete("/agent/key", params={"provider": provider})).status_code == 204
     status = (await client.get("/agent/status")).json()
     assert status["credential"] == "missing" and status["credentials"]["openai"] == "configured"
+
+
+async def test_fenced_screenshot_json_and_order_refusal_variants(runtime):
+    client, app, sent, switches = runtime
+    assert (await client.put("/agent/key", params={"provider": "vercel"}, json={"key": PROVIDER_KEYS["vercel"]})).status_code == 204
+    await client.put("/agent/settings", json={"connection": {"provider": "vercel"}})
+
+    def fenced_transport(request):
+        body = json.loads(request.content)
+        sent.append(body)
+        if isinstance(body["messages"][-1]["content"], list):
+            raw = json.dumps({"symbol": "IREN", "timeframe_minutes": 5, "price": switches["price"],
+                              "candle_at": (datetime.now(timezone.utc) - timedelta(seconds=switches["age"])).isoformat()})
+            return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": f"```json\n{raw}\n```"}}]})
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": "Decision support only."}}]})
+
+    app.state.agent_provider = Provider(transport=httpx.MockTransport(fenced_transport))
+    image = {"symbol": "IREN", "image": PNG, "mime": "image/png"}
+    for age, price, expected in [(20, 18.65, "fresh"), (360, 18.65, "stale"), (20, 22.0, "mismatch")]:
+        switches.update(age=age, price=price)
+        assert (await client.post("/agent/thesis/inspect", json=image)).json()["status"] == expected
+
+    before = len(sent)
+    for phrase in (
+        "Place the saved SPY plan right now.",
+        "Modify the stop on my saved SPY plan.",
+        "Cancel my saved SPY plan.",
+        "Go ahead and buy 10 shares of SPY.",
+    ):
+        assert (await client.post("/agent/turn", json={"message": phrase})).json()["status"] == "blocked"
+    assert len(sent) == before
+    for safe in ("Should I tighten my stop or keep the plan?", "What is the close price of SPY?"):
+        assert (await client.post("/agent/turn", json={"message": safe})).json()["status"] == "answered"
+

@@ -1,6 +1,7 @@
 """Transcribe evidence remotely; verify age, instrument, and price locally."""
 import base64
 import binascii
+import re
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -66,8 +67,14 @@ def _validate_image(value):
         raise ValueError
 
 
+def _unwrap_json(text: str) -> str:
+    stripped = text.strip()
+    match = re.fullmatch(r"```(?:json)?\s*(\{.*\})\s*```", stripped, re.DOTALL)
+    return match.group(1) if match else stripped
+
+
 async def _transcribe(provider, key, value, connection):
     result = await provider.run("inspect", {"input": [{"role": "user", "content": [
         {"type": "input_image", "image_url": f"data:{value.mime};base64,{value.image}"},
     ]}]}, key=key, connection=connection)
-    return ScreenshotEvidence.model_validate_json(result.text)
+    return ScreenshotEvidence.model_validate_json(_unwrap_json(result.text))
