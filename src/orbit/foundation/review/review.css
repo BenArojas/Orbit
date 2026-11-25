@@ -1,0 +1,14 @@
+.review-workspace { min-width: 0; overflow-wrap: anywhere; }
+.review-workspace .foundation-card { min-width: 0; }
+.review-trade + .review-trade { border-top: 1px solid var(--edge); margin-top: 1rem; padding-top: 1rem; }
+.review-trade summary { cursor: pointer; }
+.review-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: .75rem; }
+.review-results dt, .review-timeline time { color: inherit; font-size: .85em; }
+.review-results dd { margin: .25rem 0 0; font-weight: 700; }
+.review-playbooks { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: left; }
+.review-playbooks th, .review-playbooks td { padding: .55rem .25rem; border-bottom: 1px solid var(--edge); }
+.review-timeline { padding-inline-start: 1.25rem; }
+.review-timeline li + li { margin-top: .55rem; }
+.review-timeline time { margin-inline-start: .4em; }
+.review-timeline p { margin: .2rem 0; }
+.review-workspace .agent-memory { white-space: pre-wrap; overflow-wrap: anywhere; }

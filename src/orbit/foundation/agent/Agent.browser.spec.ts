@@ -39,6 +39,9 @@ test("agent setup, screenshot drafts, order refusal, and quota fallback", async 
     const path = new URL(req.url()).pathname;
     if (/\/(submit|cancel-entry|exit)$/.test(path)) orderActions++;
     if (path === "/settings") return route.fulfill({ json: { theme_mode: "light" } });
+    if (path === "/engine/review") return route.fulfill({ json: {
+      trades: [], playbooks: [], unmatched: [], memory: memory ? [] : null, last_reconciled_at: null,
+    } });
     if (path === "/agent/status") return route.fulfill({ json: {
       credential: credentials[connection.provider], credentials, supports_images: !connection.model || connection.custom_images,
       supports_tools: !connection.model || connection.custom_tools,

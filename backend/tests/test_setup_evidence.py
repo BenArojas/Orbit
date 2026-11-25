@@ -40,7 +40,7 @@ async def test_fresh_checks_reject_stale_or_unverifiable_evidence_and_retain_rev
         def now(cls, tz=None):
             return datetime(2026, 10, 8, 14, 15, tzinfo=timezone.utc)
     monkeypatch.setattr(scanner_module, "datetime", Clock)
-    monkeypatch.setattr(db_module, "datetime", Clock)
+    monkeypatch.setattr("services.db_setup_plans.datetime", Clock)
     db = DatabaseService(db_path=str(tmp_path / "freshness.db"))
     await db.initialize()
     try:

@@ -438,6 +438,8 @@ from routers.product_data import router as product_data_router
 app.include_router(product_data_router)
 from routers.plan_engine import router as plan_engine_router
 app.include_router(plan_engine_router)
+from routers.review import router as review_router
+app.include_router(review_router)
 
 # Router inventory retained for boundary tests.
 ALL_ROUTERS = [

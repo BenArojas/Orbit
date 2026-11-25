@@ -50,6 +50,7 @@ low-risk one-off bug may use manual verification.
 |---|---|
 | Trading safety | `backend/tests/test_orders_router.py`, `src/orbit/OrderTicket/__tests__/OrderTicket.test.tsx` |
 | Stored-data integrity | `backend/tests/test_db_concurrent_writes.py` |
+| Review and migration recovery | `backend/tests/test_review_workflow.py`, `backend/tests/test_db_migrations.py`, and `src/orbit/foundation/review/Review.browser.spec.ts`; fake broker and temporary SQLite only |
 | Sidecar/external failure | `backend/tests/test_gateway.py`, `src/lib/sidecarClient.test.ts` |
 | Module entry/main flows | tests beside `src/orbit/` and each `src/modules/<module>/` surface |
 | Backend trust boundaries | `backend/tests/test_agent_manifest.py`, `backend/tests/test_mcp_readonly.py` |

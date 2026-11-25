@@ -54,6 +54,7 @@ from models.tws_execution_assistant import (
     TwsStatusResponse,
 )
 
+from services.tws_reconnect_log import record_reconnected_positions, utc_timestamp
 from services.tws_errors import (
     TwsPlaceOrderGuardError, TwsAdvancedRejectError,
     EngineSubmissionInterruptedError, _advanced_reject_from_raw,
@@ -181,7 +182,8 @@ class TwsBrokerAdapter:
         self._reconciling = True
         try:
             await self._ib.connectAsync(host, port, clientId=client_id, timeout=10)
-            await self._ib.reqPositionsAsync()
+            positions = await self._ib.reqPositionsAsync()
+            observed_at = utc_timestamp()
             await self._ib.reqAllOpenOrdersAsync()
             self._connected_port = port
             self._state = "connected"
@@ -191,6 +193,8 @@ class TwsBrokerAdapter:
                     self._queue_fill_storage(fill)
                     self._on_commission(None, fill, fill.commissionReport)
                 await self.flush_storage()
+                if positions is not None and self._storage_error is None:
+                    await record_reconnected_positions(self, positions, observed_at)
         except (ConnectionRefusedError, asyncio.TimeoutError, OSError, RuntimeError) as exc:
             # ponytail: covers the known ib_async connect-time exceptions; client-ID
             # conflict arrives as an error callback, not an exception — it surfaces

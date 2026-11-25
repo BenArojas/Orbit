@@ -8,13 +8,21 @@ from models.plan_engine import PlanDraft
 from services.plan_values import ET, number
 
 
+def fill_match_failure(fill, ref):
+    if not ref:
+        return "unknown_order_reference"
+    if fill.get("conid") != json.loads(ref["payload"])["conid"]:
+        return "contract_mismatch"
+    if hashlib.sha256(str(fill.get("account", "")).encode()).hexdigest() != ref["account_hash"]:
+        return "account_mismatch"
+    return None
+
+
 def _match_fills(fills, refs, today):
     grouped, unmatched, inconsistent = {}, 0, False
     for fill in fills:
         ref = refs.get(fill.get("order_ref"))
-        leg = json.loads(ref["payload"]) if ref else None
-        valid = ref and fill.get("conid") == leg["conid"] and hashlib.sha256(str(fill.get("account", "")).encode()).hexdigest() == ref["account_hash"]
-        if not valid:
+        if fill_match_failure(fill, ref):
             if ref:
                 inconsistent = True
             unmatched += 1

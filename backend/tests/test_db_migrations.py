@@ -6,6 +6,7 @@ from contextlib import closing
 import pytest
 
 from services.db import DatabaseService
+from services.db_migrations import broker_positions, broker_records, local_watchlists, migrate_database, plan_engine
 
 
 def test_migrate_normalizes_legacy_crypto_pulse_symbols():
@@ -60,7 +61,7 @@ async def test_numbered_migration_preserves_data_backup_and_restart(tmp_path):
             assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert await svc.get_setting("theme_mode") == "light"
         assert (await svc.get_pulse_config())[0]["resolve"] == "BTC"
-        assert (await svc.fetch_all("PRAGMA user_version"))[0]["user_version"] == 4
+        assert (await svc.fetch_all("PRAGMA user_version"))[0]["user_version"] == 5
         await svc.close()
     reopened = DatabaseService(str(path))
     await reopened.initialize()
@@ -111,3 +112,44 @@ async def test_migration_failure_leaves_original_unchanged(tmp_path, monkeypatch
         assert len(backups) == 1
         with closing(sqlite3.connect(backups[0])) as backup:
             assert list(backup.iterdump()) == before
+
+
+@pytest.mark.parametrize("failure_at", [None, 1, 2], ids=["success", "rehearsal", "application"])
+def test_review_migration_recovers_version_four_wal(tmp_path, failure_at):
+    path = tmp_path / "journal.db"
+    old = (DatabaseService._baseline_schema, local_watchlists, broker_records, plan_engine)
+    calls = 0
+
+    def migration(conn):
+        nonlocal calls
+        calls += 1
+        broker_positions(conn)
+        if calls == failure_at:
+            conn.execute("DELETE FROM settings")
+            raise sqlite3.OperationalError("Injected migration 5 failure")
+
+    with closing(sqlite3.connect(path, isolation_level=None)) as writer:
+        writer.row_factory = sqlite3.Row
+        migrate_database(writer, str(path), old)
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("INSERT INTO settings (key, value) VALUES ('theme_mode', 'light')")
+        writer.execute("INSERT INTO orbit_watchlists VALUES ('one', 'Example', 1)")
+        writer.execute("""INSERT INTO broker_executions VALUES ('fill', '{"quantity":"1"}')""")
+        before = list(writer.iterdump())
+        backups = set(tmp_path.glob("journal.db.backups/*.db"))
+        with closing(sqlite3.connect(path)) as source:
+            if failure_at:
+                with pytest.raises(sqlite3.OperationalError, match="Injected"):
+                    migrate_database(source, str(path), (*old, migration))
+                assert list(source.iterdump()) == before
+            else:
+                migrate_database(source, str(path), (*old, migration))
+            assert source.execute("PRAGMA user_version").fetchone()[0] == (4 if failure_at else 5)
+            assert source.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            assert source.execute("SELECT value FROM settings").fetchone()[0] == "light"
+        backup_path, = set(tmp_path.glob("journal.db.backups/*.db")) - backups
+        with closing(sqlite3.connect(backup_path)) as backup, closing(sqlite3.connect(tmp_path / "restore.db")) as restore:
+            backup.backup(restore)
+            assert restore.execute("PRAGMA user_version").fetchone()[0] == 4
+            assert restore.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+            assert list(restore.iterdump()) == before

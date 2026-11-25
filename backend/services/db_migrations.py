@@ -67,6 +67,18 @@ def execute_schema(conn: sqlite3.Connection, script: str) -> None:
         raise ValueError("Incomplete migration SQL")
 
 
+def broker_positions(conn: sqlite3.Connection) -> None:
+    execute_schema(conn, """
+        CREATE TABLE broker_position_baselines (
+            account_hash TEXT PRIMARY KEY, observed_at TEXT NOT NULL,
+            payload TEXT NOT NULL, executions TEXT NOT NULL
+        );
+        CREATE TABLE broker_position_changes (
+            id INTEGER PRIMARY KEY, payload TEXT NOT NULL
+        );
+    """)
+
+
 def _check(conn: sqlite3.Connection) -> None:
     if [row[0] for row in conn.execute("PRAGMA integrity_check")] != ["ok"]:
         raise sqlite3.DatabaseError("Migration integrity check failed")
