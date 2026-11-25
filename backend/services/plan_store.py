@@ -97,6 +97,13 @@ class PlanStore:
         ))
         return [{**row, "payload": json.loads(row["payload"])} for row in rows]
 
+    async def engine_submission_event(self, plan_id: str, revision: int, idempotency_key: str) -> dict | None:
+        row = await self._run_read(lambda: self._fetchone(
+            "SELECT payload FROM engine_events WHERE event_id=? AND plan_id=? AND kind='submission'",
+            (f"submit:{plan_id}:{revision}:{idempotency_key}", plan_id),
+        ))
+        return json.loads(row["payload"]) if row else None
+
     async def claim_engine_submission(self, plan_id, revision, legs, account_hash, idempotency_key):
         """Durably reserve submission before touching IBKR so retries/crashes cannot duplicate orders."""
         event_id = f"submit:{plan_id}:{revision}:{idempotency_key}"

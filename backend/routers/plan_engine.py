@@ -1,8 +1,13 @@
 """Authenticated plan engine API, including Phase 5 human-confirmed paper submission."""
 import asyncio
+from contextlib import aclosing
 from datetime import datetime, timezone
+from time import monotonic_ns
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import StreamingResponse
+import json
 
 from deps import get_db, get_tws_adapter, get_product_data, get_rs_leaders, get_market_assessment
 from models.plan_engine import (
@@ -11,9 +16,11 @@ from models.plan_engine import (
     TightenStopRequest, WidenPreviewRequest, WidenStopRequest, WorkingOrderCancelRequest,
 )
 from services.plan_engine import PlanEngine
+from services.latency_trace import latency_enabled
 from services.plan_errors import PlanBlockedError, PlanSubmissionInterruptedError
 from services.plan_live import LiveTradeService
 from services.plan_store import PlanConflict
+from services.plan_watch import watch_plan
 from services.tws_errors import TwsPlaceOrderGuardError
 from services.plan_analysis import completed_bars, indicator_evidence, compare, playbook_evidence, session_bars
 from services.ideas_chart import chart_evidence, history_or_empty
@@ -21,6 +28,13 @@ from exceptions import IBKRConnectionError, IBKRError, SymbolNotFoundError
 from typing import Literal
 
 router = APIRouter(prefix="/engine", tags=["plan-engine"])
+
+
+@router.get("/latency/clock", include_in_schema=False)
+async def latency_clock():
+    if not latency_enabled():
+        raise HTTPException(404)
+    return {"monotonic_ms": monotonic_ns() / 1e6}
 
 
 def engine(db=Depends(get_db), adapter=Depends(get_tws_adapter)):
@@ -116,6 +130,27 @@ async def watch_status(plan_id: str, service=Depends(engine)):
         raise HTTPException(404, detail={"message": "Plan not found"}) from None
     except (IBKRError, TwsPlaceOrderGuardError, RuntimeError, TimeoutError):
         raise HTTPException(503, detail={"message": "Watch price unavailable. Reconnect Gateway; no order was sent."}) from None
+
+
+async def _watch_lines(service, plan_id: str, revision: int):
+    try:
+        async with aclosing(service.watch_updates(plan_id, revision)) as updates:
+            async for update in updates:
+                yield json.dumps(jsonable_encoder(update), separators=(",", ":")) + "\n"
+    except (PlanConflict, KeyError, IBKRError, RuntimeError, TimeoutError, OSError):
+        return
+
+
+@router.get("/plans/{plan_id}/watch-stream")
+async def watch_stream(plan_id: str, revision: int = Query(ge=1), service=Depends(engine)):
+    try:
+        await watch_plan(service, plan_id, revision)
+    except PlanConflict as exc:
+        raise HTTPException(409, detail={"message": str(exc)}) from None
+    except KeyError:
+        raise HTTPException(404, detail={"message": "Plan not found"}) from None
+    return StreamingResponse(_watch_lines(service, plan_id, revision),
+                             media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
 
 
 @router.post("/plans/{plan_id}/revisions")

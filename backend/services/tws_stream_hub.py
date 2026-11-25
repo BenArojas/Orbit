@@ -10,6 +10,8 @@ import asyncio
 import copy
 import logging
 from datetime import date as date_, datetime, timezone
+from dataclasses import dataclass
+from time import monotonic_ns
 
 from fastapi import WebSocket
 from ib_async import Contract
@@ -25,10 +27,23 @@ from models.tws_execution_assistant import (
     TwsStreamStatusEvent,
     TwsStreamSubscribeRequest,
 )
-from services.market_data_quality import quote_quality
+from services.market_data_quality import QUOTE_MAX_AGE_SECONDS, quote_quality
 from services.tws_field_values import _EXPECTED_MDT_ERRORS, _MDT_MAP, _quote_val
 
 log = logging.getLogger("services.tws_broker_adapter")
+
+
+@dataclass(frozen=True)
+class TimedQuote:
+    event: TwsQuoteStreamEvent
+    sequence: int
+    callback_ns: int
+
+
+def _offer(queue: asyncio.Queue, item: TimedQuote | None) -> None:
+    if queue.full():
+        queue.get_nowait()
+    queue.put_nowait(item)
 
 
 def _quote_fields(ticker: object) -> tuple:
@@ -117,6 +132,8 @@ class TwsStreamHub:
     def _clear_stream_registry(self) -> None:
         a = self._a
         for state in a._quote_streams.values():
+            for queue in state["readers"]:
+                _offer(queue, None)
             state["ticker"].updateEvent -= state["update_handler"]
             a._ib.errorEvent -= state["error_handler"]
         for state in a._bar_streams.values():
@@ -211,13 +228,18 @@ class TwsStreamHub:
         await self._send_to_sockets(lambda _ws, conids: "quote" in conids.get(conid, set()), event)
 
     async def subscribe_quote(self, websocket: WebSocket, conid: int) -> None:
+        self._ensure_quote_stream(conid)
+
+    def _ensure_quote_stream(self, conid: int, contract_info: dict | None = None) -> dict:
         a = self._a
         state = a._quote_streams.get(conid)
         if state:
-            return
+            return state
 
         a._ib.reqMarketDataType(4)
-        contract = Contract(conId=conid, exchange="SMART", currency="USD", secType="STK")
+        info = contract_info or {}
+        contract = Contract(conId=conid, exchange="SMART", currency=info.get("currency", "USD"),
+                            secType=info.get("secType", "STK"))
         ticker = a._ib.reqMktData(contract, snapshot=False)
         captured_errors: list[int] = []
 
@@ -226,29 +248,61 @@ class TwsStreamHub:
                 captured_errors.append(code)
 
         def _on_update(*_args: object) -> None:
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                return
-            loop.create_task(self._a._broadcast_quote_event(conid))
+            self._publish_quote(conid, state)
 
         a._ib.errorEvent += _on_error
         ticker.updateEvent += _on_update
-        a._quote_streams[conid] = {
+        state = a._quote_streams[conid] = {
             "contract": contract,
             "ticker": ticker,
             "error_handler": _on_error,
             "update_handler": _on_update,
             "captured_errors": captured_errors,
+            "readers": set(),
+            "sequence": 0,
         }
+        return state
+
+    def _publish_quote(self, conid: int, state: dict) -> None:
+        received = monotonic_ns()
+        state["sequence"] += 1
+        if state["readers"]:
+            event = self._a._quote_event_payload(conid, state["ticker"], state["captured_errors"])
+            item = TimedQuote(event, state["sequence"], received)
+            for queue in state["readers"]:
+                _offer(queue, item)
+        if self._a._stream_has_other_holder(None, conid, "quote"):
+            asyncio.get_running_loop().create_task(self._a._broadcast_quote_event(conid))
+
+    async def watch_quotes(self, conid: int, *, contract_info: dict):
+        self._a._require_data_connection()
+        state = self._ensure_quote_stream(conid, contract_info)
+        queue: asyncio.Queue[TimedQuote | None] = asyncio.Queue(maxsize=1)
+        state["readers"].add(queue)
+        try:
+            while self._a._quote_streams.get(conid) is state:
+                try:
+                    item = await asyncio.wait_for(queue.get(), QUOTE_MAX_AGE_SECONDS)
+                except TimeoutError:
+                    yield None
+                    continue
+                if item is None:
+                    return
+                yield item
+        finally:
+            state["readers"].discard(queue)
+            if self._a._quote_streams.get(conid) is state:
+                self._release_quote_if_unused(conid)
 
     def unsubscribe_quote(self, websocket: WebSocket, conid: int) -> None:
         self._a._remove_stream_ownership(websocket, conid, "quote")
-        if self._a._stream_has_other_holder(websocket, conid, "quote"):
+        self._release_quote_if_unused(conid)
+
+    def _release_quote_if_unused(self, conid: int) -> None:
+        state = self._a._quote_streams.get(conid)
+        if not state or state["readers"] or self._a._stream_has_other_holder(None, conid, "quote"):
             return
-        state = self._a._quote_streams.pop(conid, None)
-        if not state:
-            return
+        self._a._quote_streams.pop(conid)
         ticker = state["ticker"]
         ticker.updateEvent -= state["update_handler"]
         self._a._ib.errorEvent -= state["error_handler"]

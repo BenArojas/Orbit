@@ -1,4 +1,5 @@
-import { ApiError, sidecarRequest } from "@/lib/sidecarClient";
+import { ApiError, sidecarRequest, sidecarStream } from "@/lib/sidecarClient";
+import type { WatchStatus, WatchUpdate } from "@/types/planWatch";
 import type { PlaybookId } from "../ideas/api";
 
 export interface Draft {
@@ -34,11 +35,6 @@ export interface Size { quantity: number; unit_risk: string; planned_risk: strin
 export interface Sized { sizing: Size; symbol: string | null; right: string | null; expiry: string | null; strike: number | null }
 export interface RiskRequest { plans: { plan_id: string; revision: number }[]; risk_budget: string }
 export interface RiskPreview { items: (Sized & { plan: Plan; draft: Draft })[] }
-export interface WatchStatus {
-  revision: number; status: "unavailable" | "past_limit" | "at_entry" | "near" | "waiting";
-  distance: string | null; reference: string; near_threshold: string; checked_at: string;
-  market_data_type: string; regular_hours: boolean; quote: { freshness: string; received_at: string | null };
-}
 export interface Preview {
   plan: Plan; sizing: Size; eligible: boolean; blocks: string[]; market_data_type: string;
   checked_at?: string;
@@ -75,7 +71,10 @@ export const plansApi = {
     ),
   riskPreview: (request: RiskRequest) => sidecarRequest<RiskPreview>("POST", "/engine/risk-preview", request),
   acceptRisk: (request: RiskRequest) => sidecarRequest<{ items: Plan[] }>("POST", "/engine/risk-revisions", { ...request, accept: true }),
-  watchStatus: (plan: Plan) => sidecarRequest<WatchStatus>("GET", `/engine/plans/${plan.id}/watch-status`),
+  watchStatus: (plan: Pick<Plan, "id">, signal?: AbortSignal) =>
+    sidecarRequest<WatchStatus>("GET", `/engine/plans/${plan.id}/watch-status`, undefined, signal),
+  watchUpdates: (plan: Pick<Plan, "id" | "revision">, signal: AbortSignal) =>
+    sidecarStream<WatchUpdate>(`/engine/plans/${plan.id}/watch-stream?revision=${plan.revision}`, signal),
   stockConid: (symbol: string, signal?: AbortSignal) =>
     sidecarRequest<{ conid: number }>("GET", `/market/conid/${encodeURIComponent(symbol)}?sec_type=STK`, undefined, signal),
 };

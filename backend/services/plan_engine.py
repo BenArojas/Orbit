@@ -2,16 +2,16 @@
 from datetime import datetime, timezone
 
 from models.plan_engine import GuardSettings, PlanDraft
-from services.market_data_quality import quote_quality
 from services.plan_guardrails import cancel_armed_entry as _cancel_armed_entry_impl
 from services.plan_guardrails import enforce_armed_guardrails as _enforce_armed_guardrails_impl
 from services.plan_ledger import reconcile_ledger
 from services.plan_order_status import order_status
-from services.plan_packaging import session_bounds as _session_bounds, sizing as _sizing
+from services.plan_packaging import sizing as _sizing
 from services.plan_preflight import evaluate_plan, verify_engine_contract
 from services.plan_store import PlanConflict
 from services.plan_submission import submit_plan
 from services.plan_values import ET as _ET, number as _number
+from services.plan_watch import watch_status, watch_updates
 
 
 class PlanEngine:
@@ -56,28 +56,10 @@ class PlanEngine:
         return {"items": await self.db.save_engine_plans_atomic(changes, now=self.now())}
 
     async def watch_status(self, plan_id):
-        plan = await self.plan(plan_id)
-        draft = PlanDraft.model_validate(plan["draft"])
-        if not draft.watching:
-            raise PlanConflict("This plan is not being watched")
-        metadata = await self.adapter.contract_metadata(draft.conid)
-        quote = await self.adapter.get_quote(draft.conid, contract_info=metadata)
-        now = self.now()
-        quality = quote_quality(quote.received_at, quote.market_data_type, quote.bid, quote.ask, now=now)
-        policy = await self.settings()
-        reference = draft.trigger or draft.entry
-        status, distance = "unavailable", None
-        if quality["entry_data_eligible"]:
-            ask = _number(quote.ask)
-            distance = reference - ask
-            status = ("past_limit" if ask > draft.entry else "at_entry" if ask >= reference else
-                      "near" if distance <= policy.chase else "waiting")
-        await self.plan(plan_id, plan["revision"])
-        bounds = _session_bounds(now)
-        return {"revision": plan["revision"], "status": status, "distance": str(distance) if distance is not None else None,
-                "reference": str(reference), "near_threshold": str(policy.chase), "checked_at": now.isoformat(),
-                "market_data_type": quote.market_data_type, "quote": quality,
-                "regular_hours": bool(bounds and bounds[0] <= now < bounds[1]), "order_submission": False}
+        return await watch_status(self, plan_id)
+
+    def watch_updates(self, plan_id: str, revision: int):
+        return watch_updates(self, plan_id, revision)
 
     def _adapter_connected(self) -> bool:
         checker = getattr(self.adapter, "is_connected", None)

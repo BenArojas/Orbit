@@ -1,8 +1,10 @@
 """Isolated Plans browser fixture; fake paper broker only, no real IBKR transport."""
 import json
+import asyncio
 import socket
 import sys
 from pathlib import Path
+from time import monotonic_ns
 
 from fastapi import Body
 
@@ -10,15 +12,26 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ideas_fixture import fixture_app
 from test_plan_engine import NOW
 from test_phase5_submission import PaperOrderBroker
-from models.tws_execution_assistant import QuoteSnapshot
+from models.tws_execution_assistant import QuoteSnapshot, TwsQuoteStreamEvent
 from routers.plan_engine import engine
 from services.plan_engine import PlanEngine
+from services.tws_stream_hub import TimedQuote
 from deps import get_db
 from deps import require_product_data
 from routers import options
 
 
 class PlansBroker(PaperOrderBroker):
+    async def watch_quotes(self, conid, *, contract_info):
+        sequence = 0
+        while self.connected:
+            sequence += 1
+            quote = await self.get_quote(conid)
+            yield TimedQuote(TwsQuoteStreamEvent(conid=conid, bid=quote.bid, ask=quote.ask,
+                                                received_at=quote.received_at, entitlement=quote.market_data_type),
+                             sequence, monotonic_ns())
+            await asyncio.sleep(0.15)
+
     async def contract_metadata(self, conid):
         if conid in (2, 3):
             return {"secType": "OPT", "currency": "USD", "min_tick": .01, "multiplier": "100",
@@ -59,6 +72,9 @@ def app(path):
             broker.connected = bool(payload["connected"])
         if "interrupt_mode" in payload:
             broker.interrupt_mode = payload["interrupt_mode"]
+        if "ask" in payload:
+            ask = float(payload["ask"])
+            broker.quote = broker.quote.model_copy(update={"bid": ask - .01, "ask": ask})
         return {"connected": broker.connected, "placed_count": len(broker.placed_batches), "canceled_count": len(broker.canceled_orders)}
 
     return application

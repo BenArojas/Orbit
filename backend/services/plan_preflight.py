@@ -1,9 +1,12 @@
 """Send-time plan preflight: contract checks, guardrail blocks, and preview payload."""
+import asyncio
 import hashlib
+import os
 from datetime import datetime, timedelta
 
 from models.plan_engine import PlanDraft
 from services.market_data_quality import quote_quality
+from services.latency_trace import latency_enabled, time_read
 from services.plan_packaging import package, session_bounds, sizing
 from services.plan_values import ET, number
 
@@ -96,17 +99,35 @@ def _preview_payload(plan, size, legs, reasons, quality, quote, now, draft):
     }
 
 
+async def _fresh_read(name, operation, *args, **kwargs):
+    with time_read(name):
+        return await operation(*args, **kwargs)
+
+
+async def _entry_reads(adapter, conid, metadata, *, experiment: bool):
+    quote = lambda: _fresh_read("get_quote", adapter.get_quote, conid, contract_info=metadata)
+    account = lambda: _fresh_read("entry_account_snapshot", adapter.entry_account_snapshot)
+    if not experiment:
+        return await quote(), await account()
+    results = await asyncio.gather(quote(), account(), return_exceptions=True)
+    for item in results:
+        if isinstance(item, BaseException):
+            raise item
+    return tuple(results)
+
+
 async def evaluate_plan(engine, plan_id, revision, *, register_orders: bool):
     plan = await engine.plan(plan_id, revision)
     draft = PlanDraft.model_validate(plan["draft"])
     engine.adapter.assert_paper_identity()
-    metadata = await engine.adapter.contract_metadata(draft.conid)
+    with time_read("contract_metadata"):
+        metadata = await engine.adapter.contract_metadata(draft.conid)
     verify_engine_contract(metadata, draft)
     size = sizing(draft, number(metadata.get("min_tick")))
     policy = await engine.settings()
     ledger = await engine.reconcile()
-    quote = await engine.adapter.get_quote(draft.conid, contract_info=metadata)
-    account = await engine.adapter.entry_account_snapshot()
+    experiment = register_orders and latency_enabled() and os.environ.get("ORBIT_LATENCY_PARALLEL_READS") == "1"
+    quote, account = await _entry_reads(engine.adapter, draft.conid, metadata, experiment=experiment)
     now = engine.now()
     quality = quote_quality(quote.received_at, quote.market_data_type, quote.bid, quote.ask, now=now)
     reasons = []

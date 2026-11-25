@@ -35,6 +35,43 @@ export class ApiError extends Error {
   }
 }
 
+async function* ndjson<T>(body: ReadableStream<Uint8Array>): AsyncGenerator<T> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffered = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      buffered += decoder.decode(value, { stream: !done });
+      let newline = buffered.indexOf("\n");
+      while (newline >= 0) {
+        if (newline > 65_536) throw new Error("Sidecar stream frame too large");
+        const line = buffered.slice(0, newline);
+        buffered = buffered.slice(newline + 1);
+        if (line) yield JSON.parse(line) as T;
+        newline = buffered.indexOf("\n");
+      }
+      if (buffered.length > 65_536) throw new Error("Sidecar stream frame too large");
+      if (done) {
+        if (buffered.trim()) throw new Error("Incomplete sidecar stream frame");
+        return;
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+export async function* sidecarStream<T>(path: string, signal: AbortSignal): AsyncGenerator<T> {
+  ensureOnline();
+  const headers = isTauri() ? await sessionHeaders() : {};
+  const response = await fetch(`${API_BASE}${path}`, { headers, signal });
+  if (!response.ok) throw new ApiError(response.status, {});
+  if (!response.body) throw new Error("Sidecar stream unavailable");
+  yield* ndjson<T>(response.body);
+}
+
 export async function sidecarRequest<T>(
   method: string,
   path: string,

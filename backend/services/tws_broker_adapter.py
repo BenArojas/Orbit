@@ -308,6 +308,9 @@ class TwsBrokerAdapter:
     async def subscribe_quote(self, websocket: WebSocket, conid: int) -> None:
         return await self._streams.subscribe_quote(websocket, conid)
 
+    def watch_quotes(self, conid: int, *, contract_info: dict):
+        return self._streams.watch_quotes(conid, contract_info=contract_info)
+
 
     def unsubscribe_quote(self, websocket: WebSocket, conid: int) -> None:
         return self._streams.unsubscribe_quote(websocket, conid)

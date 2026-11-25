@@ -129,6 +129,19 @@ def websocket_paths(router):
     return paths
 
 
+def test_opt_in_latency_clock_retains_sidecar_auth(monkeypatch):
+    client = TestClient(app)
+    headers = {SESSION_HEADER: app.state.session_secret}
+    clock = "/engine/latency/clock"
+    watch = "/engine/plans/1/watch-stream?revision=1"
+    monkeypatch.delenv("ORBIT_LATENCY_BENCHMARK", raising=False)
+    assert client.get(clock, headers=headers).status_code == 404
+    monkeypatch.setenv("ORBIT_LATENCY_BENCHMARK", "1")
+    assert client.get(clock).status_code == client.get(watch).status_code == 401
+    assert client.get(clock, headers={**headers, "Origin": "https://untrusted.example"}).status_code == 401
+    assert client.get(clock, headers=headers).json()["monotonic_ms"] > 0
+
+
 def verify_streams(client):
     for path in ("/ws", "/broker/ws"):
         for protocols in ([], [WS_PROTOCOL, "wrong-session"]):

@@ -5,10 +5,12 @@ from __future__ import annotations
 import hmac
 import os
 import secrets
+from time import monotonic_ns
 
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
+from services.latency_trace import begin_submit_trace, end_submit_trace, latency_enabled, submit_trace
 
 SESSION_HEADER = "x-orbit-session"
 WS_PROTOCOL = "orbit-session"
@@ -74,4 +76,21 @@ class SidecarSecurityMiddleware:
                     status_code=403,
                 )(scope, receive, send)
                 return
-        await self.app(scope, receive, send)
+        if kind == "http" and method == "POST" and path.startswith("/engine/plans/") and path.endswith(("/submit", "/preview")) and latency_enabled():
+            await self._trace_submit(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
+
+    async def _trace_submit(self, scope: Scope, receive: Receive, send: Send) -> None:
+        token = begin_submit_trace(monotonic_ns())
+
+        async def measured(message):
+            trace = submit_trace()
+            if message["type"] == "http.response.start" and trace is not None:
+                message["headers"] = [*message.get("headers", []), (b"x-orbit-latency", trace.header())]
+            await send(message)
+
+        try:
+            await self.app(scope, receive, measured)
+        finally:
+            end_submit_trace(token)

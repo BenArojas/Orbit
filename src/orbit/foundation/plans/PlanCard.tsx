@@ -1,4 +1,5 @@
 import { Button } from "@ui-sdk/react/button";
+import { markSubmitAuthorized } from "@/lib/latencyMarks";
 import { playbookNames } from "../ideas/api";
 import { blockNames, planError, type Plan } from "./api";
 import { OrderStatus } from "./OrderStatus";
@@ -54,7 +55,10 @@ function PreflightConsole({ plan, preview, submit, actionLabel, holdRevision }: 
         <li key={leg.role}>{leg.role}: {leg.quantity} · {leg.order_type} · {leg.tif}{leg.time_condition && ` · ${leg.time_condition}`}</li>)}</ul></details>
       <div className="plan-actions">
         {preview.data.eligible && !submit.isPending
-          ? <RiskAddingButton label={actionLabel} revision={holdRevision} onAction={() => submit.mutate()} />
+          ? <RiskAddingButton label={actionLabel} revision={holdRevision} onAction={() => {
+            markSubmitAuthorized(plan.id);
+            submit.mutate();
+          }} />
           : <Button disabled>{submit.isPending ? "Submitting…" : "Blocked by guardrails"}</Button>}
       </div>
       {submit.error && <p role="alert">{planError(submit.error)}</p>}

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { createServer, type Server } from "node:http";
+import { createServer, get, type Server } from "node:http";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { extname, resolve } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -19,6 +19,15 @@ test.beforeAll(async () => {
   const root = resolve("dist");
   const types: Record<string, string> = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".woff2": "font/woff2" };
   server = createServer(async (request, response) => {
+    if (request.url?.startsWith("/engine/plans/") && request.url.includes("/watch-stream?")) {
+      const stream = get(`${apiURL}${request.url}`, { headers }, (upstream) => {
+        response.writeHead(upstream.statusCode ?? 502, upstream.headers);
+        upstream.pipe(response);
+      });
+      stream.on("error", () => response.destroy());
+      response.on("close", () => stream.destroy());
+      return;
+    }
     const file = resolve(root, `.${decodeURIComponent(new URL(request.url ?? "/", "http://localhost").pathname)}`);
     if (!file.startsWith(`${root}/`)) { response.writeHead(403).end(); return; }
     try {
@@ -45,6 +54,16 @@ test("Plans covers drafting, shared risk, trusted hold submission, recovery, gua
   const errors: string[] = [], mutations: string[] = [];
   let failPreview = false, failSave = false;
   page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    const request = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (typeof input === "string" && input.includes("/watch-stream?")) {
+        const url = new URL(input);
+        return request(url.pathname + url.search, init);
+      }
+      return request(input, init);
+    };
+  });
   await expect.poll(async () => {
     try { return (await request.get(`${apiURL}/settings`, { headers })).status(); } catch { return 0; }
   }).toBe(200);
@@ -83,7 +102,16 @@ test("Plans covers drafting, shared risk, trusted hold submission, recovery, gua
   await expect(page.getByRole("region", { name: "Plans you're watching", exact: true }).getByRole("article")).toHaveCount(1);
   await page.reload();
   await expect(page.getByRole("button", { name: "Stop watching", exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Watch price" })).toContainText("At your entry reference");
+  const watchPrice = page.getByRole("region", { name: "Watch price" });
+  await expect(watchPrice).toContainText("At your entry reference");
+  await request.post(`${apiURL}/fixture/broker`, { headers, data: { ask: 18.91 } });
+  await expect(watchPrice).toContainText("Past your entry limit");
+  await request.post(`${apiURL}/fixture/broker`, { headers, data: { ask: 18.89 } });
+  await request.post(`${apiURL}/fixture/broker`, { headers, data: { connected: false } });
+  await expect(watchPrice).toContainText("Price unavailable");
+  await expect(watchPrice).not.toContainText("At your entry reference");
+  await request.post(`${apiURL}/fixture/broker`, { headers, data: { connected: true } });
+  await expect(watchPrice).toContainText("At your entry reference");
   await page.getByRole("button", { name: "Check preflight", exact: true }).click();
   await expect(page.getByText(/Preflight checks passed\. Hold 0\.4 s/)).toBeVisible();
   // Short hold (<400 ms) must not submit.

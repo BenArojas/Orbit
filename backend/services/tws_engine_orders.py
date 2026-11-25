@@ -5,6 +5,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from ib_async import Contract, Order, TimeCondition, Trade
 from services.tws_errors import EngineSubmissionInterruptedError, TwsPlaceOrderGuardError
+from services.latency_trace import mark_place_order
 
 
 class TwsEngineOrders:
@@ -106,6 +107,7 @@ class TwsEngineOrders:
             order = self._engine_leg_order(account, order_ids[i], order_id_by_role, eastern, leg)
 
             try:
+                mark_place_order()
                 trade = self._a._ib.placeOrder(contract, order)
             except (OSError, RuntimeError, ValueError) as exc:
                 raise EngineSubmissionInterruptedError(

@@ -62,14 +62,9 @@ async def _send_claimed(engine, claim, plan, draft, metadata, size, legs, revisi
 
 async def submit_plan(engine, plan_id, revision, idempotency_key):
     plan = await engine.plan(plan_id, revision)
-    existing_events = [
-        e for e in await engine.db.engine_plan_events(plan_id)
-        if e["kind"] == "submission"
-        and e["payload"].get("revision") == revision
-        and e["payload"].get("idempotency_key") == idempotency_key
-    ]
-    if existing_events:
-        replayed = await _replay_existing(engine, plan, plan_id, idempotency_key, existing_events[-1]["payload"])
+    existing = await engine.db.engine_submission_event(plan_id, revision, idempotency_key)
+    if existing:
+        replayed = await _replay_existing(engine, plan, plan_id, idempotency_key, existing)
         if replayed is not None:
             return replayed
 
