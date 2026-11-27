@@ -22,8 +22,8 @@
  * Plan: docs/drawing-tools-plan.md, Branch 3.
  */
 
-import { useEffect, useRef, useState, useCallback } from "react";
-import type { IChartApi, ISeriesApi, MouseEventParams, Time } from "lightweight-charts";
+import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
+import type { IChartApi, ISeriesApi, Time } from "lightweight-charts";
 
 import {
   DrawingManager,
@@ -294,7 +294,67 @@ function DrawingContextMenu({ x, y, drawingId, conid, onClose }: ContextMenuProp
 
 // ── Props ─────────────────────────────────────────────────────
 
-export interface DrawingsLayerProps {
+export function mountPendingDrawing(kind: DrawingKind, anchors: Anchor[], series: ISeriesApi<"Candlestick">,
+  chart: IChartApi, container: HTMLDivElement, hidePriceLabels: boolean, pending: Set<IDrawing>) {
+  const drawing = kind === "horizontal_line" ? new HorizontalLine("pending", anchors, {}, { showPrice: !hidePriceLabels })
+    : kind === "trend_line" ? new TrendLine("pending", anchors) : null;
+  if (!drawing) return () => {};
+  drawing.attach(series, chart, container);
+  pending.add(drawing);
+  return () => {
+    if (pending.delete(drawing)) drawing.detach();
+  };
+}
+
+function listenForPlotClicks(chart: IChartApi, container: HTMLElement, onPoint: (point: { time: Time; x: number; y: number }) => void) {
+  let start: { x: number; y: number } | null = null;
+  const recordStart = (event: PointerEvent) => { start = { x: event.clientX, y: event.clientY }; };
+  function handleClick(event: MouseEvent) {
+    const moved = !start || Math.abs(event.clientX - start.x) + Math.abs(event.clientY - start.y) > 5;
+    start = null;
+    if (moved || !(event.target instanceof HTMLCanvasElement)) return;
+    const bounds = container.getBoundingClientRect();
+    const x = event.clientX - bounds.left - chart.priceScale("left").width();
+    const y = event.clientY - bounds.top;
+    if (x < 0 || x >= chart.timeScale().width() || y < 0 || y >= (chart.panes()[0]?.getHeight() ?? 0)) return;
+    const time = chart.timeScale().coordinateToTime(x);
+    if (time !== null) onPoint({ time, x, y });
+  }
+  container.addEventListener("pointerdown", recordStart);
+  container.addEventListener("click", handleClick);
+  return () => {
+    container.removeEventListener("pointerdown", recordStart);
+    container.removeEventListener("click", handleClick);
+  };
+}
+
+function persistDragEdits(manager: DrawingManager, chart: IChartApi, container: HTMLElement,
+  save: ReturnType<typeof useUpdateDrawing>["mutate"]) {
+  let pending: { id: number; anchors: DrawingAnchor[] } | null = null;
+  const unsubscribe = manager.on("drawing:updated", ({ drawing }) => {
+    if (!(drawing instanceof TrendLine) && !(drawing instanceof HorizontalLine)) return;
+    const anchors = drawing.anchors.flatMap(({ time, price }) =>
+      typeof time === "number" ? [{ time, price }] : []);
+    if (anchors.length !== drawing.anchors.length) return;
+    if (!pending) chart.applyOptions({ handleScroll: { pressedMouseMove: false } });
+    pending = { id: Number(drawing.id), anchors };
+  });
+  function onRelease(event: MouseEvent) {
+    if (!pending) return;
+    const edit = pending;
+    pending = null;
+    if (!container.contains(event.target as Node)) container.dispatchEvent(new MouseEvent("mouseup"));
+    chart.applyOptions({ handleScroll: { pressedMouseMove: true } });
+    save({ id: edit.id, req: { anchors: edit.anchors } });
+  }
+  window.addEventListener("mouseup", onRelease);
+  return () => {
+    window.removeEventListener("mouseup", onRelease);
+    unsubscribe();
+  };
+}
+
+interface DrawingsLayerProps {
   chart: IChartApi | null;
   series: ISeriesApi<"Candlestick"> | null;
   containerRef: React.RefObject<HTMLDivElement | null>;
@@ -303,6 +363,7 @@ export interface DrawingsLayerProps {
   candles?: CandleData[];
   beforeChartRemove?: React.RefObject<(() => void) | null>;
   hidePriceLabels?: boolean;
+  persistAnchorEdits?: boolean;
 }
 
 // ── Component ─────────────────────────────────────────────────
@@ -315,8 +376,10 @@ export default function DrawingsLayer({
   candles = EMPTY_CANDLES as CandleData[],
   beforeChartRemove,
   hidePriceLabels = false,
+  persistAnchorEdits = false,
 }: DrawingsLayerProps) {
   const managerRef = useRef<DrawingManager | null>(null);
+  const pendingDrawings = useRef(new Set<IDrawing>());
   const pendingAnchorsRef = useRef<Anchor[]>([]);
 
   const activeTool        = useDrawingsStore((s) => s.activeTool);
@@ -328,6 +391,7 @@ export default function DrawingsLayer({
   const { data: drawingsData } = useDrawings(conid);
   const createDrawing = useCreateDrawing(conid ?? 0);
   const deleteDrawing = useDeleteDrawing(conid ?? 0);
+  const { mutate: saveAnchors } = useUpdateDrawing(conid ?? 0);
 
   // Shift-to-snap tracking.
   const shiftHeldRef = useRef(false);
@@ -351,13 +415,19 @@ export default function DrawingsLayer({
 
   // ── 1. Mount — attach DrawingManager ──────────────────────
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!chart || !series || !containerRef.current) return;
 
     const manager = new DrawingManager();
     manager.attach(chart, series, containerRef.current);
     managerRef.current = manager;
-    if (beforeChartRemove) beforeChartRemove.current = () => manager.detach();
+    const pending = pendingDrawings.current;
+    function detachChart() {
+      for (const drawing of pending) drawing.detach();
+      pending.clear();
+      manager.detach();
+    }
+    if (beforeChartRemove) beforeChartRemove.current = detachChart;
 
     const unsubSelected = manager.on("drawing:selected", (evt) => {
       const numId = evt.drawingId ? parseInt(evt.drawingId, 10) : null;
@@ -368,14 +438,23 @@ export default function DrawingsLayer({
       setSelectedDrawingId(null);
     });
 
+    const stopEdits = persistAnchorEdits ? persistDragEdits(manager, chart, containerRef.current, saveAnchors) : undefined;
+    const stopSelection = persistAnchorEdits ? listenForPlotClicks(chart, containerRef.current, ({ x, y }) => {
+      if (manager.getActiveTool()) return;
+      const drawing = manager.hitTest({ x, y });
+      if (drawing) manager.selectDrawing(drawing.id);
+      else manager.deselectAll();
+    }) : undefined;
     return () => {
+      stopSelection?.();
+      stopEdits?.();
       unsubSelected();
       unsubDeselected();
-      manager.detach();
+      detachChart();
       managerRef.current = null;
       if (beforeChartRemove) beforeChartRemove.current = null;
     };
-  }, [chart, series, containerRef, setSelectedDrawingId, beforeChartRemove]);
+  }, [chart, series, containerRef, setSelectedDrawingId, beforeChartRemove, persistAnchorEdits, saveAnchors]);
 
   // ── 2. Sync server drawings into the manager ───────────────
   //
@@ -383,7 +462,7 @@ export default function DrawingsLayer({
   // we only remove+re-add those — avoids unnecessary flicker on unrelated
   // query refetches (e.g. after another mutation).
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const manager = managerRef.current;
     if (!manager || !drawingsData) return;
 
@@ -415,16 +494,18 @@ export default function DrawingsLayer({
         if (!hasFingerprint) prevDataRef.current.set(id, fp);
         continue;
       }
+      const wasSelected = persistAnchorEdits && manager.getSelectedDrawing()?.id === id;
       if (changed) manager.removeDrawing(id);
 
       const instance = makeDrawingInstance(drawing, hidePriceLabels);
       if (instance) {
         instance.updateOptions({ visible: !drawingsHidden });
         manager.addDrawing(instance);
+        if (wasSelected) manager.selectDrawing(id);
         prevDataRef.current.set(id, fp);
       }
     }
-  }, [drawingsData, drawingsHidden, hidePriceLabels]);
+  }, [chart, series, drawingsData, drawingsHidden, hidePriceLabels, persistAnchorEdits]);
 
   // ── 3. Active tool — capture chart clicks ──────────────────
 
@@ -443,7 +524,7 @@ export default function DrawingsLayer({
     manager.setActiveTool(activeTool);
     const needed = ANCHOR_COUNTS[activeTool];
 
-    const handleClick = (params: MouseEventParams) => {
+    const handleClick = (params: { time?: Time; point?: { y: number } }) => {
       if (!params.point || !params.time) return;
 
       const price = series.coordinateToPrice(params.point.y);
@@ -463,45 +544,47 @@ export default function DrawingsLayer({
         const collected = pendingAnchorsRef.current.slice();
         pendingAnchorsRef.current = [];
         setPendingCount(0);
+        const container = containerRef.current;
+        const removePending = persistAnchorEdits && container && !drawingsHiddenRef.current
+          ? mountPendingDrawing(activeTool, collected, series, chart, container, hidePriceLabels, pendingDrawings.current)
+          : undefined;
+        if (persistAnchorEdits) {
+          setActiveTool(null);
+          manager.setActiveTool(null);
+        }
 
-        createDrawing.mutate(
-          {
-            conid: conid!,
-            kind: activeTool,
-            anchors: collected.map<DrawingAnchor>((a) => ({
-              time: a.time as number,
-              price: a.price,
-            })),
-          },
-          {
-            onSuccess: (created) => {
-              setActiveTool(null);
-              manager.setActiveTool(null);
-              // Pre-add the just-created drawing so the upcoming query
-              // invalidation/refetch doesn't cause a visible flash where
-              // the drawing disappears between manager.setActiveTool(null)
-              // and the sync effect re-adding it from server data.
-              const instance = makeDrawingInstance(created, hidePriceLabels);
-              if (instance) {
-                instance.updateOptions({ visible: !drawingsHiddenRef.current });
-                manager.addDrawing(instance);
-                prevDataRef.current.set(
-                  String(created.id),
-                  JSON.stringify({ a: created.anchors, s: created.style }),
-                );
-              }
-            },
-          },
-        );
+        const request = {
+          conid: conid!,
+          kind: activeTool,
+          anchors: collected.map<DrawingAnchor>(({ time, price }) => ({ time: time as number, price })),
+        };
+        void createDrawing.mutateAsync(request).then((created) => {
+          if (managerRef.current !== manager) return;
+          if (!persistAnchorEdits) {
+            setActiveTool(null);
+            manager.setActiveTool(null);
+          }
+          if (manager.getDrawing(String(created.id))) return;
+          const instance = makeDrawingInstance(created, hidePriceLabels);
+          if (instance) {
+            instance.updateOptions({ visible: !drawingsHiddenRef.current });
+            manager.addDrawing(instance);
+            prevDataRef.current.set(String(created.id), JSON.stringify({ a: created.anchors, s: created.style }));
+          }
+        }, () => {}).finally(() => removePending?.());
       }
     };
 
+    if (persistAnchorEdits && containerRef.current) {
+      return listenForPlotClicks(chart, containerRef.current, ({ time, y }) =>
+        handleClick({ time, point: { y } }));
+    }
     chart.subscribeClick(handleClick);
     return () => {
       try { chart.unsubscribeClick(handleClick); } catch { /* chart gone */ }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTool, chart, series, conid, setActiveTool, candles, hidePriceLabels]);
+  }, [activeTool, chart, series, conid, setActiveTool, candles, hidePriceLabels, persistAnchorEdits, containerRef]);
 
   // ── 4. Reflect external selection changes into the manager ─
 
@@ -520,7 +603,7 @@ export default function DrawingsLayer({
   useEffect(() => {
     const manager = managerRef.current;
     if (!manager) return;
-    for (const drawing of manager.getAllDrawings()) {
+    for (const drawing of [...manager.getAllDrawings(), ...pendingDrawings.current]) {
       drawing.updateOptions({ visible: !drawingsHidden });
     }
   }, [drawingsHidden]);

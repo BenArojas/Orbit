@@ -1,2 +1,9 @@
-export const indicators = { ema_21: "EMA 21", sma_50: "SMA 50", sma_200: "SMA 200", weekly_ema_8: "8-week EMA", weekly_ema_9: "9-week EMA" };
-export const colors = ["#4B83F2", "#B4500B", "#BA5293", "#0B9273", "#8F6FCD"];
+export const chartIndicatorIds = ["ema_9", "ema_21", "sma_50", "sma_200"] as const;
+export type ChartIndicatorId = (typeof chartIndicatorIds)[number];
+
+export const indicators = {
+  ema_9: { label: "9 EMA", color: "#0B9273" },
+  ema_21: { label: "21 EMA", color: "#4B83F2" },
+  sma_50: { label: "50 SMA", color: "#B4500B" },
+  sma_200: { label: "200 SMA", color: "#BA5293" },
+} satisfies Record<ChartIndicatorId, { label: string; color: string }>;

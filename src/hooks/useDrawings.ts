@@ -106,7 +106,6 @@ export function useUpdateDrawing(conid: number) {
     },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: drawingsKey(conid) });
-      toast.error("Drawing was not deleted. Reconnect and try again.");
     },
   });
 }

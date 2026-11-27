@@ -1,6 +1,9 @@
 import { sidecarRequest } from "@/lib/sidecarClient";
 import type { CandleData, RSLeadersResponse, WatchlistInfo } from "@/modules/parallax/api";
 
+import type { ChartTimeframe } from "@/types/chartTimeframe";
+import type { ChartIndicatorId } from "./chartIndicators";
+
 export const playbookNames = { lpb: "Leader pullback", bo: "Breakout", bor: "Breakout and retest", ath: "All-time-high retest", orb: "Opening high breakout" };
 export type PlaybookId = keyof typeof playbookNames;
 export type Posture = "healthy" | "selective" | "defensive";
@@ -14,8 +17,8 @@ export interface Analysis {
   playbooks: { id: PlaybookId; match: boolean | null; rules: Rule[] }[];
 }
 export interface ChartEvidence {
-  source: string; timeframe: string; candles: CandleData[];
-  series: Record<string, { points: { time: number; value: number }[]; needs_bars: number; has_bars: number; unit: string }>;
+  source: string; timeframe: ChartTimeframe; candles: CandleData[];
+  series: Record<ChartIndicatorId, { points: { time: number; value: number }[]; needs_bars: number; has_bars: number; unit: string }>;
   indicators: Analysis["indicators"]; coverage: { ath_status: string; reason?: string }; issues: string[];
 }
 export type Period = "1M" | "3M" | "6M" | "1Y";
@@ -36,7 +39,8 @@ export const ideasApi = {
   analysis: (conid: number) => sidecarRequest<Analysis>("GET", `/engine/analysis/${conid}`),
   playbooks: () => sidecarRequest<Playbooks>("GET", "/engine/playbooks"),
   savePlaybooks: (settings: Playbooks) => sidecarRequest<Playbooks>("PUT", "/engine/playbooks", settings),
-  chart: (conid: number, timeframe: string) => sidecarRequest<ChartEvidence>("GET", `/engine/chart/${conid}?timeframe=${timeframe}`),
+  chart: (conid: number, timeframe: ChartTimeframe, signal?: AbortSignal) =>
+    sidecarRequest<ChartEvidence>("GET", `/engine/chart/${conid}?timeframe=${timeframe}`, undefined, signal),
   compare: (conid: number, peers: number[]) => sidecarRequest<CompareEvidence>("GET", `/engine/compare/${conid}?${new URLSearchParams(peers.map((id) => ["peers", String(id)]))}`),
   importList: (name: string, tickers: string[]) => sidecarRequest("POST", "/watchlist/import-tickers", { name, tickers }),
 };

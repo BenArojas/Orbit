@@ -23,6 +23,30 @@ from sidecar_security import SidecarSecurityMiddleware
 SECRET = "ideas-fixture-session-only"
 
 
+def fixture_bar(stamp, close):
+    return {"t": int(stamp.timestamp() * 1000), "o": close, "h": close + .01,
+            "l": close - .01, "c": close, "v": 1000}
+
+
+def fixture_months(now):
+    month_index = now.year * 12 + now.month - 1
+    for index in range(240):
+        year, month = divmod(month_index - 239 + index, 12)
+        yield fixture_bar(datetime(year, month + 1, 1, tzinfo=timezone.utc), 70 + index / 2)
+
+
+def fixture_intraday(exchange, sessions, bar):
+    minutes = {"1min": 1, "15min": 15, "30min": 30, "1h": 60, "4h": 240}[bar]
+    step = timedelta(minutes=minutes)
+    rows = []
+    for day in sessions[-8:]:
+        stamp, close = exchange.session_open(day), exchange.session_close(day)
+        while stamp < close:
+            rows.append(fixture_bar(stamp, 80 + len(rows) / 100))
+            stamp += step
+    return rows
+
+
 class FixtureData:
     def __init__(self, db):
         self.db = db
@@ -50,16 +74,18 @@ class FixtureData:
     async def history(self, conid, period, bar):
         exchange = xcals.get_calendar("XNYS")
         sessions = exchange.sessions_in_range(self.now.date() - timedelta(days=800), self.now.date() - timedelta(days=1))
-        if bar == "1w":
-            days = list({d.isocalendar()[:2]: d for d in sessions}.values())[-(20 if conid == 3 else 70):]
-        elif bar == "1d":
-            days = sessions[-(100 if conid == 3 else 300):]
-        else:
+        if bar == "1m":
+            rows = list(fixture_months(self.now))
+        elif bar in ("1min", "15min", "30min", "1h", "4h"):
+            rows = fixture_intraday(exchange, sessions, bar)
+        elif bar == "5min":
             return {"data": [], "coverage": {"ath_status": "unknown"}}
-        rows = []
-        for i, day in enumerate(days):
-            close = 100 if bar == "1w" or conid in (10, 20) else 80 + i * 20 / (len(days) - 1) if conid != 2 else 120 - i / 10
-            rows.append({"t": int(day.timestamp() * 1000), "o": close, "h": close + .01, "l": close - .01, "c": close, "v": 1000})
+        else:
+            days = list({d.isocalendar()[:2]: d for d in sessions}.values())[-(20 if conid == 3 else 70):] if bar == "1w" else sessions[-(100 if conid == 3 else 300):]
+            rows = []
+            for index, day in enumerate(days):
+                close = 100 if bar == "1w" or conid in (10, 20) else 80 + index * 20 / (len(days) - 1) if conid != 2 else 120 - index / 10
+                rows.append(fixture_bar(day, close))
         return {"data": rows, "source": "tws", "coverage": {"ath_status": "partial", "reason": "Fixture history does not reach listing."}}
 
     async def get_watchlists(self):

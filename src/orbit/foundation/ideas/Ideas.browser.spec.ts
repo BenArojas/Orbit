@@ -1,4 +1,4 @@
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { extname, resolve } from "node:path";
@@ -143,6 +143,7 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
   await expect(page.getByText(/Drawings: 1/)).toBeVisible();
   rejectDrawing = false;
   await page.getByRole("button", { name: "Pointer", exact: true }).click();
+  await verifyChartTools(page, request, host);
   await page.getByRole("button", { name: "Price alert", exact: true }).click();
   await page.getByLabel("Alert price", { exact: true }).fill("105");
   await page.getByRole("button", { name: "Save price alert", exact: true }).click();
@@ -163,13 +164,13 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
   }
   await page.getByLabel("Chart timeframe", { exact: true }).selectOption("5min");
   await expect(page.getByText(/History unavailable for this timeframe/)).toBeVisible();
-  await expect(page.getByText("9-week EMA unavailable for this chart window. No aligned completed bars.", { exact: true })).toBeVisible();
+  await expect(page.getByText("9 EMA needs 27 5-minute bars; 0 available.", { exact: true })).toBeVisible();
   await page.getByLabel("Stock ticker").fill("NEW");
   await page.getByRole("button", { name: "Open chart", exact: true }).click();
-  await expect(page.getByText(/SMA 200 needs 200 days of history; has 100. Not drawn/)).toBeVisible();
-  await expect(page.getByText(/9-week EMA needs 27 completed weeks/)).toBeVisible();
+  await expect(page.getByText(/200 SMA needs 200 days; 100 available/)).toBeVisible();
   await page.getByLabel("Chart timeframe", { exact: true }).selectOption("1w");
-  await expect(page.getByText(/SMA 200 needs 200 weeks of history/)).toBeVisible();
+  await expect(page.getByText(/200 SMA needs 200 weeks/)).toBeVisible();
+  await expect(page.getByText(/9 EMA needs 27 weeks; 20 available/)).toBeVisible();
   await page.getByRole("button", { name: "Compare", exact: true }).click();
   await expect(page.getByText(/Unavailable — no verified mapping/)).toBeVisible();
   await page.getByLabel("Compare period", { exact: true }).selectOption("1Y");
@@ -206,6 +207,47 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
   expect(mutations.some((path) => /orders|engine\/plans|arm|place|cancel/.test(path))).toBe(false);
   expect(errors).toEqual([]);
 });
+
+async function verifyChartTools(page: Page, request: APIRequestContext, host: Locator) {
+  const toolbar = page.getByRole("toolbar", { name: "Chart tools" });
+  const pointer = toolbar.getByRole("button", { name: "Pointer", exact: true });
+  const horizontal = toolbar.getByRole("button", { name: "Horizontal level", exact: true });
+  const trend = toolbar.getByRole("button", { name: "Trend line", exact: true });
+  await expect(toolbar.getByRole("button", { name: /Ray|Rectangle/ })).toHaveCount(0);
+  await pointer.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(horizontal).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(trend).toBeFocused();
+
+  await trend.click();
+  await host.click({ position: { x: 280, y: 150 } });
+  await host.click({ position: { x: 490, y: 260 } });
+  await expect(page.getByText(/Drawings: 2/)).toBeVisible();
+
+  const readTrend = async () => {
+    const result = await request.get(`${apiURL}/drawings/2`, { headers: { "X-Orbit-Session": secret } });
+    const drawings = await result.json() as { kind: string; anchors: { time: number; price: number }[] }[];
+    return drawings.find((drawing) => drawing.kind === "trend_line")!.anchors;
+  };
+  const before = await readTrend();
+  await host.click({ position: { x: 380, y: 202 } });
+  await expect(page.getByRole("button", { name: "Delete drawing", exact: true })).toBeVisible();
+  const bounds = (await host.boundingBox())!;
+  await page.mouse.move(bounds.x + 280, bounds.y + 150);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 330, bounds.y + 184, { steps: 7 });
+  await page.mouse.up();
+  await expect.poll(async () => (await readTrend())[0]).not.toEqual(before[0]);
+  expect((await readTrend())[1]).toEqual(before[1]);
+  await expect(page.getByText(/Drawing was not deleted/)).toHaveCount(0);
+  const ema = page.getByRole("button", { name: "9 EMA", exact: true });
+  const canvas = await host.locator("canvas").first().elementHandle();
+  await ema.click();
+  await expect(ema).toHaveAttribute("aria-pressed", "false");
+  expect(await canvas?.evaluate((node) => node.isConnected)).toBe(true);
+  await ema.click();
+}
 
 if (gateway) test("Ideas read-only Gateway journeys with isolated local edits and no broker orders", async ({ page, request }) => {
   test.setTimeout(300_000);
@@ -362,3 +404,65 @@ async function captureChartDraftPreview(page: Page, editor: Locator, setUnavaila
   await editor.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${evidence}/chart-plan-narrow.png` });
 }
+
+
+function hasPaintedLevel(host: Locator) {
+  return host.evaluate((node) => Array.from(node.querySelectorAll("canvas")).some((canvas) => {
+    if (canvas.width < 300 || canvas.height < 200) return false;
+    const image = canvas.getContext("2d")?.getImageData(100, 0, 1, canvas.height).data;
+    if (!image) return false;
+    for (let index = 0; index < image.length; index += 4) {
+      if (image[index] === 41 && image[index + 1] === 98 && image[index + 2] === 255 && image[index + 3] === 255) return true;
+    }
+    return false;
+  }));
+}
+
+if (!gateway) test("chart keeps candles and drawings through a delayed timeframe response", async ({ page }) => {
+  let releaseDrawing!: () => void;
+  let releaseHistory!: () => void;
+  const drawingDelay = new Promise<void>((resolve) => { releaseDrawing = resolve; });
+  const historyDelay = new Promise<void>((resolve) => { releaseHistory = resolve; });
+  await page.route("http://127.0.0.1:8000/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/drawings" && route.request().method() === "POST") await drawingDelay;
+    if (url.pathname === "/engine/chart/3" && url.searchParams.get("timeframe") === "1w") await historyDelay;
+    const headers = { ...route.request().headers(), "x-orbit-session": secret } as Record<string, string>;
+    delete headers.origin;
+    await route.fulfill({ response: await route.fetch({ url: `${apiURL}${url.pathname}${url.search}`, headers }) });
+  });
+  try {
+    await page.goto(`${baseURL}/ideas`);
+    await page.getByLabel("Stock ticker", { exact: true }).fill("NEW");
+    await page.getByRole("button", { name: "Open chart", exact: true }).click();
+    const host = page.locator(".ideas-chart-host");
+    const canvas = await host.locator("canvas").first().elementHandle();
+    await page.getByRole("button", { name: "Horizontal level", exact: true }).click();
+    await host.click({ position: { x: 260, y: 175 } });
+    await expect.poll(() => hasPaintedLevel(host)).toBe(true);
+    await expect(page.getByText(/Drawings: 0 · 1d/)).toBeVisible();
+    releaseDrawing();
+    await expect(page.getByText(/Drawings: 1 · 1d/)).toBeVisible();
+
+    const timeframe = page.getByLabel("Chart timeframe", { exact: true });
+    await expect(timeframe.locator("option")).toHaveText([
+      "1 minute", "5 minutes", "15 minutes", "30 minutes", "1 hour", "4 hours", "Daily", "Weekly", "Monthly",
+    ]);
+    await timeframe.selectOption("1w");
+    await expect(page.getByText("Loading weekly candles · showing daily candles.")).toBeVisible();
+    expect(await canvas?.evaluate((node) => node.isConnected)).toBe(true);
+    expect(await hasPaintedLevel(host)).toBe(true);
+    releaseHistory();
+    await expect(page.getByText(/Drawings: 1 · 1w/)).toBeVisible();
+    expect(await canvas?.evaluate((node) => node.isConnected)).toBe(true);
+    await expect.poll(() => hasPaintedLevel(host)).toBe(true);
+    await timeframe.selectOption("4h");
+    await expect(page.getByText(/Drawings: 1 · 4h/)).toBeVisible();
+    await timeframe.selectOption("1m");
+    await expect(page.getByText(/Drawings: 1 · 1m/)).toBeVisible();
+    expect(await canvas?.evaluate((node) => node.isConnected)).toBe(true);
+  } finally {
+    releaseDrawing();
+    releaseHistory();
+  }
+});

@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 import json
 
 from deps import get_db, get_tws_adapter, get_product_data, get_rs_leaders, get_market_assessment
+from models.chart_timeframe import ChartTimeframe
 from models.plan_engine import (
     ForkChoiceRequest, GuardSettings, PlanCancelRequest, PlanDraft, PlanRevision, PlanSelection,
     PlanSubmission, PlaybookSettings, ProtectHoldingRequest, RiskProposal, RiskAcceptance,
@@ -25,7 +26,6 @@ from services.tws_errors import TwsPlaceOrderGuardError
 from services.plan_analysis import completed_bars, indicator_evidence, compare, playbook_evidence, session_bars
 from services.ideas_chart import chart_evidence, history_or_empty
 from exceptions import IBKRConnectionError, IBKRError, SymbolNotFoundError
-from typing import Literal
 
 router = APIRouter(prefix="/engine", tags=["plan-engine"])
 
@@ -329,7 +329,7 @@ async def comparison(conid: int, peers: list[int] = Query(default=[], max_length
 
 
 @router.get("/chart/{conid}")
-async def chart(conid: int, timeframe: Literal["1d", "1w", "5min"] = "1d", data=Depends(get_product_data)):
+async def chart(conid: int, timeframe: ChartTimeframe = "1d", data=Depends(get_product_data)):
     return await chart_evidence(data, conid, timeframe)
 
 

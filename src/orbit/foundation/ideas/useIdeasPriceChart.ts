@@ -1,50 +1,99 @@
-import { useEffect, useState, type RefObject } from "react";
-import { CandlestickSeries, ColorType, createChart, HistogramSeries, LineSeries, type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { CandlestickSeries, ColorType, CrosshairMode, createChart, HistogramSeries, LineSeries, type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
+import { isIntradayTimeframe } from "@/types/chartTimeframe";
 import type { ChartEvidence } from "./api";
-import { colors, indicators } from "./chartIndicators";
+import { chartIndicatorIds, indicators, type ChartIndicatorId } from "./chartIndicators";
 
-function addIndicatorLines(api: IChartApi, data: ChartEvidence, active: string[]) {
-  active.forEach((key) => {
-    const points = data.series[key]?.points;
-    if (!points?.length) return;
-    const index = Object.keys(indicators).indexOf(key);
-    const line = api.addSeries(LineSeries, { color: colors[index], lineWidth: 2, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
-    line.setData(points.map((point) => ({ ...point, time: point.time as UTCTimestamp })));
-  });
+function addIndicatorLines(api: IChartApi) {
+  return Object.fromEntries(chartIndicatorIds.map((key) => [key, api.addSeries(LineSeries, {
+    color: indicators[key].color, lineWidth: 2, visible: false,
+    lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
+  })])) as Record<ChartIndicatorId, ISeriesApi<"Line">>;
 }
 
-export function useIdeasPriceChart({ host, detachDrawings, data, theme, active, timeframe }: {
+function createPriceChart(node: HTMLDivElement) {
+  const api = createChart(node, { width: node.clientWidth, height: node.clientHeight,
+    crosshair: { mode: CrosshairMode.Normal },
+    layout: { fontFamily: "Geist Mono Variable, monospace", attributionLogo: false },
+    grid: { vertLines: { visible: false } },
+    rightPriceScale: { minimumWidth: 70, borderVisible: false },
+    timeScale: { borderVisible: false, rightOffset: 5, lockVisibleTimeRangeOnResize: true },
+    handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: true },
+    handleScroll: { pressedMouseMove: true, mouseWheel: true, horzTouchDrag: true, vertTouchDrag: false },
+  });
+  const candles = api.addSeries(CandlestickSeries, { borderVisible: false, priceLineVisible: false });
+  const volume = api.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false }, 1);
+  api.panes()[1]?.setHeight(80);
+  return { api, candles, volume, lines: addIndicatorLines(api) };
+}
+
+function styleChart(chart: ReturnType<typeof createPriceChart>, node: HTMLDivElement, theme: string) {
+  const css = getComputedStyle(node);
+  const color = (name: string) => css.getPropertyValue(name).trim();
+  chart.api.applyOptions({
+    layout: { background: { type: ColorType.Solid, color: color("--card") }, textColor: color("--ink2") },
+    grid: { horzLines: { color: color("--edge") } },
+  });
+  chart.candles.applyOptions({
+    upColor: color("--up"), downColor: color("--down"), wickUpColor: color("--up"), wickDownColor: color("--down"),
+  });
+  chart.volume.applyOptions({ color: theme === "light" ? "#2459C455" : "#4B83F255" });
+}
+
+function replaceChartData(chart: ReturnType<typeof createPriceChart>, data: ChartEvidence, fit: boolean) {
+  const timeScale = chart.api.timeScale();
+  const range = fit ? null : timeScale.getVisibleLogicalRange();
+  timeScale.applyOptions({ timeVisible: isIntradayTimeframe(data.timeframe) });
+  chart.candles.setData(data.candles.map((bar) => ({ ...bar, time: bar.time as UTCTimestamp })));
+  chart.volume.setData(data.candles.map((bar) => ({ time: bar.time as UTCTimestamp, value: bar.volume })));
+  for (const key of chartIndicatorIds) {
+    chart.lines[key].setData((data.series[key]?.points ?? []).map((point) => ({ ...point, time: point.time as UTCTimestamp })));
+  }
+  if (range) timeScale.setVisibleLogicalRange(range);
+  else timeScale.fitContent();
+}
+
+export function useIdeasPriceChart({ host, detachDrawings, data, theme, active }: {
   host: RefObject<HTMLDivElement | null>;
   detachDrawings: RefObject<(() => void) | null>;
   data?: ChartEvidence;
   theme: string;
-  active: string[];
-  timeframe: string;
+  active: readonly ChartIndicatorId[];
 }) {
-  const [chart, setChart] = useState<{ api: IChartApi; candles: ISeriesApi<"Candlestick"> } | null>(null);
+  const [chart, setChart] = useState<ReturnType<typeof createPriceChart> | null>(null);
+  const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [visible, setVisible] = useState("");
-  useEffect(() => {
+  const loadedFrame = useRef<string | null>(null);
+  const hasCandles = !!data?.candles.length;
+
+  useLayoutEffect(() => {
     const node = host.current;
-    if (!node || !data?.candles.length) { setChart(null); return; }
-    const css = getComputedStyle(node);
-    const api = createChart(node, { width: node.clientWidth, height: node.clientHeight,
-      layout: { background: { type: ColorType.Solid, color: css.getPropertyValue("--card").trim() }, textColor: css.getPropertyValue("--ink2").trim(), fontFamily: "Geist Mono Variable, monospace", attributionLogo: false },
-      grid: { vertLines: { visible: false }, horzLines: { color: css.getPropertyValue("--edge").trim() } },
-      rightPriceScale: { minimumWidth: 70, borderVisible: false }, timeScale: { timeVisible: timeframe === "5min", borderVisible: false, rightOffset: 5, lockVisibleTimeRangeOnResize: true },
-      handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: true }, handleScroll: { pressedMouseMove: true, mouseWheel: true, horzTouchDrag: true, vertTouchDrag: false },
+    if (!node || !hasCandles) { setChart(null); return; }
+    const created = createPriceChart(node);
+    loadedFrame.current = null;
+    created.api.subscribeCrosshairMove(({ time, point }) => setHoverTime(point && typeof time === "number" ? time : null));
+    created.api.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+      if (range) setVisible(`${range.from.toFixed(1)} to ${range.to.toFixed(1)}`);
     });
-    const candles = api.addSeries(CandlestickSeries, { upColor: css.getPropertyValue("--up").trim(), downColor: css.getPropertyValue("--down").trim(), borderVisible: false,
-      wickUpColor: css.getPropertyValue("--up").trim(), wickDownColor: css.getPropertyValue("--down").trim(), priceLineVisible: false });
-    candles.setData(data.candles.map((bar) => ({ ...bar, time: bar.time as UTCTimestamp })));
-    const volume = api.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, color: theme === "light" ? "#2459C455" : "#4B83F255", lastValueVisible: false, priceLineVisible: false }, 1);
-    volume.setData(data.candles.map((bar) => ({ time: bar.time as UTCTimestamp, value: bar.volume })));
-    api.panes()[1]?.setHeight(80);
-    addIndicatorLines(api, data, active);
-    api.timeScale().fitContent();
-    api.timeScale().subscribeVisibleLogicalRangeChange((range) => { if (range) setVisible(`${range.from.toFixed(1)} to ${range.to.toFixed(1)}`); });
-    const resize = new ResizeObserver(() => api.applyOptions({ width: node.clientWidth, height: node.clientHeight }));
-    resize.observe(node); setChart({ api, candles });
-    return () => { resize.disconnect(); detachDrawings.current?.(); api.remove(); };
-  }, [data, theme, active, timeframe]);
-  return { chart, visible };
+    const resize = new ResizeObserver(() => created.api.applyOptions({ width: node.clientWidth, height: node.clientHeight }));
+    resize.observe(node);
+    setChart(created);
+    return () => { resize.disconnect(); detachDrawings.current?.(); created.api.remove(); };
+  }, [host, detachDrawings, hasCandles]);
+
+  useLayoutEffect(() => {
+    if (chart && host.current) styleChart(chart, host.current, theme);
+  }, [chart, host, theme]);
+
+  useLayoutEffect(() => {
+    if (!chart || !data?.candles.length) return;
+    setHoverTime(null);
+    replaceChartData(chart, data, loadedFrame.current !== data.timeframe);
+    loadedFrame.current = data.timeframe;
+  }, [chart, data]);
+
+  useLayoutEffect(() => {
+    for (const key of chartIndicatorIds) chart?.lines[key].applyOptions({ visible: active.includes(key) });
+  }, [chart, active]);
+  return { chart, visible, hoverTime };
 }
