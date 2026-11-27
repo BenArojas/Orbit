@@ -127,6 +127,7 @@ export function OrbitTradeCard({ trade, widenOpen, widenPrefill, setWiden }: {
 
   return <article className="foundation-card" aria-label={`Live trade ${trade.symbol}`} data-agent-hidden="">
     <TradeCardHeader trade={trade} isOption={isOption} />
+    {trade.protection_warning && <p role="alert">{trade.protection_warning}</p>}
     <PartialFillNotice trade={trade} pending={cancelRemainder.isPending} onCancelRemainder={() => cancelRemainder.mutate()} />
     <div className="live-trade-grid">
       <div>

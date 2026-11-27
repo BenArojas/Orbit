@@ -207,7 +207,13 @@ class LiveTradeService:
                 raise PlanConflict("A market exit for this open quantity was already submitted; wait for broker reconciliation")
             metadata = await self.adapter.contract_metadata(ctx["draft"].conid)
             cancel_ids = [o.order_id for o in ctx["open_orders"]]
-            order_ref = f"ORBIT:P2:{plan_id}:{ctx['plan']['revision']}:exit"
+            prior_exits = sum(1 for ref in ctx["all_refs"] if ":exit" in ref)
+            suffix = "exit" if prior_exits == 0 else f"exit{prior_exits + 1}"
+            order_ref = f"ORBIT:P2:{plan_id}:{ctx['plan']['revision']}:{suffix}"
+            await self.db.register_engine_exit_order(plan_id, ctx["plan"]["revision"], {
+                "order_ref": order_ref, "role": "exit", "conid": ctx["draft"].conid,
+                "action": "SELL", "quantity": int(ctx["open_qty"]), "order_type": "MKT",
+            })
             result = await self.adapter.exit_engine_position(
                 conid=ctx["draft"].conid,
                 metadata=metadata,
@@ -234,11 +240,30 @@ class LiveTradeService:
                 self.adapter.cancel_engine_order(order.order_id, expected_order_ref=order.order_ref)
                 for order in ctx["open_entries"]
             ]
+            protection = await self._verify_post_cancel_protection(plan_id)
             await self.db.record_engine_event(
                 f"remainder:{plan_id}:{uuid4().hex}", plan_id, "remainder_canceled",
-                {"canceled": canceled, "at": self.engine.now().isoformat()},
+                {"canceled": canceled, **protection, "at": self.engine.now().isoformat()},
             )
-            return {"plan_id": plan_id, "canceled": canceled}
+            return {"plan_id": plan_id, "canceled": canceled, **protection}
+
+    async def _verify_post_cancel_protection(self, plan_id: str) -> dict:
+        refresh = getattr(self.adapter, "refresh_open_orders", None)
+        if callable(refresh):
+            try:
+                await refresh()
+            except Exception:
+                pass
+        post = await self._trade_context(plan_id)
+        open_qty = post["open_qty"]
+        protected_qty = sum((Decimal(str(o.quantity)) for o in post["open_stops"]), Decimal(0))
+        if post["draft"].instrument == "option" or open_qty <= 0 or protected_qty == open_qty:
+            status = "verified"
+        elif protected_qty <= 0:
+            status = "unprotected"
+        else:
+            status = "mismatch"
+        return {"protection_status": status, "open_quantity": str(open_qty), "protected_quantity": str(protected_qty)}
 
     async def resolve_fork(self, plan_id: str, choice: str, *, auto_expired: bool = False) -> dict:
         ctx = await self._trade_context(plan_id)

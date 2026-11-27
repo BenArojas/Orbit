@@ -84,6 +84,23 @@ class PlanStore:
     async def engine_order_refs(self):
         return await self._run_read(lambda: self._fetchall("SELECT engine_orders.*, account_hash FROM engine_orders JOIN engine_bindings USING(plan_id)"))
 
+    async def register_engine_exit_order(self, plan_id, revision, leg):
+        def write():
+            try:
+                self._conn.execute("BEGIN IMMEDIATE")
+                if not self._fetchone("SELECT 1 FROM engine_bindings WHERE plan_id=?", (plan_id,)):
+                    raise PlanConflict("Plan has no broker account binding")
+                self._conn.execute(
+                    "INSERT INTO engine_orders VALUES (?, ?, ?, ?, 1) "
+                    "ON CONFLICT(order_ref) DO UPDATE SET payload=excluded.payload, submitted=1",
+                    (leg["order_ref"], plan_id, revision, json.dumps(leg, allow_nan=False)),
+                )
+                self._conn.commit()
+            except (sqlite3.Error, ValueError):
+                self._conn.rollback()
+                raise
+        await self._run_write(write)
+
     async def engine_plan_orders(self, plan_id):
         return await self._run_read(lambda: self._fetchall(
             "SELECT order_ref, plan_id, revision, payload, submitted FROM engine_orders WHERE plan_id=? ORDER BY order_ref",

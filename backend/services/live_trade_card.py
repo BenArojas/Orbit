@@ -22,7 +22,9 @@ def event_summary(symbol, event):
     if kind == "trade_exited":
         return f"Exited {p.get('quantity')} {symbol} at market"
     if kind == "remainder_canceled":
-        return f"Canceled unfilled remainder on {symbol}"
+        status = p.get("protection_status")
+        suffix = " (protection mismatch — verify stop)" if status in {"mismatch", "unprotected"} else ""
+        return f"Canceled unfilled remainder on {symbol}{suffix}"
     if kind == "guardrail_canceled":
         return f"Armed entry canceled by guardrail ({', '.join(p.get('guardrail_reasons', []))})"
     if kind == "entry_canceled":
@@ -135,8 +137,20 @@ def _card_identity(v):
     }
 
 
+def _protection_warning(draft, ctx):
+    open_qty = ctx["open_qty"]
+    if draft.instrument != "stock" or open_qty <= 0:
+        return None
+    protected_qty = sum((Decimal(str(o.quantity)) for o in ctx["open_stops"]), Decimal(0))
+    if protected_qty == open_qty:
+        return None
+    if protected_qty <= 0:
+        return f"No active protective stop covering {open_qty} open shares."
+    return f"Stop protection mismatch: {protected_qty} of {open_qty} open shares covered by active stops."
+
+
 def _card_position(v):
-    ctx, metadata = v["ctx"], v["metadata"]
+    ctx, draft, metadata = v["ctx"], v["draft"], v["metadata"]
     avg_entry, current_px = v["avg_entry"], v["current_px"]
     realized_pnl, unrealized_pnl, total_pnl = v["realized_pnl"], v["unrealized_pnl"], v["total_pnl"]
     current_stop = v["current_stop"]
@@ -156,6 +170,7 @@ def _card_position(v):
         "current_stop": f"{current_stop:.2f}" if current_stop is not None else None,
         "min_tick": str(metadata.get("min_tick")) if metadata and metadata.get("min_tick") else "0.01",
         "stop_order_ids": [o.order_id for o in ctx["open_stops"]],
+        "protection_warning": _protection_warning(draft, ctx),
     }
 
 

@@ -24,6 +24,44 @@ All distributions use nearest-rank p50 and p95 and include the first observed sa
 - **Sidecar → `placeOrder` ($<5$ ms hypothesis):** same ingress to the first attempted API call; not broker acknowledgement. The response trace reports each fresh-read span, their wall-clock union, and the remainder, which includes request parsing, SQLite, reconciliation, guards, and order construction. Contract metadata can hit a connection-scoped cache; its hook still includes any local override read. Blocked or replayed requests do not yield an API-call sample.
 - **Quote tick → screen ($<100$ ms hypothesis):** from the `ib_async` ticker callback to the second animation-frame callback after the React commit. This is a browser paint proxy, not display hardware timing or market-data age. Report priced and unavailable updates separately, and sequence gaps between observed paints. Gaps after the final paint are not observable from the browser. A polling snapshot round trip does not prove tick-to-screen latency.
 
+## Regular-hours read-only evidence, 2026-11-27
+
+RTH ~10:30 ET, IB Gateway paper on `127.0.0.1:4002`, fresh sidecar + Vite
+preview + Chrome processes, temporary database, `SPY`. A one-line harness fix
+was required first: `scripts/phase9-latency.mjs` read `PerformanceMark`
+`detail` after `toJSON()`, which the spec drops (the fault only surfaced once
+real RTH quotes produced paint marks). Zero orders were sent in either run.
+
+**Quote tick → screen passed the <100 ms hypothesis with wide margin.**
+
+| Run | Count | p50 (ms) | p95 (ms) | Max (ms) |
+|---|---:|---:|---:|---:|
+| Sequential | 10 | 33.35 | 37.80 | 37.80 |
+| Parallel preview | 12 | 26.98 | 35.78 | 35.78 |
+
+Clock calibration uncertainty was 0.30–0.35 ms; 20–25 coalesced (superseded)
+ticks were reported separately as sequence gaps, not hidden samples. All paint
+samples carried eligible priced quotes.
+
+**Preview IBKR read breakdown (3 previews each, all blocked `spread` + `chase_limit`
+as the diagnostic plan sat past its limit — no order sent):**
+
+| Read | Sequential p50 (ms) | Parallel p50 (ms) |
+|---|---:|---:|
+| Complete preview | 572.10 | 440.34 |
+| Contract metadata (warm cache) | 0.10 | 0.10 |
+| Quote snapshot | 403.52 | 433.25 |
+| Fresh account summary | 158.91 | 259.59 (max 944.24) |
+
+Browser `OPTIONS` preflights measured 0.58–0.69 ms p50 / ≤1.11 ms max; repeat
+same-URL probes reused the cache (600-second `max_age` kept). One real submit
+trace was captured during the separate Phase 6 clean-day session (2-share
+bracket, `X-Orbit-Latency`): `to_place_ms = 573.09` — local SQLite/guards/order
+build `7.48 ms`, fresh IBKR read union `565.61 ms` (contract metadata 0.09,
+account summary 149.58, quote 415.94). No submit-path optimization was
+enabled for that send. The `UI → sidecar` and repeated `sidecar → placeOrder`
+submit samples still require the human-operated run on a clean trading day.
+
 ## Paper Gateway evidence, 2026-11-25
 
 Local macOS, Chrome `158.0.8127.37`, SPY, regular session closed. A separate read-only Gateway probe verified a single `DU` paper account. The benchmark used new processes and temporary databases. Watch Price got no samples in the sequential run. The former polling path's snapshot request took **15,014 ms** and returned unavailable. All three previews were blocked by ineligible quote, unresolved broker records, and closed regular session. No paper submissions were attempted.

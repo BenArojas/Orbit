@@ -147,6 +147,15 @@ async def test_phase6_live_stop_edits_forks_partial_catchup_and_orbit_only_flatt
             rem = await api.post(f"/engine/live/trades/{pid}/cancel-remainder")
             assert rem.status_code == 200
             assert len(rem.json()["canceled"]) == 1 and rem.json()["canceled"][0]["order_ref"].endswith(":lot1_entry")
+            assert rem.json()["open_quantity"] == "294"
+            assert rem.json()["protection_status"] == "mismatch"
+            warn_snap = (await api.get("/engine/live")).json()["orbit_trades"][0]
+            assert warn_snap["protection_warning"] and "588.0 of 294" in warn_snap["protection_warning"]
+            # Once IBKR removes canceled parent's child stop, surviving stop matches filled qty cleanly.
+            saved_lot1_stop = next(o for o in broker.open_orders if o.order_ref.endswith(":lot1_stop"))
+            broker.open_orders = [o for o in broker.open_orders if o.order_ref != saved_lot1_stop.order_ref]
+            assert (await api.get("/engine/live")).json()["orbit_trades"][0]["protection_warning"] is None
+            broker.open_orders.append(saved_lot1_stop)
 
             # Scenario 12 & 13: Tighten (1-click, works while locked), Widen (needs reason + hold + max_risk check), Stop to entry.
             broker._kill_switch_active = True
@@ -212,6 +221,16 @@ async def test_phase6_live_stop_edits_forks_partial_catchup_and_orbit_only_flatt
             assert any(o.conid == 10 and o.order_type == "STP" for o in broker.open_orders)
             # Duplicate exit on already-exited open quantity is refused (no oversell).
             assert (await api.post(f"/engine/live/trades/{pid}/exit")).status_code == 409
+            # Market exit execution reconciles cleanly via registered :exit order_ref and closes trade.
+            exit_ref = flat["exited_trades"][0]["result"]["order_ref"]
+            await db.record_broker_execution("exit-fill", {
+                "execution_id": "exit-fill", "order_ref": exit_ref, "conid": 1, "account": "DU123456",
+                "quantity": "100", "price": "19.50", "side": "SLD", "currency": "USD", "executed_at": NOW.isoformat(),
+            })
+            await db.record_broker_commission("exit-fill", {"amount": "0.50", "currency": "USD"})
+            closed_trade = (await api.get("/engine/live")).json()["orbit_trades"][0]
+            assert closed_trade["status"] == "closed" and closed_trade["open_quantity"] == "0"
+            assert closed_trade["protection_warning"] is None
 
             # Individual holding close works on NVDA.
             assert (await api.post("/engine/live/holdings/10/close")).status_code == 200

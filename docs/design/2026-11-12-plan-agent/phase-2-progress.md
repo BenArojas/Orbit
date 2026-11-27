@@ -90,6 +90,30 @@ A 15:55 execution in one test does not guarantee a precise future fill time.
      `parent_partial_fill: not_observed` (**NOT a pass**). Cleanup verified `0`
      shares / `0` open orders on every symbol; sanitized receipts appended to
      [paper-evidence/phase2-orders.jsonl](paper-evidence/phase2-orders.jsonl).
+   - **2026-11-27 RTH adapted attempt (`~10:45 ET`, thin-stock passive limit):**
+     probing unheld candidates found `DKNG` (ask `$18.03`, displayed ask size
+     `400`) and `CHWY` (ask `$20.27`, ask size `400`). An `800`-share `BUY
+     LMT` parent was placed on `CHWY` at the exact inside ask (parent-linked
+     GTC target/stop children, no explicit OCA fields). `cancelOrder` was sent
+     immediately at the first `200`-share partial, but the paper matching
+     engine continued filling through `PendingCancel` (`200 → 500 → 700 →
+     800` filled) to a full fill; the child stop dynamically scaled to each
+     tranche and ended `PreSubmitted` at `800` vs `800` filled. Terminal
+     partial cancel did **not** occur (`parent_partial_fill: not_observed`,
+     **NOT a pass**). Cleanup market-sold all `800` shares; final state `0`
+     test shares / `0` open orders, baseline holdings unchanged.
+   - **Conclusion across all attempts:** IBKR's paper matching engine fills a
+     marketable or at-inside-quote parent in 3–25 ms tranches faster than
+     `PendingCancel` can land, even on thinner displayed books. The
+     runtime-safety complement is implemented instead:
+     `LiveTradeService.cancel_remainder()` now re-verifies surviving child
+     stop quantity against the filled position after canceling an unfilled
+     entry remainder (recording `protection_status` and surfacing an explicit
+     `protection_warning` in Live on any mismatch), and market exits now
+     register their `:exit` order reference before send so Orbit-owned exit
+     fills reconcile instead of lingering as unmatched executions. A terminal
+     paper partial-cancel remains `not_observed`; a live-account spike would
+     be needed to observe it against real liquidity.
    - This remains open for RTH verification and is distinct from the successful
      partial-package test. Do not infer single-parent partial protection or
      cancellation behavior from it; a future RTH run may need a passive limit

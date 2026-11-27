@@ -158,7 +158,7 @@ async function collect(page, secret) {
   const clock = await calibrate(page, secret);
   const priorOptions = options.length;
   const probe = await preflightProbe(page, secret);
-  const quoteMarks = () => page.evaluate(() => performance.getEntriesByName("orbit-watch-paint").map((mark) => mark.toJSON()));
+  const quoteMarks = () => page.evaluate(() => performance.getEntriesByName("orbit-watch-paint").map((mark) => ({ startTime: mark.startTime, detail: mark.detail })));
   const quoteDone = expect.poll(async () => (await quoteMarks()).length, { timeout: 14_000 }).toBeGreaterThanOrEqual(limit);
   let sampleTargetMet = true;
   await quoteDone.catch(() => { sampleTargetMet = false; });

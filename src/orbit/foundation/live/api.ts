@@ -56,6 +56,7 @@ export interface LiveOrbitTrade {
   current_stop: string | null;
   min_tick?: string;
   stop_order_ids: number[];
+  protection_warning?: string | null;
   can_modify_stop: boolean;
   stop_modify_reason: string | null;
   can_tighten: boolean;
