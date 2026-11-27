@@ -57,6 +57,8 @@ POST /agent/thesis/inspect
 POST /agent/thesis/propose
 POST /agent/thesis/accept
 POST /engine/size
+POST /engine/chart-drafts/size
+PUT /engine/chart-drafts/{draft_id}
 POST /engine/plans
 POST /engine/risk-preview
 POST /engine/risk-revisions
@@ -107,6 +109,7 @@ def test_desktop_session_covers_all_routes_and_streams():
     assert client.get("/session/status", headers={SESSION_HEADER: "previous-launch"}).status_code == 401
     assert client.get("/session/status", headers={**headers, "Origin": "https://untrusted.example"}).status_code == 401
     assert client.get("/settings").status_code == 401
+    assert client.get("/engine/chart-drafts").status_code == 401
     assert client.post("/mcp-server/mcp", headers=headers, json={}).status_code == 404
     preflight = client.options("/settings/example", headers={
         "Origin": "tauri://localhost", "Access-Control-Request-Method": "PUT",

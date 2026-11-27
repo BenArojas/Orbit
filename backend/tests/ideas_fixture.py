@@ -11,11 +11,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import exchange_calendars as xcals
 from fastapi import FastAPI
 
-from deps import get_db, get_product_data, get_rs_leaders, get_market_assessment
+from deps import get_db, get_product_data, get_rs_leaders, get_market_assessment, get_tws_adapter
 from models.market_assessment import MarketAssessmentResponse
 from models.rs import RSItem, RSLeadersResponse
 from models.tws_execution_assistant import QuoteSnapshot
-from routers import drawings, plan_engine, triggers, watchlist
+from routers import chart_plan_drafts, drawings, plan_engine, triggers, watchlist
 from services.db import DatabaseService
 from services.tws_data import TwsDataService
 from sidecar_security import SidecarSecurityMiddleware
@@ -43,6 +43,9 @@ class FixtureData:
     async def contract_info(self, conid):
         return {"conid": conid, "symbol": {1: "NVDA", 2: "MSFT", 3: "NEW", 4: "AMD", 10: "SPY", 20: "SMH"}[conid],
                 "sector_etf": None if conid == 3 else "SMH", "sector_etf_source": "ibkr", "companyHeader": "Fixture stock"}
+
+    async def contract_metadata(self, conid):
+        return {**await self.contract_info(conid), "secType": "STK", "currency": "USD", "min_tick": "0.01"}
 
     async def history(self, conid, period, bar):
         exchange = xcals.get_calendar("XNYS")
@@ -129,9 +132,10 @@ def fixture_app(path, *, gateway=False):
             await db.close()
 
     app = FastAPI(lifespan=lifespan)
-    for router in (plan_engine.router, drawings.router, triggers.router, watchlist.router):
+    for router in (plan_engine.router, chart_plan_drafts.router, drawings.router, triggers.router, watchlist.router):
         app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_tws_adapter] = lambda: adapter if gateway else data
     app.dependency_overrides[get_product_data] = lambda: data
     app.dependency_overrides[get_rs_leaders] = lambda: rs
     app.dependency_overrides[get_market_assessment] = lambda: market_service

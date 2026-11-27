@@ -44,7 +44,7 @@ from typing import Any
 _ET = ZoneInfo("America/New_York")
 
 from config import SQLITE_DB_PATH
-from services.db_migrations import broker_positions, broker_records, local_watchlists, migrate_database, plan_engine
+from services.db_migrations import broker_positions, broker_records, chart_plan_drafts, local_watchlists, migrate_database, plan_engine
 from services.plan_store import PlanStore
 from services.broker_position_store import BrokerPositionStore
 from services.review_store import ReviewStore
@@ -134,7 +134,7 @@ class DatabaseService(
         conn = self._connect()
         try:
             backup = migrate_database(
-                conn, self.db_path, (self._baseline_schema, local_watchlists, broker_records, plan_engine, broker_positions)
+                conn, self.db_path, (self._baseline_schema, local_watchlists, broker_records, plan_engine, broker_positions, chart_plan_drafts)
             )
             self.migration_backup_path = str(backup) if backup else None
             conn.execute("PRAGMA journal_mode=WAL")

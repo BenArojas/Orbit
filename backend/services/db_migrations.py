@@ -79,6 +79,17 @@ def broker_positions(conn: sqlite3.Connection) -> None:
     """)
 
 
+def chart_plan_drafts(conn: sqlite3.Connection) -> None:
+    execute_schema(conn, """
+        CREATE TABLE chart_plan_drafts (
+            id TEXT PRIMARY KEY,
+            revision INTEGER NOT NULL,
+            payload TEXT NOT NULL,
+            finalized INTEGER NOT NULL CHECK (finalized IN (0, 1))
+        );
+    """)
+
+
 def _check(conn: sqlite3.Connection) -> None:
     if [row[0] for row in conn.execute("PRAGMA integrity_check")] != ["ok"]:
         raise sqlite3.DatabaseError("Migration integrity check failed")

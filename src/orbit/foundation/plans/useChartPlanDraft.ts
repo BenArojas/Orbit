@@ -1,0 +1,64 @@
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CHART_PLAN_DRAFTS_KEY, chartPlanDrafts } from "@/services/chartPlanDrafts";
+import type { ChartPlanDraft, ChartPlanDraftFields, ChartPlanInstrument, ChartPlanSizeRequest } from "@/types/chartPlanDraft";
+import { PLANS_KEY } from "./planKeys";
+
+function initialFields({ conid, symbol }: ChartPlanInstrument): ChartPlanDraftFields {
+  return { conid, symbol, entry: "", stop: "", targets: [""], riskBudget: "500", trigger: "",
+    horizon: "swing", playbook: null, watching: false, entryExpiresAt: null };
+}
+
+function useDraftSizing({ conid, entry, stop, riskBudget }: ChartPlanDraftFields) {
+  const [settled, setSettled] = useState<ChartPlanSizeRequest>({ conid, entry, stop, riskBudget });
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled({ conid, entry, stop, riskBudget }), 250);
+    return () => clearTimeout(timer);
+  }, [conid, entry, stop, riskBudget]);
+
+  const complete = [entry, stop, riskBudget].every((value) => validDraftPrice(value) && Number(value) > 0);
+  const current = settled.conid === conid && settled.entry === entry && settled.stop === stop && settled.riskBudget === riskBudget;
+  const ordered = Number(stop) < Number(entry);
+  const size = useQuery({
+    queryKey: ["chart-plan-draft-sizing", settled],
+    queryFn: ({ signal }) => chartPlanDrafts.size(settled, signal),
+    enabled: complete && ordered && current,
+    retry: false,
+  });
+  if (!complete) return { message: "Enter an entry, stop, and risk budget to calculate size." };
+  if (!ordered) return { message: "The stop must be below the entry." };
+  if (!current || size.isFetching || size.isPending) return { message: "Calculating size…" };
+  if (size.error) return { message: size.error.message, error: true, retry: () => void size.refetch() };
+  return { size: size.data };
+}
+
+export function validDraftPrice(value: string) {
+  return /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim());
+}
+
+export function useChartPlanDraft(instrument: ChartPlanInstrument, initialDraft?: ChartPlanDraft) {
+  const client = useQueryClient();
+  const [id] = useState(() => initialDraft?.id ?? crypto.randomUUID());
+  const [revision, setRevision] = useState(initialDraft?.revision ?? null);
+  const [fields, setFields] = useState(() => initialDraft?.fields ?? initialFields(instrument));
+  const [reason, setReason] = useState(initialDraft?.reason ?? null);
+  const sizing = useDraftSizing(fields);
+  const save = useMutation({
+    mutationFn: () => chartPlanDrafts.save(id, { basedOn: revision, fields }),
+    onSuccess: (result) => {
+      if (result.status === "working") {
+        setRevision(result.draft.revision);
+        setReason(result.reason);
+      }
+      void client.invalidateQueries({ queryKey: CHART_PLAN_DRAFTS_KEY });
+      if (result.status === "verified") void client.invalidateQueries({ queryKey: PLANS_KEY });
+    },
+  });
+
+  function update(change: Partial<ChartPlanDraftFields>) {
+    setFields((current) => ({ ...current, ...change }));
+    setReason(null);
+    save.reset();
+  }
+  return { fields, update, save, sizing, reason };
+}

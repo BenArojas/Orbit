@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { extname, resolve } from "node:path";
@@ -271,3 +271,94 @@ if (gateway) test("Ideas read-only Gateway journeys with isolated local edits an
   expect(mutations.some((path) => /orders|engine\/plans|arm|place|cancel/.test(path))).toBe(false);
   expect(errors).toEqual([]);
 });
+
+if (!gateway) test("chart draft keeps the chart mounted and reopens saved work", async ({ page }) => {
+  let historyUnavailable = false;
+  await page.route("http://127.0.0.1:8000/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (historyUnavailable && url.pathname === "/engine/chart/1") {
+      return route.fulfill({ status: 503, json: { detail: { message: "Fixture history unavailable" } } });
+    }
+    const headers: Record<string, string> = { ...route.request().headers(), "x-orbit-session": secret };
+    delete headers.origin;
+    const response = await route.fetch({ url: `${apiURL}${url.pathname}${url.search}`, headers });
+    await route.fulfill({ response });
+  });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.goto(`${baseURL}/ideas`);
+  await page.getByLabel("Stock ticker", { exact: true }).fill("NVDA");
+  await page.getByRole("button", { name: "Open chart", exact: true }).click();
+  const editor = await openDraftWithoutResettingChart(page);
+  await fillChartDraft(editor);
+  await captureChartDraftPreview(page, editor, (unavailable) => { historyUnavailable = unavailable; });
+  await editor.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(editor.getByText(/Draft saved/)).toBeVisible();
+  await page.goto(`${baseURL}/plans`);
+  await page.getByRole("button", { name: "Reopen NVDA draft", exact: true }).click();
+  await expect(editor.getByLabel("Protective stop ($)", { exact: true })).toHaveValue("96");
+  await expect(page.locator(".ideas-chart-host canvas").first()).toBeVisible();
+});
+
+async function openDraftWithoutResettingChart(page: Page) {
+  await page.getByLabel("Chart timeframe", { exact: true }).selectOption("1w");
+  const host = page.locator(".ideas-chart-host");
+  const range = page.getByLabel("Visible chart range", { exact: true });
+  await expect(host.locator("canvas").first()).toBeVisible();
+  const fitted = await range.innerText();
+  await host.hover();
+  await page.mouse.wheel(0, -380);
+  await expect(range).not.toHaveText(fitted);
+  const zoomed = await range.innerText();
+  const originalCanvas = await host.locator("canvas").first().elementHandle();
+
+  await page.getByRole("button", { name: "Draft a plan", exact: true }).click();
+  const editor = page.getByRole("form", { name: "Draft a stock plan" });
+  await expect(editor).toBeVisible();
+  await expect.poll(async () => {
+    const plot = await page.locator(".ideas-chart-resize").boundingBox();
+    const form = await editor.boundingBox();
+    return Math.abs((plot?.y ?? 0) - (form?.y ?? -100));
+  }).toBeLessThan(2);
+  expect(await originalCanvas?.evaluate((canvas) => canvas.isConnected)).toBe(true);
+  await expect(page.getByLabel("Chart timeframe", { exact: true })).toHaveValue("1w");
+  await expect(range).toHaveText(zoomed);
+  return editor;
+}
+
+async function fillChartDraft(editor: Locator) {
+  await editor.getByLabel("Entry limit ($)", { exact: true }).fill("100");
+  await editor.getByLabel("Entry limit ($)", { exact: true }).press("Tab");
+  await expect(editor.getByLabel("Protective stop ($)", { exact: true })).toBeFocused();
+  await expect(editor.getByLabel("Entry limit ($)", { exact: true }).locator("..")).toHaveAttribute("data-complete", "true");
+  await editor.getByLabel("Protective stop ($)", { exact: true }).fill("95");
+  await expect(editor.getByText("100 shares", { exact: true })).toBeVisible();
+  await editor.getByLabel("Protective stop ($)", { exact: true }).fill("96");
+  await expect(editor.getByText("125 shares", { exact: true })).toBeVisible();
+  const add = editor.getByRole("button", { name: "Add second target", exact: true });
+  await add.click();
+  const second = editor.getByLabel("Target 2 ($)", { exact: true });
+  await expect(second).toBeFocused();
+  await second.fill("110");
+  await editor.getByRole("button", { name: "Remove second target", exact: true }).click();
+  await expect(second).toHaveCount(0);
+  await expect(add).toBeFocused();
+}
+
+async function captureChartDraftPreview(page: Page, editor: Locator, setUnavailable: (unavailable: boolean) => void) {
+  await page.getByLabel("Chart timeframe", { exact: true }).selectOption("1d");
+  await expect(page.getByText(/Drawings: 0 · 1d · completed bars/)).toBeVisible();
+  await expect(editor.getByLabel("Protective stop ($)", { exact: true })).toHaveValue("96");
+  setUnavailable(true);
+  await page.getByRole("button", { name: "Refresh chart", exact: true }).click();
+  await expect(page.getByText("Latest history unavailable · showing last loaded candles.")).toBeVisible();
+  await expect(page.locator(".ideas-chart-host canvas").first()).toBeVisible();
+  setUnavailable(false);
+  await page.getByRole("button", { name: "Refresh chart", exact: true }).click();
+  await expect(page.getByText("Latest history unavailable · showing last loaded candles.")).toHaveCount(0);
+  await page.locator(".chart-plan-workspace").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${evidence}/chart-plan-desktop.png` });
+  await page.setViewportSize({ width: 820, height: 1000 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await editor.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${evidence}/chart-plan-narrow.png` });
+}

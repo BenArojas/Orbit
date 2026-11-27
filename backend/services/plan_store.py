@@ -33,18 +33,61 @@ class PlanStore:
                     if previous and self._fetchone("SELECT 1 FROM engine_orders WHERE plan_id=? AND submitted=1", (plan_id,)):
                         raise PlanConflict("Submitted plans require a validated live-change workflow")
                     revision = previous["revision"] + 1 if previous else 1
-                    record = {"id": plan_id, "revision": revision, "draft": draft,
-                              "created_at": timestamp}
-                    encoded = json.dumps(record, allow_nan=False)
-                    conn.execute("INSERT INTO engine_revisions VALUES (?, ?, ?)", (plan_id, revision, encoded))
-                    conn.execute("INSERT INTO engine_plans VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, payload=excluded.payload", (plan_id, revision, encoded))
-                    records.append(record)
+                    records.append(_write_plan_revision(conn, plan_id, revision, draft, timestamp))
                 conn.commit()
                 return records
             except (sqlite3.Error, ValueError):
                 conn.rollback()
                 raise
         return await self._run_write(write)
+
+    async def chart_plan_drafts(self) -> list[dict]:
+        rows = await self._run_read(lambda: self._fetchall(
+            "SELECT payload FROM chart_plan_drafts WHERE finalized=0 ORDER BY rowid DESC"
+        ))
+        return [json.loads(row["payload"])["draft"] for row in rows]
+
+    async def save_chart_plan_draft(self, draft_id, based_on, fields, verified_plan, reason) -> dict:
+        def write():
+            conn = self._conn
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                result = self._write_chart_plan_draft(draft_id, based_on, fields, verified_plan, reason)
+                conn.commit()
+                return result
+            except (sqlite3.Error, ValueError):
+                conn.rollback()
+                raise
+        return await self._run_write(write)
+
+    def _write_chart_plan_draft(self, draft_id, based_on, fields, verified_plan, reason) -> dict:
+        conn = self._conn
+        row = self._fetchone("SELECT revision, payload, finalized FROM chart_plan_drafts WHERE id=?", (draft_id,))
+        if row:
+            previous = json.loads(row["payload"])
+            if row["finalized"] or row["revision"] != based_on:
+                if previous["draft"]["fields"] == fields:
+                    return {key: value for key, value in previous.items() if key != "draft" or not row["finalized"]}
+                raise PlanConflict("This draft changed. Reopen it from Plans before saving again.")
+            if previous["draft"]["fields"]["conid"] != fields["conid"]:
+                raise PlanConflict("Start a new draft to change stocks.")
+        elif based_on is not None or self._fetchone("SELECT 1 FROM engine_plans WHERE id=?", (draft_id,)):
+            raise PlanConflict("This draft is no longer available.")
+
+        revision = row["revision"] + 1 if row else 1
+        draft = {"id": draft_id, "revision": revision, "fields": fields, "reason": reason}
+        if verified_plan is not None:
+            stamp = datetime.now(timezone.utc).isoformat()
+            plan = _write_plan_revision(conn, draft_id, 1, verified_plan, stamp)
+            result = {"status": "verified", "plan": plan}
+        else:
+            result = {"status": "working", "draft": draft, "reason": reason}
+        conn.execute(
+            "INSERT INTO chart_plan_drafts VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
+            "revision=excluded.revision, payload=excluded.payload, finalized=excluded.finalized",
+            (draft_id, revision, json.dumps({**result, "draft": draft}, allow_nan=False), int(verified_plan is not None)),
+        )
+        return result
 
     async def engine_plan(self, plan_id):
         row = await self._run_read(lambda: self._fetchone("SELECT payload FROM engine_plans WHERE id=?", (plan_id,)))
@@ -244,3 +287,16 @@ class PlanStore:
     async def engine_cooldown(self):
         row = await self._run_read(lambda: self._fetchone("SELECT cooldown_until FROM engine_guard_state WHERE id=1"))
         return row["cooldown_until"]
+
+
+
+def _write_plan_revision(conn, plan_id, revision, draft, timestamp) -> dict:
+    record = {"id": plan_id, "revision": revision, "draft": draft, "created_at": timestamp}
+    encoded = json.dumps(record, allow_nan=False)
+    conn.execute("INSERT INTO engine_revisions VALUES (?, ?, ?)", (plan_id, revision, encoded))
+    conn.execute(
+        "INSERT INTO engine_plans VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET "
+        "revision=excluded.revision, payload=excluded.payload",
+        (plan_id, revision, encoded),
+    )
+    return record

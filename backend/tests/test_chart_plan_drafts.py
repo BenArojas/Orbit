@@ -1,0 +1,70 @@
+import asyncio
+from uuid import uuid4
+
+import pytest
+
+from exceptions import IBKRConnectionError
+from models.chart_plan_draft import ChartDraftFields, ChartDraftSave, ChartDraftSize
+from services.chart_plan_drafts import ChartPlanDrafts
+from services.db import DatabaseService
+from services.plan_store import PlanConflict
+
+
+class Broker:
+    online = False
+
+    async def contract_metadata(self, conid):
+        if not self.online:
+            raise IBKRConnectionError("Fixture disconnected")
+        return {"symbol": "NVDA", "min_tick": "0.01", "secType": "STK", "currency": "USD"}
+
+
+def request(based_on=None, **overrides):
+    fields = {"symbol": "NVDA", "conid": 123, "entry": "100", "stop": "95",
+              "riskBudget": "500", "targets": ["110"], **overrides}
+    return ChartDraftSave(basedOn=based_on, fields=ChartDraftFields(**fields))
+
+
+async def test_offline_draft_reopens_and_converts_once(tmp_path):
+    path = str(tmp_path / "orbit.db")
+    db = DatabaseService(path)
+    await db.initialize()
+    broker = Broker()
+    draft_id = str(uuid4())
+    first = await ChartPlanDrafts(db, broker).save(draft_id, request())
+    assert first["status"] == "working"
+    assert "Verification pending" in first["reason"]
+    assert await db.engine_plan(draft_id) is None
+    await db.close()
+
+    db = DatabaseService(path)
+    await db.initialize()
+    try:
+        service = ChartPlanDrafts(db, broker)
+        assert await db.chart_plan_drafts() == [first["draft"]]
+        with pytest.raises(PlanConflict):
+            await service.save(draft_id, request(stop="96"))
+        broker.online = True
+        finished = request(first["draft"]["revision"])
+        first_save, retry = await asyncio.gather(service.save(draft_id, finished), service.save(draft_id, finished))
+        assert first_save == retry
+        assert first_save["status"] == "verified"
+        assert await db.chart_plan_drafts() == []
+        assert len(await db.engine_revisions(draft_id)) == 1
+        assert await db.engine_plan(draft_id) == first_save["plan"]
+    finally:
+        await db.close()
+
+
+async def test_inline_stock_size_needs_no_target_and_checks_tick():
+    broker = Broker()
+    service = ChartPlanDrafts(None, broker)
+    request = ChartDraftSize(conid=123, entry="100", stop="95", riskBudget="500")
+    with pytest.raises(IBKRConnectionError):
+        await service.size(request)
+    broker.online = True
+    assert (await service.size(request))["quantity"] == 100
+    with pytest.raises(ValueError, match="tick size"):
+        await service.size(request.model_copy(update={"stop": request.stop / 3}))
+    with pytest.raises(ValueError, match="below the entry"):
+        await service.size(request.model_copy(update={"stop": request.entry}))

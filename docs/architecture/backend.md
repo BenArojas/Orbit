@@ -188,6 +188,12 @@ actually run.
 
 ## Phase 5 drafting slice
 
+- Chart-started stock drafts use authenticated `/engine/chart-drafts` routes.
+  Unverified or incomplete drafts stay in SQLite outside the plan engine.
+  An exact-revision save with verified broker metadata and valid plan fields
+  promotes the draft and writes the engine revision in one transaction.
+  Inline sizing shares the engine's Decimal arithmetic and has no order effects.
+
 - `POST /engine/size` validates contract type, currency, multiplier, and broker
   tick size, then returns Python Decimal sizing and contract display identity.
   It does not require a current quote, register orders, or send to the broker.

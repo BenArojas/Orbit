@@ -8,16 +8,35 @@ from services.plan_values import ET
 
 
 def sizing(draft: PlanDraft, tick):
+    prices = [draft.entry, *draft.targets, *([draft.stop] if draft.stop else []), *([draft.trigger] if draft.trigger else [])]
+    _validate_tick(prices, tick)
+    if draft.instrument == "option":
+        return _position_sizing(draft.entry * 100, draft.entry * 100, draft.risk_budget, "Full premium before fees")
+    return _stock_sizing(draft.entry, draft.stop, draft.risk_budget)
+
+
+def chart_stock_sizing(entry, stop, risk_budget, tick):
+    if stop >= entry:
+        raise ValueError("The stop must be below the entry.")
+    _validate_tick([entry, stop], tick)
+    return _stock_sizing(entry, stop, risk_budget)
+
+
+def _validate_tick(prices, tick):
     if tick <= 0:
         raise ValueError("Missing broker tick size")
-    prices = [draft.entry, *draft.targets, *([draft.stop] if draft.stop else []), *([draft.trigger] if draft.trigger else [])]
     if any(price % tick for price in prices):
         raise ValueError("Prices must align to the broker tick size")
-    unit_risk = draft.entry * 100 if draft.instrument == "option" else draft.entry - draft.stop
-    quantity = int(draft.risk_budget // unit_risk)
+
+
+def _stock_sizing(entry, stop, risk_budget):
+    return _position_sizing(entry, entry - stop, risk_budget, "Price-to-stop risk; gaps, slippage and fees may increase the loss")
+
+
+def _position_sizing(unit_cost, unit_risk, risk_budget, description):
+    quantity = int(risk_budget // unit_risk)
     return {"quantity": quantity, "unit_risk": str(unit_risk), "planned_risk": str(unit_risk * quantity),
-            "notional": str(draft.entry * quantity * (100 if draft.instrument == "option" else 1)),
-            "risk_description": "Full premium before fees" if draft.instrument == "option" else "Price-to-stop risk; gaps, slippage and fees may increase the loss"}
+            "notional": str(unit_cost * quantity), "risk_description": description}
 
 
 def session_bounds(now):

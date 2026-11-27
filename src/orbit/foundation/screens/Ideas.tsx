@@ -11,6 +11,7 @@ import { Alerts } from "../ideas/Alerts";
 import { Playbooks } from "../ideas/Playbooks";
 import { ThesisPanel } from "../agent/ThesisPanel";
 import { errorText, ideasApi, type Candidate } from "../ideas/api";
+import { ChartPlanWorkspace } from "../plans/ChartPlanWorkspace";
 import "../ideas/ideas.css";
 
 const IdeasChart = lazy(() => import("../ideas/IdeasChart"));
@@ -40,7 +41,7 @@ export default function Ideas() {
     {searchError && <p role="alert">{searchError}</p>}
     {selected ? <><div className="ideas-row ideas-tabs"><Button onClick={() => setSelected(null)}>Back to ideas</Button><strong>{selected.symbol}</strong>
       <Button aria-pressed={mode === "chart"} onClick={() => setMode("chart")}>Chart</Button><Button aria-pressed={mode === "compare"} onClick={() => setMode("compare")}>Compare</Button></div>
-      <Suspense fallback={<p role="status">Loading {mode}…</p>}>{mode === "chart" ? <IdeasChart key={selected.conid} name={selected} /> : <Compare key={selected.conid} name={selected} />}</Suspense></>
+      <Suspense fallback={<p role="status">Loading {mode}…</p>}>{mode === "chart" ? <ChartPlanWorkspace key={selected.conid} instrument={selected} chart={(draftPanel) => <IdeasChart name={selected} draftPanel={draftPanel} />} /> : <Compare key={selected.conid} name={selected} />}</Suspense></>
       : <><nav className="ideas-tabs" aria-label="Ideas views">{tabs.map((name) => <Button key={name} aria-current={tab === name ? "page" : undefined} onClick={() => setTab(name)}>{name}</Button>)}</nav>
       {(["Setups", "Leaders", "Watchlists"] as string[]).includes(tab) && !pool.data && <p role="status">{pool.error ? errorText(pool.error) : "Loading candidate pool…"} {pool.error && <Button onClick={() => void pool.refetch()}>Retry candidate pool</Button>}</p>}
       {tab === "Setups" && pool.data && <Setups pool={pool.data} open={open} />}

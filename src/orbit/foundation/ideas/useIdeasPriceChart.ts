@@ -16,7 +16,7 @@ function addIndicatorLines(api: IChartApi, data: ChartEvidence, active: string[]
 export function useIdeasPriceChart({ host, detachDrawings, data, theme, active, timeframe }: {
   host: RefObject<HTMLDivElement | null>;
   detachDrawings: RefObject<(() => void) | null>;
-  data: ChartEvidence;
+  data?: ChartEvidence;
   theme: string;
   active: string[];
   timeframe: string;
@@ -25,12 +25,12 @@ export function useIdeasPriceChart({ host, detachDrawings, data, theme, active, 
   const [visible, setVisible] = useState("");
   useEffect(() => {
     const node = host.current;
-    if (!node) return;
+    if (!node || !data?.candles.length) { setChart(null); return; }
     const css = getComputedStyle(node);
     const api = createChart(node, { width: node.clientWidth, height: node.clientHeight,
       layout: { background: { type: ColorType.Solid, color: css.getPropertyValue("--card").trim() }, textColor: css.getPropertyValue("--ink2").trim(), fontFamily: "Geist Mono Variable, monospace", attributionLogo: false },
       grid: { vertLines: { visible: false }, horzLines: { color: css.getPropertyValue("--edge").trim() } },
-      rightPriceScale: { minimumWidth: 70, borderVisible: false }, timeScale: { timeVisible: timeframe === "5min", borderVisible: false, rightOffset: 5 },
+      rightPriceScale: { minimumWidth: 70, borderVisible: false }, timeScale: { timeVisible: timeframe === "5min", borderVisible: false, rightOffset: 5, lockVisibleTimeRangeOnResize: true },
       handleScale: { mouseWheel: true, pinch: true, axisPressedMouseMove: true }, handleScroll: { pressedMouseMove: true, mouseWheel: true, horzTouchDrag: true, vertTouchDrag: false },
     });
     const candles = api.addSeries(CandlestickSeries, { upColor: css.getPropertyValue("--up").trim(), downColor: css.getPropertyValue("--down").trim(), borderVisible: false,
