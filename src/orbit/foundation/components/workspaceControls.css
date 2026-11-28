@@ -1,0 +1,51 @@
+.workspace-picker { min-inline-size: 0; display: grid; gap: 3px; }
+.workspace-picker > label { font-size: 12px; color: var(--ink2); }
+.workspace-picker-control { position: relative; min-inline-size: 0; display: grid; }
+.plan-agent-shell .workspace-picker select {
+  appearance: none; width: 100%; min-height: 38px; border: 1px solid var(--edge); border-radius: 8px;
+  padding: 6px 30px 6px 10px; background: var(--card); color: var(--ink); font: inherit; cursor: pointer;
+}
+.workspace-picker-control > svg { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--ink2); }
+.plan-agent-shell .workspace-picker select:focus-visible { outline: 2px solid var(--c30); outline-offset: 2px; }
+@supports (appearance: base-select) and selector(::picker(select)) {
+  .plan-agent-shell .workspace-picker select, .workspace-picker select::picker(select) { appearance: base-select; }
+  .plan-agent-shell .workspace-picker select { padding-inline-end: 10px; }
+  .workspace-picker-control > svg { display: none; }
+  .workspace-picker select::picker(select) {
+    background: var(--card); color: var(--ink); border: 1px solid var(--edge); border-radius: 8px;
+    padding: 4px; margin-block-start: 4px; box-shadow: var(--shadow);
+    opacity: 0; translate: 0 -3px;
+    transition: opacity 130ms var(--ease), translate 130ms var(--ease), display 130ms allow-discrete, overlay 130ms allow-discrete;
+  }
+  .workspace-picker select:open::picker(select) { opacity: 1; translate: 0 0; }
+  @starting-style { .workspace-picker select:open::picker(select) { opacity: 0; translate: 0 -3px; } }
+  .workspace-picker option { padding: 5px 8px; border-radius: 4px; }
+  .workspace-picker option:hover, .workspace-picker option:focus { background: var(--raise); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-picker select::picker(select) { transition: none; }
+}
+.ticker-search { display: block; inline-size: min(100%, 16rem); min-inline-size: 0; }
+.ticker-search-field {
+  display: flex; align-items: center; gap: 7px; padding: 2px 4px 2px 10px;
+  background: var(--card); border: 1px solid var(--edge); border-radius: 8px; color: var(--ink2);
+}
+.ticker-search-field:focus-within { outline: 2px solid var(--c30); outline-offset: 2px; }
+.plan-agent-shell .ticker-search-field input { min-width: 0; width: 100%; padding: 6px 0; border: 0; outline: none; background: transparent; color: var(--ink); font: inherit; }
+.plan-agent-shell .ticker-search-field button {
+  min-height: 32px; min-width: 32px; padding: 4px; border: 0; border-radius: 5px; background: transparent; color: var(--ink2);
+}
+.ticker-search-field > svg { flex-shrink: 0; }
+
+.plan-disclosure > summary { cursor:pointer; color:var(--ink2); padding-block:5px; }
+@supports (interpolate-size: allow-keywords) and selector(details::details-content) {
+  .plan-disclosure { interpolate-size:allow-keywords; }
+  .plan-disclosure::details-content {
+    block-size:0; opacity:0; overflow:hidden;
+    transition:block-size 170ms var(--ease), opacity 140ms var(--ease), content-visibility 170ms allow-discrete;
+  }
+  .plan-disclosure[open]::details-content { block-size:auto; opacity:1; }
+  @media (prefers-reduced-motion: reduce) {
+    .plan-disclosure::details-content { transition:none; }
+  }
+}

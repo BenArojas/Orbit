@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CHART_PLAN_DRAFTS_KEY, chartPlanDrafts } from "@/services/chartPlanDrafts";
 import type { ChartPlanDraft, ChartPlanDraftFields, ChartPlanInstrument, ChartPlanSizeRequest } from "@/types/chartPlanDraft";
+import { planError, type Plan } from "./api";
+import { reviseStockPlan, stockPlanFields } from "./stockPlanRevision";
 import { PLANS_KEY } from "./planKeys";
 
 function initialFields({ conid, symbol }: ChartPlanInstrument): ChartPlanDraftFields {
@@ -36,22 +38,29 @@ export function validDraftPrice(value: string) {
   return /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim());
 }
 
-export function useChartPlanDraft(instrument: ChartPlanInstrument, initialDraft?: ChartPlanDraft) {
+export function useChartPlanDraft(instrument: ChartPlanInstrument, initialDraft?: ChartPlanDraft, existingPlan?: Plan, onRevised?: () => void) {
   const client = useQueryClient();
   const [id] = useState(() => initialDraft?.id ?? crypto.randomUUID());
   const [revision, setRevision] = useState(initialDraft?.revision ?? null);
-  const [fields, setFields] = useState(() => initialDraft?.fields ?? initialFields(instrument));
+  const [fields, setFields] = useState(() => existingPlan ? stockPlanFields(existingPlan, instrument) : initialDraft?.fields ?? initialFields(instrument));
   const [reason, setReason] = useState(initialDraft?.reason ?? null);
   const sizing = useDraftSizing(fields);
   const save = useMutation({
-    mutationFn: () => chartPlanDrafts.save(id, { basedOn: revision, fields }),
-    onSuccess: (result) => {
+    mutationFn: async () => {
+      if (!existingPlan) return chartPlanDrafts.save(id, { basedOn: revision, fields });
+      try { return { status: "verified" as const, plan: await reviseStockPlan(existingPlan, fields) }; }
+      catch (error) { throw new Error(planError(error)); }
+    },
+    onSuccess: async (result) => {
       if (result.status === "working") {
         setRevision(result.draft.revision);
         setReason(result.reason);
       }
       void client.invalidateQueries({ queryKey: CHART_PLAN_DRAFTS_KEY });
-      if (result.status === "verified") void client.invalidateQueries({ queryKey: PLANS_KEY });
+      if (result.status === "verified") {
+        await client.invalidateQueries({ queryKey: PLANS_KEY });
+        if (existingPlan) onRevised?.();
+      }
     },
   });
 

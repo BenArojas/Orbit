@@ -51,12 +51,13 @@ test("trusted UI holds, revision invalidation, immediate exits and offline shell
     return route.abort();
   });
   await page.goto(baseURL);
-  await expect(page.getByRole("heading", { name: "What’s your idea?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Ideas", exact: true })).toBeVisible();
   expect(scripts.some((url) => /LegacyModule-|Plans-|Live-|Review-|Settings-/.test(url))).toBe(false);
   await expect(page.locator(".plan-agent-shell")).toHaveAttribute("data-theme", "light");
   expect(settingsReads).toBe(3);
   await page.goto(`${baseURL}/foundation-test`);
   await expect(page.getByRole("heading", { name: "Test action workspace" })).toBeVisible();
+  await page.getByRole("button", { name: "Open Orbit Agent" }).click();
   await page.clock.install();
   await page.clock.pauseAt(new Date());
   let count = 0;
@@ -139,8 +140,8 @@ test("trusted UI holds, revision invalidation, immediate exits and offline shell
   await expect(page.getByRole("combobox", { name: "Find a command" })).toBeFocused();
   await page.keyboard.type("Review");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "Learn from the trade." })).toBeVisible();
-  await expect(page.getByLabel("Orbit Agent")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Review", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open Orbit Agent" })).toHaveAttribute("aria-expanded", "false");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const paperConnection = page.getByRole("region", { name: "Paper broker connection" });
   await expect(paperConnection.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
@@ -164,7 +165,7 @@ test("trusted UI holds, revision invalidation, immediate exits and offline shell
     await page.screenshot({ path: `/private/tmp/orbit-phase3-${theme.startsWith("Concrete") ? "light" : "dark"}.png` });
   }
   await page.getByRole("button", { name: "Ideas", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "What’s your idea?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Ideas", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Live", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Manage with a plan." })).toBeVisible();
   expect(errors).toEqual([]);

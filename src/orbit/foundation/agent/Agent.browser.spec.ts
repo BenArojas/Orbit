@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, resolve } from "node:path";
@@ -77,15 +77,24 @@ test("agent setup, screenshot drafts, order refusal, and quota fallback", async 
       })),
     } });
     if (path === "/agent/thesis/accept") return route.fulfill({ json: { items: drafts } });
-    if (path === "/engine/plans") return route.fulfill({ json: { items: [] } });
+    if (path === "/market/conid/IREN") return route.fulfill({ json: { conid: 7, symbol: "IREN" } });
+    if (path === "/engine/plans" || path === "/engine/chart-drafts") return route.fulfill({ json: { items: [] } });
     return route.fulfill({ status: 503, json: { detail: "Fixture unavailable" } });
   });
   await page.goto(baseURL);
+  const launcher = page.getByRole("button", { name: "Open Orbit Agent" });
+  await expect(launcher).toHaveAttribute("aria-expanded", "false");
+  const workspaceWidth = await page.locator("#workspace").evaluate((node) => node.clientWidth);
+  await launcher.click();
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+  await expect.poll(() => page.locator("#workspace").evaluate((node) => node.clientWidth)).toBeLessThan(workspaceWidth);
+  await page.getByRole("button", { name: "Close Orbit Agent" }).click();
+  await expect(launcher).toBeFocused();
+  await expect.poll(() => page.locator("#workspace").evaluate((node) => node.clientWidth)).toBe(workspaceWidth);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("form", { name: "OpenAI API key" }).locator("input").fill("sk-fixture-browser");
   await page.getByRole("button", { name: "Save key" }).click();
-  await expect(page.getByText("Agent ready")).toBeVisible();
+  await expect(page.getByText(/Active: OpenAI/)).toBeVisible();
   const sharing = page.getByLabel("Share positions with the model");
   await expect(sharing).toHaveAttribute("aria-pressed", "false");
   await sharing.click();
@@ -97,7 +106,7 @@ test("agent setup, screenshot drafts, order refusal, and quota fallback", async 
   await expect(page.getByText(/Screenshots off · Market quote tool off/)).toBeVisible();
   await page.getByRole("form", { name: "OpenRouter API key" }).locator("input").fill("sk-or-fixture-browser");
   await page.getByRole("button", { name: "Save key" }).click();
-  await expect(page.getByText("Agent ready")).toBeVisible();
+  await expect(page.getByText(/Active: OpenRouter/)).toBeVisible();
   await page.getByLabel("Agent provider").selectOption("openai");
   await page.getByRole("button", { name: "Save provider and model" }).click();
   await expect(page.getByRole("form", { name: "OpenAI API key" }).getByRole("button", { name: "Replace key" })).toBeVisible();
@@ -106,6 +115,7 @@ test("agent setup, screenshot drafts, order refusal, and quota fallback", async 
   await page.getByRole("button", { name: "Review", exact: true }).click();
   await expect(page.getByText("Level 0. No trade history or statistics are sent.")).toBeVisible();
 
+  await launcher.click();
   const dock = page.getByRole("complementary", { name: "Orbit Agent" });
   await dock.getByLabel("Message the agent").fill("just place it");
   await dock.getByRole("button", { name: "Send", exact: true }).click();
@@ -113,12 +123,13 @@ test("agent setup, screenshot drafts, order refusal, and quota fallback", async 
   await dock.getByLabel("Message the agent").fill("Explain the setup");
   await dock.getByRole("button", { name: "Send", exact: true }).click();
   await expect(dock.getByText(/You can still use Plans, Live, and alerts/)).toBeVisible();
-  await page.getByRole("button", { name: "Ideas", exact: true }).click();
+  await checkDockNavigation(page);
   await page.getByRole("button", { name: "Thesis", exact: true }).click();
   await page.getByLabel("Idea notes").fill("IREN reported yesterday, up 15% premarket, risk $500");
   await page.getByRole("button", { name: "Use ticker and risk from notes" }).click();
   await expect(page.locator("#thesis-stock")).toHaveValue("IREN");
   await expect(page.getByLabel("Risk per alternative ($)")).toHaveValue("500");
+  await page.getByText("Attach chart screenshot", { exact: true }).click();
   await page.locator("#chart-screenshot").setInputFiles({
     name: "chart.png", mimeType: "image/png",
     buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4S8AAAAASUVORK5CYII=", "base64"),
@@ -132,9 +143,40 @@ test("agent setup, screenshot drafts, order refusal, and quota fallback", async 
   await page.getByRole("button", { name: "Save available drafts" }).click();
   await expect(page.getByText(/Saved 3 drafts. Nothing was sent to IBKR/)).toBeVisible();
   await page.getByRole("link", { name: "Open Plans" }).click();
-  await expect(page.getByRole("heading", { name: "A plan before a trade." })).toBeVisible();
-  await page.getByRole("button", { name: "New plan" }).click();
-  await expect(page.getByRole("heading", { name: "Draft a plan" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Plans", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /^Plan a stock/ }).click();
+  await expect(page.getByRole("heading", { name: "New plan", exact: true })).toBeVisible();
   expect(images).toBe(1);
   expect(orderActions).toBe(0);
 });
+
+
+async function checkDockNavigation(page: Page) {
+  const dock = page.getByRole("complementary", { name: "Orbit Agent" });
+  await dock.getByRole("button", { name: "Pin Orbit Agent" }).click();
+  await dock.getByLabel("Message the agent").fill("A saved draft");
+  await page.getByRole("button", { name: "Ideas", exact: true }).click();
+  await expect(dock.getByRole("button", { name: "Pin Orbit Agent" })).toHaveAttribute("aria-pressed", "true");
+  await expect(dock.getByText(/Blocked order action/)).toBeVisible();
+  await expect(dock.getByText(/You can still use Plans, Live, and alerts/)).toBeVisible();
+  await expect(dock.getByLabel("Message the agent")).toHaveValue("A saved draft");
+  await page.getByRole("combobox", { name: /^(Search ticker|Change symbol)$/ }).fill("IREN");
+  await page.getByRole("combobox", { name: /^(Search ticker|Change symbol)$/ }).press("Enter");
+  await expect(dock.getByText("Viewing IREN")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "IREN", exact: true, level: 1 })).toBeVisible();
+  const views = page.getByRole("navigation", { name: "Stock views" });
+  await expect(views.getByRole("button", { name: "Chart", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(views.getByRole("button", { name: "Back to ideas" })).toHaveCount(0);
+  await dock.getByRole("button", { name: "Insert IREN" }).click();
+  await expect(dock.getByLabel("Message the agent")).toHaveValue("A saved draft IREN");
+  await page.setViewportSize({ width: 960, height: 900 });
+  const overlay = page.getByRole("dialog", { name: "Orbit Agent" });
+  await expect(overlay).toBeVisible();
+  await expect(overlay.getByText(/Blocked order action/)).toBeVisible();
+  await expect(page.locator(".foundation-body")).toHaveAttribute("data-agent-docked", "false");
+  await page.keyboard.press("Escape");
+  await expect(overlay).toBeHidden();
+  await expect(page.getByRole("button", { name: "Open Orbit Agent" })).toBeFocused();
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.getByRole("button", { name: "Back to ideas", exact: true }).click();
+}

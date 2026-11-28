@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { Textarea } from "@ui-sdk/react/textarea";
+import { Paperclip } from "lucide-react";
+import { Picker } from "../components/Picker";
 import { Link } from "react-router-dom";
 import type { ThesisProposal } from "@/types/agent";
 import { useAgentRuntime } from "./useAgentRuntime";
@@ -26,7 +29,7 @@ function ScreenshotInput({ symbol, inspect }: { symbol: string; inspect: ThesisA
     <input id="chart-screenshot" type="file" accept="image/png,image/jpeg" disabled={inspect.isPending}
       onChange={(event) => select(event.target.files?.[0] ?? null)} />
     {file && <small>Selected: {file.name}</small>}
-    <p>Drop a PNG or JPEG under 3 MB, or choose a file. Only “Send and check” sends it to {provider}.</p>
+    <p>PNG or JPEG under 3 MB. “Send and check” sends it to {provider}.</p>
     <button type="button" disabled={!file || !canInspect || !isStockSymbol(symbol) || inspect.isPending}
       onClick={(event) => {
         if (file && status && event.nativeEvent.isTrusted) inspect.mutate({ symbol, file, connection: status.settings.connection });
@@ -62,7 +65,7 @@ function ProposalReview({ proposal, accept }: { proposal: ThesisProposal; accept
   </section>;
 }
 
-export function ThesisPanel({ notes }: { notes: string }) {
+export function ThesisPanel({ notes, onNotesChange }: { notes: string; onNotesChange: (notes: string) => void }) {
   const [symbol, setSymbol] = useState("");
   const [risk, setRisk] = useState("");
   const [horizon, setHorizon] = useState<"intraday" | "swing">("intraday");
@@ -70,36 +73,58 @@ export function ThesisPanel({ notes }: { notes: string }) {
   const busy = propose.isPending || accept.isPending || inspect.isPending;
   const suggested = thesisFields(notes);
   function clearProposal() { propose.reset(); accept.reset(); }
-  return <div className="agent-thesis">
-    {(suggested.symbol || suggested.risk) && <button type="button" disabled={busy} onClick={() => {
-      if (suggested.symbol) setSymbol(suggested.symbol);
-      if (suggested.risk) setRisk(suggested.risk);
-      inspect.reset();
-      clearProposal();
-    }}>Use ticker and risk from notes</button>}
-    <label htmlFor="thesis-stock">Stock ticker</label>
-    <input id="thesis-stock" value={symbol} disabled={busy} maxLength={10}
-      onChange={(event) => { setSymbol(event.target.value.toUpperCase()); inspect.reset(); clearProposal(); }} />
-    <ScreenshotInput symbol={symbol} inspect={inspect} />
-    <form onSubmit={(event) => {
-      event.preventDefault();
-      if (busy || !event.nativeEvent.isTrusted) return;
-      accept.reset();
-      propose.mutate({ symbol, risk_budget: risk, horizon });
-    }}>
-      <label htmlFor="thesis-horizon">How long do you want to hold?</label>
-      <select id="thesis-horizon" value={horizon} disabled={busy}
-        onChange={(event) => { setHorizon(event.target.value === "swing" ? "swing" : "intraday"); clearProposal(); }}>
-        <option value="intraday">Just today</option><option value="swing">Several sessions</option>
-      </select>
-      <label htmlFor="thesis-risk">Risk per alternative ($)</label>
-      <input id="thesis-risk" type="number" required min="0.01" step="0.01" value={risk} disabled={busy}
-        onChange={(event) => { setRisk(event.target.value); clearProposal(); }} />
-      <button type="submit" disabled={busy || !isStockSymbol(symbol) || !risk}>
-        {propose.isPending ? "Building…" : "Build three alternatives"}
-      </button>
-    </form>
+  return <section className="foundation-card thesis-card agent-thesis" aria-label="Thesis">
+    <header className="thesis-heading"><h2>Start from a thesis</h2><small>Notes stay on this device while Orbit is open.</small></header>
+    <div className="thesis-grid">
+      <div className="thesis-panel">
+        <label htmlFor="idea-notes">Idea notes</label>
+        <Textarea id="idea-notes" aria-label="Idea notes" value={notes} onValueChange={onNotesChange}
+          placeholder="What caught your attention? What would change your mind?" rows={4} />
+        <details className="plan-disclosure thesis-attachment">
+          <summary><Paperclip aria-hidden="true" size={15} />Attach chart screenshot</summary>
+          <ScreenshotInput symbol={symbol} inspect={inspect} />
+        </details>
+      </div>
+      <ThesisSetup symbol={symbol} risk={risk} horizon={horizon} busy={busy} propose={propose} accept={accept}
+        onSymbol={(value) => { setSymbol(value.toUpperCase()); inspect.reset(); clearProposal(); }}
+        onRisk={(value) => { setRisk(value); clearProposal(); }}
+        onHorizon={(value) => { setHorizon(value); clearProposal(); }}
+        useNotes={suggested.symbol || suggested.risk ? () => {
+          if (suggested.symbol) setSymbol(suggested.symbol);
+          if (suggested.risk) setRisk(suggested.risk);
+          inspect.reset(); clearProposal();
+        } : undefined} />
+    </div>
     {propose.error && <p role="alert">{propose.error.message}</p>}
     {propose.data && <ProposalReview proposal={propose.data} accept={accept} />}
-  </div>;
+  </section>;
+}
+
+function ThesisSetup({ symbol, risk, horizon, busy, propose, accept, onSymbol, onRisk, onHorizon, useNotes }: {
+  symbol: string; risk: string; horizon: "intraday" | "swing"; busy: boolean;
+  propose: ThesisActions["propose"]; accept: ThesisActions["accept"];
+  onSymbol: (value: string) => void; onRisk: (value: string) => void;
+  onHorizon: (value: "intraday" | "swing") => void; useNotes?: () => void;
+}) {
+  return <form className="thesis-panel" onSubmit={(event) => {
+    event.preventDefault();
+    if (busy || !event.nativeEvent.isTrusted) return;
+    accept.reset(); propose.mutate({ symbol, risk_budget: risk, horizon });
+  }}>
+    <h3>Draft setup</h3>
+    <div className="thesis-fields">
+      <label htmlFor="thesis-stock">Stock ticker<input id="thesis-stock" value={symbol} disabled={busy}
+        maxLength={10} onChange={(event) => onSymbol(event.target.value)} /></label>
+      <Picker label="How long do you want to hold?" value={horizon} disabled={busy} onChange={onHorizon}
+        groups={[{ items: [{ value: "intraday", label: "Just today" }, { value: "swing", label: "Several sessions" }] }]} />
+      <label htmlFor="thesis-risk">Risk per alternative ($)<input id="thesis-risk" type="number" required min="0.01"
+        step="0.01" value={risk} disabled={busy} onChange={(event) => onRisk(event.target.value)} /></label>
+    </div>
+    <div className="thesis-submit">
+      {useNotes && <button type="button" disabled={busy} onClick={useNotes}>Use ticker and risk from notes</button>}
+      <button className="ideas-primary" type="submit" disabled={busy || !isStockSymbol(symbol) || !risk}>
+        {propose.isPending ? "Building…" : "Build three alternatives"}
+      </button>
+    </div>
+  </form>;
 }

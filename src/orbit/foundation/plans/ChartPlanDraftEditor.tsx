@@ -2,6 +2,8 @@ import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Plus, X } from "lucide-react";
 import type { ChartPlanDraft, ChartPlanDraftFields, ChartPlanInstrument } from "@/types/chartPlanDraft";
+import { Picker } from "../components/Picker";
+import type { Plan } from "./api";
 import { playbookNames } from "../ideas/api";
 import { useChartPlanDraft, validDraftPrice } from "./useChartPlanDraft";
 
@@ -41,17 +43,11 @@ function DraftOptions({ fields, update }: {
   return <details className="chart-draft-options">
     <summary>Plan options</summary>
     <div className="chart-draft-fields">
-      <label className="chart-draft-field"><span>Trade horizon</span>
-        <select value={fields.horizon} onChange={(event) => update({ horizon: event.target.value as ChartPlanDraftFields["horizon"] })}>
-          <option value="swing">Swing · can hold overnight</option><option value="intraday">Intraday · same session</option>
-        </select>
-      </label>
-      <label className="chart-draft-field"><span>Playbook <small>Setup to track in Review</small></span>
-        <select value={fields.playbook ?? ""} onChange={(event) => update({ playbook: (event.target.value || null) as ChartPlanDraftFields["playbook"] })}>
-          <option value="">No playbook</option>
-          {Object.entries(playbookNames).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-        </select>
-      </label>
+      <Picker label="Trade horizon" value={fields.horizon} onChange={(horizon) => update({ horizon })}
+        groups={[{ items: [{ value: "swing", label: "Swing" }, { value: "intraday", label: "Intraday" }] }]} />
+      <Picker label="Playbook" value={fields.playbook ?? ""} onChange={(playbook) => update({ playbook: playbook || null })}
+        groups={[{ items: [{ value: "", label: "No playbook" }, ...Object.entries(playbookNames).map(([value, label]) =>
+          ({ value: value as keyof typeof playbookNames, label }))] }]} />
       <PriceField label="Breakout trigger" value={fields.trigger} update={(trigger) => update({ trigger })} />
       <label className="chart-draft-field"><span>Entry expiry <small>Local time</small></span>
         <input type="datetime-local" value={localDateTime(fields.entryExpiresAt)} onChange={(event) =>
@@ -59,7 +55,8 @@ function DraftOptions({ fields, update }: {
       </label>
     </div>
     <label className="chart-draft-watch"><input type="checkbox" checked={fields.watching}
-      onChange={(event) => update({ watching: event.target.checked })} /> Watch price only</label>
+      onChange={(event) => update({ watching: event.target.checked })} /> Watch plan</label>
+    {fields.watching && <p>Checks prices while Plans is open.</p>}
   </details>;
 }
 
@@ -111,20 +108,25 @@ function DraftSizing({ sizing }: { sizing: ReturnType<typeof useChartPlanDraft>[
   </div>;
 }
 
-export function ChartPlanDraftEditor({ instrument, initialDraft, close }: {
+export function ChartPlanDraftEditor({ instrument, initialDraft, existingPlan, close, onSaved }: {
   instrument: ChartPlanInstrument;
   initialDraft?: ChartPlanDraft;
+  existingPlan?: Plan;
   close: () => void;
+  onSaved?: () => void;
 }) {
-  const { fields, update, save, sizing, reason } = useChartPlanDraft(instrument, initialDraft);
+  const { fields, update, save, sizing, reason } = useChartPlanDraft(instrument, initialDraft, existingPlan, onSaved);
   const verified = save.data?.status === "verified";
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!verified && !save.isPending) save.mutate();
+    if (verified || save.isPending) return;
+    save.mutate(undefined, { onSuccess: (result) => {
+      if (!existingPlan && result.status === "verified") onSaved?.();
+    } });
   }
 
   return <form className="chart-draft-editor" aria-label="Draft a stock plan" onSubmit={submit} data-agent-hidden="">
-    <header><h2>Draft a plan</h2><p>{instrument.symbol}{instrument.name ? ` · ${instrument.name}` : ""}</p></header>
+    <header><h2>{existingPlan ? "Edit plan" : "Draft a plan"}</h2><p>{instrument.symbol}{instrument.name ? ` · ${instrument.name}` : ""}</p></header>
     <fieldset disabled={save.isPending || verified}>
       <DraftPrices fields={fields} update={update} />
       <DraftSizing sizing={sizing} />
@@ -136,7 +138,7 @@ export function ChartPlanDraftEditor({ instrument, initialDraft, close }: {
     <footer>
       <Button type="button" disabled={save.isPending} onClick={close}>Close</Button>
       <Button className="chart-draft-save" type="submit" disabled={save.isPending || verified}>
-        {save.isPending ? "Saving…" : "Save draft"}
+        {save.isPending ? "Saving…" : existingPlan ? "Save changes" : "Save draft"}
       </Button>
     </footer>
   </form>;

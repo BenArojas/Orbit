@@ -2,11 +2,12 @@ import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
 import { Button } from "@ui-sdk/react/button";
-import { Textarea } from "@ui-sdk/react/textarea";
-import { parallaxApi } from "@/modules/parallax/api";
+import { TickerSearch } from "../components/TickerSearch";
+import { useAgentWorkspaceTicker } from "../agent/useAgentWorkspaceTicker";
 import { Leaders } from "../ideas/Leaders";
 import { useIdeasMarket } from "../ideas/useIdeasMarket";
 import { MarketStrip } from "../ideas/MarketStrip";
+import { StockWorkspaceHeader, type StockView } from "../ideas/StockWorkspaceHeader";
 import { Setups } from "../ideas/Setups";
 import { CandidateLists } from "../ideas/CandidateLists";
 import { Alerts } from "../ideas/Alerts";
@@ -25,38 +26,24 @@ export default function Ideas() {
   const { notes, setNotes } = useNotes();
   const [tab, setTab] = useState<typeof tabs[number]>("Setups");
   const [selected, setSelected] = useState<Candidate | null>(null);
-  const [mode, setMode] = useState("chart");
-  const market = useIdeasMarket(!selected);
-  const [symbol, setSymbol] = useState("");
-  const [searchError, setSearchError] = useState("");
-  const [searching, setSearching] = useState(false);
+  useAgentWorkspaceTicker(selected?.symbol ?? null);
+  const [mode, setMode] = useState<StockView>("chart");
+  const showMarket = !selected && tab !== "Thesis" && tab !== "Watchlists";
+  const market = useIdeasMarket(showMarket);
   const pool = useQuery({ queryKey: ["ideas", "candidates"], queryFn: ideasApi.candidates, retry: false });
   const open = (name: Candidate, compare = false) => { setSelected(name); setMode(compare ? "compare" : "chart"); };
+  const search = <TickerSearch label={selected ? "Change symbol" : "Search ticker"} candidates={pool.data?.items}
+    onSelect={(stock) => selected ? setSelected(stock) : open(stock)} />;
   return <div className="workspace-content ideas-workspace">
-    <div className="screen-heading"><h1>What’s your idea?</h1><p>Read the market, find a setup, and inspect the evidence.</p></div>
-    {!selected && <MarketStrip {...market} />}
-    <form className="ideas-row symbol-search" onSubmit={async (event) => {
-      event.preventDefault(); setSearching(true); setSearchError("");
-      try { const result = await parallaxApi.resolveConid(symbol.trim().toUpperCase(), "STK"); open({ ...result, name: result.companyName ?? null, lists: [], leader: false }); }
-      catch (error) { setSearchError(errorText(error)); } finally { setSearching(false); }
-    }}><label htmlFor="ideas-symbol">Inspect a stock</label><input id="ideas-symbol" aria-label="Stock ticker" placeholder="Ticker, e.g. NVDA" value={symbol} onChange={(e) => setSymbol(e.target.value)} required maxLength={30} />
-      <Button type="submit" disabled={searching}>{searching ? "Finding stock…" : "Open chart"}</Button></form>
-    {searchError && <p role="alert">{searchError}</p>}
-    {selected ? <><div className="ideas-row ideas-tabs"><Button onClick={() => setSelected(null)}>Back to ideas</Button><strong>{selected.symbol}</strong>
-      <Button aria-pressed={mode === "chart"} onClick={() => setMode("chart")}>Chart</Button><Button aria-pressed={mode === "compare"} onClick={() => setMode("compare")}>Compare</Button></div>
-      <Suspense fallback={<p role="status">Loading {mode}…</p>}>{mode === "chart" ? <ChartPlanWorkspace key={selected.conid} instrument={selected} chart={(draftPanel) => <IdeasChart name={selected} draftPanel={draftPanel} />} /> : <Compare name={selected} candidates={pool.data?.items ?? []} onSelect={setSelected} />}</Suspense></>
+    {selected ? <StockWorkspaceHeader stock={selected} view={mode} onView={setMode} onBack={() => setSelected(null)} search={search} />
+      : <><header className="ideas-heading"><h1>Ideas</h1>{search}</header>{showMarket && <MarketStrip {...market} />}</>}
+    {selected ? <Suspense fallback={<p role="status">Loading {mode}…</p>}>{mode === "chart" ? <ChartPlanWorkspace key={selected.conid} instrument={selected} chart={(draftPanel, draftAction) => <IdeasChart name={selected} draftPanel={draftPanel} draftAction={draftAction} />} /> : <Compare name={selected} candidates={pool.data?.items ?? []} onSelect={setSelected} />}</Suspense>
       : <><nav className="ideas-tabs" aria-label="Ideas views">{tabs.map((name) => <Button key={name} aria-current={tab === name ? "page" : undefined} onClick={() => setTab(name)}>{name}</Button>)}</nav>
       {(["Setups", "Leaders", "Watchlists"] as string[]).includes(tab) && !pool.data && <p role="status">{pool.error ? errorText(pool.error) : "Loading candidate pool…"} {pool.error && <Button onClick={() => void pool.refetch()}>Retry candidate pool</Button>}</p>}
       {tab === "Setups" && pool.data && <Setups pool={pool.data} open={open} market={market} />}
       {tab === "Leaders" && pool.data && <Leaders pool={pool.data} open={open} onOpenWatchlists={() => setTab("Watchlists")} brokerConnected={market.connection === "connected"} />}
       {tab === "Watchlists" && pool.data && <CandidateLists pool={pool.data} open={open} />}
       {tab === "Alerts" && <Alerts open={open} />}{tab === "Playbooks" && <Playbooks />}
-      {tab === "Thesis" && <section className="foundation-card thesis-card"><h2>Start from a thesis</h2>
-        <label htmlFor="idea-notes">Idea notes</label>
-        <Textarea id="idea-notes" aria-label="Idea notes" value={notes} onValueChange={setNotes}
-          placeholder="What caught your attention? What would change your mind?" rows={6} />
-        <p>Notes stay on this device while Orbit is open. Use the ticker and risk fields to turn the thesis into draft alternatives.</p>
-        <ThesisPanel notes={notes} />
-      </section>}</>}
+      {tab === "Thesis" && <ThesisPanel notes={notes} onNotesChange={setNotes} /> }</>}
   </div>;
 }

@@ -20,3 +20,13 @@ export type ReviewSnapshot = {
   trades: TradeStory[]; playbooks: MemoryStat[]; unmatched: UnmatchedActivity[];
   memory: MemoryStat[] | null; last_reconciled_at: string | null;
 };
+
+export type ReviewExecution = Extract<UnmatchedActivity, { kind: "execution" }>;
+export type ReviewPositionChange = Extract<UnmatchedActivity, { kind: "position_change" }>;
+export type ReviewActivityGroup = {
+  conid: number;
+  symbol: string | null;
+  fills: ReviewExecution[];
+  changes: ReviewPositionChange[];
+};
+export type ReviewActivitySession = { date: string; label: string; groups: ReviewActivityGroup[] };

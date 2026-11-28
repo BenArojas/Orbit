@@ -72,7 +72,7 @@ test("Review preserves stories, results and unmatched activity after process res
     catch { return false; }
   }).toBe(true);
   await review();
-  await expect(page.getByText("No recorded Orbit trades yet.")).toBeVisible();
+  await expect(page.getByText(/No Orbit trade stories yet/)).toBeVisible();
   await control("review/baseline");
   await control("review/pending");
   await control("review/replay");
@@ -97,15 +97,24 @@ test("Review preserves stories, results and unmatched activity after process res
 });
 
 async function verifyJournal(page: import("@playwright/test").Page) {
-  const story = page.getByRole("article").filter({ hasText: "NVDA · Stock" });
+  const story = page.getByRole("article", { name: "NVDA · Stock", exact: true });
   await expect(story).toContainText("$2.00");
-  await story.getByText("Trade timeline").click();
+  await story.getByRole("button", { name: /Trade timeline/ }).click();
   await expect(story.getByText("Buy fill")).toHaveCount(1);
   await expect(story.getByText("Sell fill")).toHaveCount(1);
   await expect(story.getByText("Stop tightened")).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: "0.3700 R" })).toContainText("50%");
-  await expect(page.getByText("NVDA: Unmatched fill")).toHaveCount(1);
-  await expect(page.getByText("OTHER: Unexplained position change")).toHaveCount(1);
+  const broker = page.getByRole("region", { name: "Broker activity" });
+  const fills = broker.getByRole("button", { name: /NVDA.*1 fill/ });
+  const table = broker.getByRole("table", { name: "NVDA fills" });
+  await expect(table).toBeHidden();
+  await fills.press("Enter");
+  await expect(fills).toHaveAttribute("aria-expanded", "true");
+  await expect(table).toBeVisible();
+  await fills.press("Space");
+  await expect(table).toBeHidden();
+  await broker.getByRole("button", { name: /OTHER.*1 change/ }).click();
+  await expect(broker.getByText("Unexplained position change")).toBeVisible();
   const payload = await page.getByRole("region", { name: "Exact memory payload" }).innerText();
   expect(JSON.parse(payload)).toEqual({ closed_trade_statistics: [
     { playbook: "bo", trades: 2, wins: 1, win_rate: "0.5000", average_r: "0.3700" },
@@ -113,6 +122,11 @@ async function verifyJournal(page: import("@playwright/test").Page) {
 }
 
 async function verifyLayout(page: import("@playwright/test").Page) {
+  const reveal = page.locator(".review-reveal").first();
+  await expect(reveal).toHaveCSS("transition-property", /grid-template-rows/);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(reveal).toHaveCSS("transition-property", "none");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   for (const theme of ["light", "dark"]) {
     if (theme === "dark") await page.getByRole("button", { name: "Toggle theme" }).click();
     await expect(page.locator(".plan-agent-shell")).toHaveAttribute("data-theme", theme);

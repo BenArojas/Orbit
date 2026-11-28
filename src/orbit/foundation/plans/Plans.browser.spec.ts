@@ -85,18 +85,20 @@ test("Plans covers drafting, shared risk, trusted hold submission, recovery, gua
   }
 
   await page.goto(`${baseURL}/plans`);
-  await page.getByRole("button", { name: "New plan", exact: true }).click();
-  await page.getByLabel("Plan stock ticker", { exact: true }).fill("NVDA");
-  await page.getByRole("button", { name: "Resolve stock", exact: true }).click();
-  await expect(page.getByLabel("Contract ID", { exact: true })).toHaveValue("1");
-  await page.getByLabel("Entry limit", { exact: true }).fill("18.90");
-  await page.getByLabel("Breakout trigger (optional)", { exact: true }).fill("18.85");
-  await page.getByLabel("Protective stop", { exact: true }).fill("18.05");
-  await page.getByLabel("Plan targets", { exact: true }).fill("19.85,20.85");
-  await expect(page.getByText("Planned risk $499.80", { exact: true })).toBeVisible();
-  await expect(page.getByText("588 shares / contracts", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Review draft", exact: true }).click();
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await page.getByRole("button", { name: /^Plan a stock/ }).click();
+  await page.getByRole("combobox", { name: "Search ticker", exact: true }).fill("NVDA");
+  await page.getByRole("combobox", { name: "Search ticker", exact: true }).press("Enter");
+  const stockEditor = page.getByRole("form", { name: "Draft a stock plan" });
+  await stockEditor.getByLabel("Entry limit ($)", { exact: true }).fill("18.90");
+  await stockEditor.getByLabel("Protective stop ($)", { exact: true }).fill("18.05");
+  await stockEditor.getByRole("button", { name: "Add second target" }).click();
+  await stockEditor.getByLabel("Target 1 ($)", { exact: true }).fill("19.85");
+  await stockEditor.getByLabel("Target 2 ($)", { exact: true }).fill("20.85");
+  await stockEditor.getByText("Plan options", { exact: true }).click();
+  await stockEditor.getByLabel("Breakout trigger", { exact: true }).fill("18.85");
+  await expect(stockEditor.getByText("$499.80", { exact: true })).toBeVisible();
+  await expect(stockEditor.getByText("588 shares", { exact: true })).toBeVisible();
+  await stockEditor.getByRole("button", { name: "Save draft", exact: true }).click();
   await expect(page.getByRole("button", { name: "Check preflight before placing", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Watch it", exact: true }).click();
   await expect(page.getByRole("region", { name: "Plans you're watching", exact: true }).getByRole("article")).toHaveCount(1);
@@ -120,11 +122,9 @@ test("Plans covers drafting, shared risk, trusted hold submission, recovery, gua
   await expect(page.getByRole("region", { name: "Paper order status" })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Edit plan", exact: true }).click();
-  await page.getByLabel("Risk budget", { exact: true }).fill("250");
-  await expect(page.locator(".plan-editor").getByText("294 shares / contracts", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Review draft", exact: true }).click();
-  await expect(page.locator(".plan-review")).toContainText('"500" → "250"');
-  await page.getByRole("button", { name: "Accept revision", exact: true }).click();
+  await page.getByLabel("Risk budget ($)", { exact: true }).fill("250");
+  await expect(stockEditor.getByText("294 shares", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
   await expect(page.getByText(/Revision 3/)).toBeVisible();
   await expect(page.getByRole("region", { name: "Preflight console" })).toHaveCount(0);
   const saved = (await (await request.get(`${apiURL}/engine/plans`, { headers })).json()).items[0];
@@ -133,9 +133,8 @@ test("Plans covers drafting, shared risk, trusted hold submission, recovery, gua
   const stale = await request.post(`${apiURL}/engine/plans/${saved.id}/revisions`, { headers, data: { based_on: 1, accept: true, draft: saved.draft } });
   expect(stale.status()).toBe(409);
   await page.getByRole("button", { name: "Edit plan", exact: true }).click();
-  await page.getByLabel("Entry limit", { exact: true }).fill("18.86");
-  await page.getByRole("button", { name: "Review draft", exact: true }).click();
-  await page.getByRole("button", { name: "Accept revision", exact: true }).click();
+  await page.getByLabel("Entry limit ($)", { exact: true }).fill("18.86");
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
   await page.getByRole("button", { name: "Check preflight", exact: true }).click();
   await expect(page.getByText("Price is above your entry limit. Do not chase.", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Blocked by guardrails", exact: true })).toBeDisabled();
@@ -145,43 +144,40 @@ test("Plans covers drafting, shared risk, trusted hold submission, recovery, gua
   await expect(page.getByRole("alert")).toHaveText("Gateway unavailable; nothing was sent.");
   await expect(page.getByRole("region", { name: "Preflight console" })).toHaveCount(0);
   await page.getByRole("button", { name: "Edit plan", exact: true }).click();
-  await page.getByLabel("Risk budget", { exact: true }).fill("300");
-  await page.getByRole("button", { name: "Review draft", exact: true }).click();
+  await page.getByLabel("Risk budget ($)", { exact: true }).fill("300");
   failSave = true;
-  await page.getByRole("button", { name: "Accept revision", exact: true }).click();
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Draft was not saved." })).toBeVisible();
-  await expect(page.getByLabel("Risk budget", { exact: true })).toHaveValue("300");
+  await expect(page.getByLabel("Risk budget ($)", { exact: true })).toHaveValue("300");
   const unchanged = await (await request.get(`${apiURL}/engine/plans/${saved.id}`, { headers })).json();
   expect(unchanged.revision).toBe(4);
   expect(unchanged.draft.risk_budget).toBe("250");
-  await page.getByRole("button", { name: "Close editor", exact: true }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
   failSave = false; failPreview = false;
 
   // Add intraday stock + long single-leg call option, resize all 3 together via shared risk.
   await request.post(`${apiURL}/engine/plans`, { headers, data: { ...unchanged.draft, horizon: "intraday", entry: "18.90", watching: false } });
   await page.getByRole("button", { name: "New plan", exact: true }).click();
-  await page.getByLabel("Instrument", { exact: true }).selectOption("option");
+  await page.getByRole("button", { name: "Plan an option", exact: true }).click();
   await page.getByLabel("Option underlying ticker", { exact: true }).fill("NVDA");
-  await page.getByRole("button", { name: "Load option expirations", exact: true }).click();
+  await page.getByRole("button", { name: "Find expiries", exact: true }).click();
   await expect(page.getByLabel("Option expiry", { exact: true })).toBeEnabled();
   await page.getByLabel("Option expiry", { exact: true }).selectOption("20261218");
   await expect(page.getByLabel("Option strike", { exact: true })).toBeEnabled();
   await page.getByLabel("Option strike", { exact: true }).selectOption("20");
-  await page.getByRole("button", { name: "Use this call", exact: true }).click();
-  await expect(page.getByLabel("Contract ID", { exact: true })).toHaveValue("2");
+  await expect(page.getByText(/NVDA · 2026-12-18 · \$20 call/)).toBeVisible();
   await page.getByLabel("Option premium limit", { exact: true }).fill("2.50");
   await page.getByLabel("Risk budget", { exact: true }).fill("250");
-  await expect(page.locator(".plan-editor").getByText("1 shares / contracts", { exact: true })).toBeVisible();
+  const optionEditor = page.getByRole("form", { name: "Option plan" });
+  await expect(optionEditor.getByText(/^1 contract ·/)).toBeVisible();
   await page.getByLabel("Option right", { exact: true }).selectOption("put");
-  await expect(page.getByLabel("Contract ID", { exact: true })).toHaveValue("");
-  await expect(page.getByRole("button", { name: "Review draft", exact: true })).toBeDisabled();
-  await page.getByRole("button", { name: "Use this put", exact: true }).click();
-  await expect(page.getByLabel("Contract ID", { exact: true })).toHaveValue("3");
+  await expect(optionEditor.getByText(/NVDA · 2026-12-18 · \$20 put/)).toBeVisible();
   await page.getByLabel("Option right", { exact: true }).selectOption("call");
-  await page.getByRole("button", { name: "Use this call", exact: true }).click();
-  await page.getByRole("button", { name: "Review draft", exact: true }).click();
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
-  await page.getByRole("button", { name: "Reload plans", exact: true }).click();
+  await expect(optionEditor.getByRole("button", { name: "Save draft", exact: true })).toBeEnabled();
+  await optionEditor.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(optionEditor).toBeHidden();
+  await page.getByRole("button", { name: "Plan actions" }).click();
+  await page.getByRole("menuitem", { name: "Reload plans" }).click();
   const shared = page.getByRole("region", { name: "Shared risk sizing" });
   await shared.getByLabel("Size swing stock 1 together", { exact: true }).check();
   await shared.getByLabel("Size intraday stock 1 together", { exact: true }).check();
@@ -214,7 +210,8 @@ test("Plans covers drafting, shared risk, trusted hold submission, recovery, gua
   await stockCard.getByRole("button", { name: "Refresh order status", exact: true }).click();
   await expect(stockCard.getByRole("heading", { name: "Armed at IBKR paper account" })).toBeVisible();
   await request.put(`${apiURL}/engine/guardrails`, { headers, data: { max_risk: "300" } });
-  await page.getByRole("button", { name: "Reload plans", exact: true }).click();
+  await page.getByRole("button", { name: "Plan actions" }).click();
+  await page.getByRole("menuitem", { name: "Reload plans" }).click();
   await expect(stockCard.getByRole("heading", { name: "Canceled by guardrail" })).toBeVisible();
   await request.put(`${apiURL}/engine/guardrails`, { headers, data: { max_risk: "600" } });
 
@@ -240,6 +237,7 @@ test("Plans covers drafting, shared risk, trusted hold submission, recovery, gua
         [...document.querySelectorAll("main, .workspace-content, .foundation-card")].every((el) => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
     }
   }
-  expect(mutations.every((path) => /^\/engine\/(size|risk-preview|risk-revisions|guardrails\/check-armed|plans(?:\/[^/]+\/(?:preview|revisions|submit|cancel-entry))?)$/.test(path) || path === "/settings/theme_mode")).toBe(true);
+  expect(mutations.every((path) => /^\/engine\/(size|risk-preview|risk-revisions|guardrails\/check-armed|chart-drafts\/(?:size|[\da-f-]{36})|plans(?:\/[^/]+\/(?:preview|revisions|submit|cancel-entry))?)$/.test(path) || path === "/settings/theme_mode")).toBe(true);
+  expect(mutations.some((path) => /^\/engine\/chart-drafts\/[\da-f-]{36}$/.test(path))).toBe(true);
   expect(errors).toEqual([]);
 });

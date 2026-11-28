@@ -1,44 +1,145 @@
-import { useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { Button } from "@ui-sdk/react/button";
 import { Textarea } from "@ui-sdk/react/textarea";
-import { useMutation } from "@tanstack/react-query";
-import { agentApi } from "@/services/agentApi";
+import { Pin, X } from "lucide-react";
 import { useAgentRuntime } from "./agent/useAgentRuntime";
+import { useAgentDockConversation } from "./agent/useAgentDockConversation";
 import { providerDisplay } from "./agent/providerDisplay";
-import type { ProviderSelection } from "@/types/agent";
 import "./agent/agent.css";
 
-export function AgentDock() {
-  const [message, setMessage] = useState("");
-  const [showPrivacy, setShowPrivacy] = useState(false);
-  const { data } = useAgentRuntime();
-  const turn = useMutation({ mutationFn: ({ message, connection }: { message: string; connection: ProviderSelection }) =>
-    agentApi.turn(message, connection) });
+interface AgentDockProps {
+  open: boolean;
+  overlay: boolean;
+  pinned: boolean;
+  ticker: string | null;
+  onClose: () => void;
+  onTogglePin: () => void;
+  onRestoreFocus: () => void;
+}
+
+function useOverlayDialog(open: boolean, overlay: boolean, restoreFocus: () => void) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const panel = dialog.current;
+    if (!overlay || !panel) return;
+    if (open) {
+      if (!panel.open) panel.showModal();
+      return;
+    }
+    if (!panel.open) return;
+    const finish = () => { panel.close(); restoreFocus(); };
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { finish(); return; }
+    const timer = window.setTimeout(finish, 220);
+    const finishOnTransition = (event: TransitionEvent) => {
+      if (event.target === panel && event.propertyName === "transform") {
+        window.clearTimeout(timer);
+        finish();
+      }
+    };
+    panel.addEventListener("transitionend", finishOnTransition);
+    return () => { window.clearTimeout(timer); panel.removeEventListener("transitionend", finishOnTransition); };
+  }, [open, overlay, restoreFocus]);
+  return dialog;
+}
+
+function DockFrame({ open, overlay, onClose, onRestoreFocus, children }: Pick<AgentDockProps,
+  "open" | "overlay" | "onClose" | "onRestoreFocus"> & { children: ReactNode }) {
+  const dialog = useOverlayDialog(open, overlay, onRestoreFocus);
+  const sidebar = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!open || overlay) return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.getAttribute("aria-controls") === "orbit-agent-panel") {
+      sidebar.current?.querySelector<HTMLButtonElement>("[data-close-agent]")?.focus();
+    }
+  }, [open, overlay]);
+
+  function handleEscape(event: KeyboardEvent) {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    event.stopPropagation();
+    onClose();
+  }
+
+  return overlay ? <dialog id="orbit-agent-panel" ref={dialog} className="agent-overlay" aria-label="Orbit Agent" data-open={open}
+    onCancel={(event) => { event.preventDefault(); onClose(); }}
+    onClick={(event) => { if (event.target === event.currentTarget && open) onClose(); }}>
+    <div className="agent-dock" inert={!open}>{children}</div>
+  </dialog> : <div className="agent-dock-slot" data-open={open} inert={!open} aria-hidden={!open}>
+    <aside id="orbit-agent-panel" ref={sidebar} className="agent-dock" aria-label="Orbit Agent" onKeyDown={handleEscape}>
+      {children}
+    </aside>
+  </div>;
+}
+
+function DockHeading({ ticker, pinned, overlay, onClose, onTogglePin }: Omit<AgentDockProps, "open" | "onRestoreFocus">) {
+  return <header className="dock-heading">
+    <div><h2><i aria-hidden="true" />Orbit Agent</h2>{ticker && <span className="dock-context">Viewing {ticker}</span>}</div>
+    <div className="dock-actions">
+      {!overlay && <Button type="button" aria-label="Pin Orbit Agent" title={pinned ? "Unpin Orbit Agent" : "Pin Orbit Agent"}
+        aria-pressed={pinned} onClick={onTogglePin}><Pin aria-hidden="true" size={16} /></Button>}
+      <Button type="button" aria-label="Close Orbit Agent" title="Close Orbit Agent" data-close-agent="" onClick={onClose}><X aria-hidden="true" size={17} /></Button>
+    </div>
+  </header>;
+}
+
+function DockPrivacy({ expanded, onToggle, provider, positions }: {
+  expanded: boolean; onToggle: () => void; provider: string; positions: boolean;
+}) {
+  return <>
+    <Button className="dock-privacy-toggle" type="button" aria-expanded={expanded} aria-controls="agent-privacy" onClick={onToggle}>Privacy</Button>
+    <div id="agent-privacy" className="dock-privacy" hidden={!expanded}>
+      <p>Provider · {provider}</p>
+      <p>Positions {positions ? "sharing enabled" : "private"}. Messages and screenshots you send go to your selected provider.</p>
+      <p>Order controls and credentials stay outside the agent’s context.</p>
+    </div>
+  </>;
+}
+
+function DockEmpty({ connected, pending, unavailable, onOpenSettings }: {
+  connected: boolean; pending: boolean; unavailable: boolean; onOpenSettings?: () => void;
+}) {
+  if (unavailable) return <p className="dock-empty">Agent unavailable</p>;
+  if (connected) return <p className="dock-empty">What are you looking at?</p>;
+  if (pending) return <p className="dock-empty">Checking agent connection…</p>;
+  return <p className="dock-empty">Connect a provider in <Link to="/settings" onClick={onOpenSettings}>Settings</Link> to chat.</p>;
+}
+
+export function AgentDock({ open, overlay, pinned, ticker, onClose, onTogglePin, onRestoreFocus }: AgentDockProps) {
+  const { data, isPending, isError } = useAgentRuntime();
+  const [privacy, setPrivacy] = useState(false);
+  const { message, setMessage, thread, send, sending } = useAgentDockConversation();
+  const scroll = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const connected = data?.credential === "configured";
-  const provider = providerDisplay[data?.settings.connection.provider ?? "openai"].name;
-  const unavailable = !connected || turn.isError || turn.data?.status === "unavailable";
-  return <aside className="agent-dock" aria-label="Orbit Agent">
-    <div className="dock-heading"><strong><i aria-hidden="true" />Orbit Agent</strong>
-      <Button aria-expanded={showPrivacy} onClick={() => setShowPrivacy(!showPrivacy)}>Privacy</Button></div>
-    <div className="dock-reading">{unavailable ? "Agent unavailable" : "Agent ready"} <span>{connected ? provider : "No provider connected"}</span></div>
-    <div className="dock-conversation">
-      {!connected && <div className="dock-message"><strong>Your workspace is ready.</strong><p>You can use every screen without the agent. Connect an API key in Settings to use it.</p></div>}
-      {showPrivacy && <div className="dock-message"><strong>You stay in control.</strong><p>Order controls, credentials, and session secrets stay outside agent context. Messages and screenshots you explicitly send go to the selected provider.</p></div>}
-      <div role="status">{turn.data && <p className="dock-message agent-answer">{turn.data.content}</p>}
-        {turn.error && <p className="dock-message">Agent unavailable. You can still use Plans, Live, and alerts.</p>}</div>
+  const provider = connected ? providerDisplay[data.settings.connection.provider].name : "No provider connected";
+
+  useEffect(() => {
+    if (open && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+  }, [open, overlay, thread]);
+
+  return <DockFrame {...{ open, overlay, onClose, onRestoreFocus }}>
+    <DockHeading {...{ ticker, pinned, overlay, onClose, onTogglePin }} />
+    <div className="dock-conversation" ref={scroll} role="log" aria-label="Conversation" data-agent-hidden="">
+      {!thread.length && <DockEmpty connected={connected} pending={isPending} unavailable={isError || data?.credential === "unavailable"} onOpenSettings={overlay ? onClose : undefined} />}
+      <ol>{thread.map(({ id, question, reply }) => <li key={id}>
+        <p className="dock-message dock-question"><span className="sr-only">You: </span>{question}</p>
+        {reply ? <p className="dock-message agent-answer"><span className="sr-only">Orbit Agent: </span>{reply.content}</p> : <p className="dock-pending">Thinking…</p>}
+      </li>)}</ol>
     </div>
     <form className="dock-composer" data-agent-hidden="" onSubmit={(event) => {
       event.preventDefault();
-      if (!event.nativeEvent.isTrusted || !connected || !data || turn.isPending || !message.trim()) return;
-      turn.mutate({ message: message.trim(), connection: data.settings.connection });
-      setMessage("");
+      if (event.nativeEvent.isTrusted && connected) send(data.settings.connection);
     }}>
-      <label htmlFor="agent-message">Message the agent</label>
-      <Textarea id="agent-message" value={message} onValueChange={setMessage} maxLength={4000}
-        placeholder={connected ? "Ask about a market idea." : "Connect a provider in Settings."} />
-      <Button type="submit" disabled={!connected || turn.isPending || !message.trim()}>{turn.isPending ? "Sending…" : "Send"}</Button>
-      {!connected && <small role="status">Messages are not sent without a provider.</small>}
+      <label htmlFor="agent-message" className="sr-only">Message the agent</label>
+      <Textarea ref={input} id="agent-message" value={message} onValueChange={setMessage} maxLength={4000}
+        placeholder={ticker ? `Ask about ${ticker}…` : "Ask about a market idea…"} />
+      <div className="dock-composer-actions">
+        {ticker && <Button type="button" disabled={message.trimEnd().length + ticker.length + 1 > 4000}
+          onClick={() => { setMessage(`${message.trimEnd()}${message.trim() ? " " : ""}${ticker}`); input.current?.focus(); }}>Insert {ticker}</Button>}
+        <Button type="submit" disabled={!connected || sending || !message.trim()}>{sending ? "Sending…" : "Send"}</Button>
+      </div>
     </form>
-    <div className="dock-privacy">Positions {data?.settings.share_positions ? "sharing enabled" : "private"} · {connected ? "Provider terms apply" : "No data sent"}</div>
-  </aside>;
+    <DockPrivacy expanded={privacy} onToggle={() => setPrivacy(!privacy)} provider={provider} positions={!!data?.settings.share_positions} />
+  </DockFrame>;
 }

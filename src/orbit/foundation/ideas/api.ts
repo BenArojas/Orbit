@@ -50,7 +50,7 @@ export const ideasApi = {
   comparisonSnapshot: (conid: number, timeframe: ChartTimeframe, signal?: AbortSignal) =>
     sidecarRequest<ComparisonSnapshot>("GET", `/engine/compare/${conid}/snapshot?timeframe=${timeframe}`, undefined, signal),
   compare: (conid: number, peers: number[]) => sidecarRequest<CompareEvidence>("GET", `/engine/compare/${conid}?${new URLSearchParams(peers.map((id) => ["peers", String(id)]))}`),
-  importList: (name: string, tickers: string[]) => sidecarRequest("POST", "/watchlist/import-tickers", { name, tickers }),
+  importList: (name: string, tickers: string[]) => sidecarRequest<{ id: string }>("POST", "/watchlist/import-tickers", { name, tickers }),
 };
 
 export const analysisKey = ["ideas", "analysis"] as const;

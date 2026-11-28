@@ -1,3 +1,4 @@
+import { Picker } from "../components/Picker";
 import { useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { chartTimeframeGroups, isIntradayTimeframe, type ChartTimeframe } from "@/types/chartTimeframe";
@@ -37,13 +38,14 @@ function StrengthControls({ name, candidates, timeframe, onSelect, setTimeframe 
 }) {
   const choices = candidates.some((item) => item.conid === name.conid) ? candidates : [name, ...candidates];
   return <div className="strength-controls">
-    <label>Stock<select aria-label="Compare stock" value={name.conid} onChange={(event) => {
-      const selected = choices.find((item) => item.conid === Number(event.target.value));
-      if (selected) onSelect(selected);
-    }}>{choices.map((item) => <option key={item.conid} value={item.conid}>{item.symbol}</option>)}</select></label>
-    <label>Timeframe<select aria-label="Strength timeframe" value={timeframe} onChange={(event) => setTimeframe(event.target.value as ChartTimeframe)}>
-      {chartTimeframeGroups.map(({ label, items }) => <optgroup key={label} label={label}>{items.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</optgroup>)}
-    </select></label>
+    <Picker label="Stock" accessibleLabel="Compare stock" value={String(name.conid)}
+      groups={[{ items: choices.map((item) => ({ value: String(item.conid), label: item.symbol })) }]}
+      onChange={(value) => {
+        const selected = choices.find((item) => item.conid === Number(value));
+        if (selected) onSelect(selected);
+      }} />
+    <Picker label="Timeframe" accessibleLabel="Strength timeframe" value={timeframe}
+      groups={chartTimeframeGroups} onChange={setTimeframe} />
   </div>;
 }
 
@@ -72,12 +74,11 @@ function StrengthResults({ name, timeframe, benchmark, setBenchmark }: {
   const canShowPlot = stock.length > 0 || benchmarkBars.length > 0 || transitioning;
   return <div className="strength-results" aria-busy={query.isFetching}>
     <div className="strength-toolbar">
-      <div className="strength-toggle" role="group" aria-label="Benchmark on chart">
-        <Button aria-pressed={selected === "market"} onClick={() => setBenchmark("market")}>Market · SPY</Button>
-        <Button aria-pressed={selected === "sector"} onClick={() => setBenchmark("sector")} disabled={!snapshot.sector.conid}>
-          Sector{snapshot.sector.symbol ? ` · ${snapshot.sector.symbol}` : ""}
-        </Button>
-      </div>
+      <Picker label="Benchmark" accessibleLabel="Benchmark on chart" value={selected} onChange={setBenchmark}
+        groups={[{ items: [
+          { value: "market", label: "Market · SPY" },
+          { value: "sector", label: snapshot.sector.symbol ? `Sector · ${snapshot.sector.symbol}` : "Sector", disabled: !snapshot.sector.conid },
+        ] }]} />
       <span>{snapshot.session ? `${closed ? "Last session" : "Regular session"} · ${snapshot.session.date} · ET` : "Completed bars"} · {frameLabel(snapshot.timeframe)}</span>
     </div>
     {query.error && <StrengthError error={query.error} retry={() => void query.refetch()} previous={transitioning} />}
@@ -101,7 +102,7 @@ export default function Compare({ name, candidates, onSelect }: CompareProps) {
   return <section className="strength-compare" aria-label={`${name.symbol} comparison`}>
     <div className="strength-toolbar">
       <h2>{name.symbol} Compare</h2>
-      <div className="strength-toggle" role="group" aria-label="Compare view">
+      <div className="stock-view-switch" role="group" aria-label="Compare view">
         <Button aria-pressed={view === "strength"} onClick={() => setView("strength")}>Strength</Button>
         <Button aria-pressed={view === "returns"} onClick={() => setView("returns")}>Returns</Button>
       </div>

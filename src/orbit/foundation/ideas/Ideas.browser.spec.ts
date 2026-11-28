@@ -131,8 +131,8 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
       await page.screenshot({ path: `${evidence}/${theme}-${width}-compare.png` });
     }
   }
-  await page.getByLabel("Stock ticker").fill("MSFT");
-  await page.getByRole("button", { name: "Open chart", exact: true }).click();
+  await page.getByRole("combobox", { name: /^(Search ticker|Change symbol)$/ }).fill("MSFT");
+  await page.getByRole("combobox", { name: /^(Search ticker|Change symbol)$/ }).press("Enter");
   await page.getByRole("button", { name: "Compare", exact: true }).click();
   await page.getByRole("button", { name: "Returns", exact: true }).click();
   await expect(page.getByText("Lagging SPY", { exact: true })).toBeVisible();
@@ -170,10 +170,20 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
   rejectDrawing = false;
   await page.getByRole("button", { name: "Pointer", exact: true }).click();
   await verifyChartTools(page, request, host);
-  await page.getByRole("button", { name: "Price alert", exact: true }).click();
-  await page.getByLabel("Alert price", { exact: true }).fill("105");
-  await page.getByRole("button", { name: "Save price alert", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Save price alert", exact: true })).toHaveCount(0);
+  const alertBell = page.getByRole("button", { name: "Price alert", exact: true });
+  const alertPopup = page.getByRole("dialog", { name: /^Alert for / });
+  const plotTop = () => host.evaluate((node) => node.getBoundingClientRect().top + window.scrollY);
+  const beforeAlert = await plotTop();
+  await alertBell.press("Enter");
+  await expect(alertPopup.getByLabel("Price ($)", { exact: true })).toBeFocused();
+  await expect.poll(plotTop).toBeCloseTo(beforeAlert, 0);
+  await page.keyboard.press("Escape");
+  await expect(alertPopup).toBeHidden();
+  await expect(alertBell).toBeFocused();
+  await alertBell.click();
+  await alertPopup.getByLabel("Price ($)", { exact: true }).fill("105");
+  await alertPopup.getByRole("button", { name: "Create alert", exact: true }).click();
+  await expect(alertPopup).toBeHidden();
 
   for (const theme of ["light", "dark"]) {
     if (await page.locator(".plan-agent-shell").getAttribute("data-theme") !== theme) await page.getByRole("button", { name: "Toggle theme", exact: true }).click();
@@ -191,8 +201,8 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
   await page.getByLabel("Chart timeframe", { exact: true }).selectOption("5min");
   await expect(page.getByText(/History unavailable for this timeframe/)).toBeVisible();
   await expect(page.getByText("9 EMA needs 27 5-minute bars; 0 available.", { exact: true })).toBeVisible();
-  await page.getByLabel("Stock ticker").fill("NEW");
-  await page.getByRole("button", { name: "Open chart", exact: true }).click();
+  await page.getByRole("combobox", { name: /^(Search ticker|Change symbol)$/ }).fill("NEW");
+  await page.getByRole("combobox", { name: /^(Search ticker|Change symbol)$/ }).press("Enter");
   await expect(page.getByText(/200 SMA needs 200 days; 100 available/)).toBeVisible();
   await page.getByLabel("Chart timeframe", { exact: true }).selectOption("1w");
   await expect(page.getByText(/200 SMA needs 200 weeks/)).toBeVisible();
@@ -207,10 +217,14 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
   await page.getByRole("button", { name: "Alerts", exact: true }).click();
   await expect(page.getByText("MSFT crosses above 105", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Watchlists", exact: true }).click();
+  const showImport = page.getByRole("button", { name: "Import watchlist", exact: true });
+  if (await showImport.isVisible()) await showImport.click();
   await page.getByLabel("List name", { exact: true }).fill("Semis");
   await page.getByLabel("Watchlist tickers", { exact: true }).fill("AMD");
-  await page.getByRole("button", { name: "Import watchlist", exact: true }).click();
+  await page.getByRole("button", { name: "Create watchlist", exact: true }).click();
+  await expect(page.getByLabel("Local watchlist", { exact: true })).toHaveValue(/.+/);
   await expect(page.getByRole("option", { name: "Semis", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Chart AMD", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Thesis", exact: true }).click();
   await page.getByLabel("Idea notes", { exact: true }).fill("NVDA: wait for a confirmed pullback.");
   await page.getByRole("button", { name: "Review", exact: true }).click();
@@ -300,9 +314,11 @@ if (gateway) test("Ideas read-only Gateway journeys with isolated local edits an
   await page.getByText(/^Scan details/).click();
   await page.screenshot({ path: `${evidence}/gateway-morning.png` });
   await page.getByRole("button", { name: "Watchlists", exact: true }).click();
+  const showImport = page.getByRole("button", { name: "Import watchlist", exact: true });
+  if (await showImport.isVisible()) await showImport.click();
   await page.getByLabel("List name", { exact: true }).fill("Gateway evidence");
   await page.getByLabel("Watchlist tickers", { exact: true }).fill("NVDA");
-  await page.getByRole("button", { name: "Import watchlist", exact: true }).click();
+  await page.getByRole("button", { name: "Create watchlist", exact: true }).click();
   await expect(page.getByRole("button", { name: "Chart NVDA", exact: true })).toBeVisible({ timeout: 120_000 });
   await page.getByRole("button", { name: "Chart NVDA", exact: true }).click();
   await expect(page.locator(".ideas-chart-host canvas").first()).toBeVisible({ timeout: 120_000 });
@@ -356,8 +372,8 @@ if (!gateway) test("chart draft keeps the chart mounted and reopens saved work",
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(`${baseURL}/ideas`);
-  await page.getByLabel("Stock ticker", { exact: true }).fill("NVDA");
-  await page.getByRole("button", { name: "Open chart", exact: true }).click();
+  await page.getByRole("combobox", { name: /^(Search ticker|Change symbol)$/ }).fill("NVDA");
+  await page.getByRole("combobox", { name: /^(Search ticker|Change symbol)$/ }).press("Enter");
   const editor = await openDraftWithoutResettingChart(page);
   await fillChartDraft(editor);
   await captureChartDraftPreview(page, editor, (unavailable) => { historyUnavailable = unavailable; });
@@ -419,12 +435,13 @@ async function captureChartDraftPreview(page: Page, editor: Locator, setUnavaila
   await expect(page.getByText(/Drawings: 0 · 1d · completed bars/)).toBeVisible();
   await expect(editor.getByLabel("Protective stop ($)", { exact: true })).toHaveValue("96");
   setUnavailable(true);
-  await page.getByRole("button", { name: "Refresh chart", exact: true }).click();
-  await expect(page.getByText("Latest history unavailable · showing last loaded candles.")).toBeVisible();
+  await page.getByLabel("Chart timeframe", { exact: true }).selectOption("4h");
+  await expect(page.getByText("History unavailable for this timeframe · showing daily candles.")).toBeVisible();
   await expect(page.locator(".ideas-chart-host canvas").first()).toBeVisible();
   setUnavailable(false);
-  await page.getByRole("button", { name: "Refresh chart", exact: true }).click();
-  await expect(page.getByText("Latest history unavailable · showing last loaded candles.")).toHaveCount(0);
+  await page.getByRole("button", { name: "Retry chart updates", exact: true }).click();
+  await expect(page.getByText(/Drawings: 0 · 4h/)).toBeVisible();
+  await page.getByLabel("Chart timeframe", { exact: true }).selectOption("1d");
   await page.locator(".chart-plan-workspace").scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${evidence}/chart-plan-desktop.png` });
   await page.setViewportSize({ width: 820, height: 1000 });
@@ -461,8 +478,8 @@ if (!gateway) test("chart keeps candles and drawings through a delayed timeframe
   });
   try {
     await page.goto(`${baseURL}/ideas`);
-    await page.getByLabel("Stock ticker", { exact: true }).fill("NEW");
-    await page.getByRole("button", { name: "Open chart", exact: true }).click();
+    await page.getByRole("combobox", { name: /^(Search ticker|Change symbol)$/ }).fill("NEW");
+    await page.getByRole("combobox", { name: /^(Search ticker|Change symbol)$/ }).press("Enter");
     const host = page.locator(".ideas-chart-host");
     const canvas = await host.locator("canvas").first().elementHandle();
     await page.getByRole("button", { name: "Horizontal level", exact: true }).click();
@@ -554,8 +571,8 @@ if (!gateway) test("chart candle rollover, recovery, and changing subscriptions 
   });
   await page.goto(`${baseURL}/ideas`);
   const open = async (ticker: string) => {
-    await page.getByLabel("Stock ticker", { exact: true }).fill(ticker);
-    await page.getByRole("button", { name: "Open chart", exact: true }).click();
+    await page.getByRole("combobox", { name: /^(Search ticker|Change symbol)$/ }).fill(ticker);
+    await page.getByRole("combobox", { name: /^(Search ticker|Change symbol)$/ }).press("Enter");
   };
   await open("NVDA");
   const chart = page.locator(".ideas-chart-host canvas").first();
@@ -603,8 +620,8 @@ if (!gateway) test("strength aligns live bars, preserves the plot on timeframe c
   await installStrengthSnapshotFixture(page, open, hold);
   try {
     await page.goto(`${baseURL}/ideas`);
-    await page.getByLabel("Stock ticker", { exact: true }).fill("NVDA");
-    await page.getByRole("button", { name: "Open chart", exact: true }).click();
+    await page.getByRole("combobox", { name: /^(Search ticker|Change symbol)$/ }).fill("NVDA");
+    await page.getByRole("combobox", { name: /^(Search ticker|Change symbol)$/ }).press("Enter");
     await page.getByRole("button", { name: "Compare", exact: true }).click();
     const timeframe = page.getByLabel("Strength timeframe");
     await expect(timeframe.getByRole("option")).toHaveCount(9);
@@ -617,7 +634,7 @@ if (!gateway) test("strength aligns live bars, preserves the plot on timeframe c
     await pushStrengthBar(page, 10, strengthFixtureCandle(next, 101));
     await expect(market).toContainText("+2.00 pts since the open");
     await expect(market).toContainText("forming");
-    await page.getByRole("button", { name: "Sector · SMH", exact: true }).click();
+    await page.getByLabel("Benchmark on chart", { exact: true }).selectOption("sector");
     await expect(page.getByRole("img", { name: /NVDA and SMH/ })).toBeVisible();
     const canvas = await page.locator(".strength-chart canvas").first().elementHandle();
     await timeframe.selectOption("15min");
@@ -628,7 +645,7 @@ if (!gateway) test("strength aligns live bars, preserves the plot on timeframe c
     expect(await canvas?.evaluate((node) => node.isConnected)).toBe(true);
     await page.getByLabel("Compare stock").selectOption("3");
     await expect(page.getByText("No verified sector benchmark.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Sector", exact: true })).toBeDisabled();
+    await expect(page.getByLabel("Benchmark on chart", { exact: true }).locator("option[value=sector]")).toBeDisabled();
     await expect(page.getByRole("img", { name: /NEW and SPY/ })).toBeVisible();
   } finally {
     release();

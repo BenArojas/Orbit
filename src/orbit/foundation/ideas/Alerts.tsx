@@ -1,24 +1,7 @@
-import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
 import { parallaxApi } from "@/modules/parallax/api";
 import { errorText, type Candidate } from "./api";
-
-export function PriceAlert({ name, initialPrice, close }: { name: Candidate; initialPrice?: number; close: () => void }) {
-  const [price, setPrice] = useState(initialPrice?.toFixed(2) ?? "");
-  const [direction, setDirection] = useState<"crosses_above" | "crosses_below">("crosses_above");
-  const client = useQueryClient();
-  const save = useMutation({ mutationFn: () => parallaxApi.createTriggerRule({ name: `${name.symbol} ${direction.replace(/_/g, " ")} ${price}`,
-    enabled: true, timeframe: "5m", scan_interval_seconds: 60, watchlist_name: null, conid: name.conid, symbol: name.symbol,
-    template_id: null, ibkr_mirror_target: null, conditions: [{ indicator: "close", condition: direction, threshold: Number(price) }] }),
-  onSuccess: async () => { await client.invalidateQueries({ queryKey: ["ideas", "alerts"] }); close(); } });
-  return <form className="foundation-card price-alert" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-    <h3>Price alert for {name.symbol}</h3><div className="ideas-row"><label>Direction<select aria-label="Alert direction" value={direction} onChange={(e) => setDirection(e.target.value as typeof direction)}><option value="crosses_above">Crosses above</option><option value="crosses_below">Crosses below</option></select></label>
-      <label>Price ($)<input aria-label="Alert price" type="number" min="0.00000001" step="any" required value={price} onChange={(e) => setPrice(e.target.value)} /></label>
-      <Button type="submit" disabled={save.isPending}>Save price alert</Button><Button type="button" onClick={close}>Cancel alert</Button></div>
-    <p>Checks completed 5-minute closes every 60 seconds while Orbit and Gateway are running. No away notification or broker order.</p>{save.error && <p role="alert">{errorText(save.error)}</p>}
-  </form>;
-}
 
 export function Alerts({ open }: { open: (name: Candidate) => void }) {
   const client = useQueryClient();

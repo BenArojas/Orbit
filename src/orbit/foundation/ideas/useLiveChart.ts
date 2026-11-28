@@ -71,16 +71,18 @@ function subscribeToChart(conid: number, timeframe: LiveChartTimeframe, client: 
 export function useLiveChart(conid: number, timeframe: ChartTimeframe, refreshOnUpdate = true) {
   const client = useQueryClient();
   const [display, setDisplay] = useState<Display>();
+  const [attempt, setAttempt] = useState(0);
   const key = chartKey(conid, timeframe);
   useEffect(() => {
     if (conid <= 0 || !supportsChartStream(timeframe)) return;
-    setDisplay({ key, state: "connecting", bars: EMPTY_BARS });
+    setDisplay((prior) => ({ key, state: "connecting", bars: prior?.key === key ? prior.bars : EMPTY_BARS }));
     return subscribeToChart(conid, timeframe, client, (state, bar) => {
       setDisplay((prior) => {
         const bars = prior?.key === key ? prior.bars : EMPTY_BARS;
         return { key, state, bars: bar ? mergeBar(bars, bar) : bars };
       });
     }, refreshOnUpdate);
-  }, [client, conid, timeframe, key, refreshOnUpdate]);
-  return display?.key === key ? display : { state: "connecting" as const, bars: EMPTY_BARS };
+  }, [client, conid, timeframe, key, refreshOnUpdate, attempt]);
+  const current = display?.key === key ? display : { state: "connecting" as const, bars: EMPTY_BARS };
+  return { ...current, retry: () => setAttempt((value) => value + 1) };
 }

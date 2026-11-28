@@ -1,10 +1,11 @@
 .chart-plan-workspace { container-type: inline-size; min-width: 0; }
-.chart-plan-actions { display: flex; justify-content: flex-end; margin-bottom: 10px; }
 .chart-plan-layout { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 18px; }
 .chart-plan-chart { min-width: 0; }
 
 @container (min-width: 720px) {
-  .chart-plan-layout[data-drafting="true"] { grid-template-columns: minmax(0, 1fr) minmax(295px, 35%); }
+  .chart-plan-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 0%); column-gap: 0; }
+  .chart-plan-layout[data-drafting="true"] { grid-template-columns: minmax(0, 1fr) minmax(0, clamp(295px, 35%, 400px)); column-gap: 18px; }
+  .chart-plan-layout > .chart-draft-editor { overflow: hidden; }
 }
 
 .chart-draft-editor {
@@ -74,3 +75,10 @@
 .chart-draft-editor button.chart-draft-save { background: var(--s30); color: var(--on30); }
 .chart-draft-editor button.chart-draft-save:disabled { opacity: 0.65; }
 .chart-plan-saved { display: grid; gap: 6px; justify-items: start; margin-block: 16px; }
+.new-plan-start { display: grid; justify-items: start; gap: 10px; margin-block: 12px; }
+.new-plan-start h2 { margin: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .chart-plan-layout { transition: grid-template-columns 185ms var(--ease), column-gap 185ms var(--ease); }
+  .chart-draft-editor, .new-plan-start { transition: opacity 165ms var(--ease), translate 165ms var(--ease); }
+  @starting-style { .chart-draft-editor, .new-plan-start { opacity: 0; translate: 0 4px; } }
+}

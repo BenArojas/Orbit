@@ -1,23 +1,43 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { supportsChartStream, type ChartStreamBar } from "@/types/chartStream";
+import { supportsChartStream, type ChartFeedState, type ChartStreamBar } from "@/types/chartStream";
+import { usePaperBrokerStatus } from "@/hooks/usePaperBrokerConnection";
+import { Picker } from "../components/Picker";
 import { chartCandleLabel, chartTimeframeGroups, type ChartTimeframe } from "@/types/chartTimeframe";
 import { chartIndicatorIds, indicators, type ChartIndicatorId } from "./chartIndicators";
 import { useIdeasPriceChart } from "./useIdeasPriceChart";
 import { ChartToolbar } from "./ChartToolbar";
 import { useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
-import { Bell } from "lucide-react";
 import DrawingsLayer from "@/components/charts/DrawingsLayer";
 import { useDrawingsStore } from "@/store/drawings";
 import { useDeleteDrawing, useDrawings } from "@/hooks/useDrawings";
 import { useSettingsStore } from "@/store/settings";
-import { PriceAlert } from "./Alerts";
+import { ChartPriceAlert } from "./ChartPriceAlert";
 import { errorText, ideasApi, ideasChartKey, valueText, type Candidate, type ChartEvidence } from "./api";
 
 import { useLiveChart } from "./useLiveChart";
 
 const EMPTY_LIVE_BARS: readonly ChartStreamBar[] = [];
-const feedLabels = { connecting: "Connecting to updates…", updating: "Updating", closed: "Market closed", unavailable: "Updates unavailable" };
+const feedLabels = { connecting: "Connecting…", updating: "Updating", closed: "Market closed", unavailable: "Updates unavailable" };
+const chartDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
+const chartClock = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "America/New_York" });
+
+function ChartReading({ data, bars, state, retry }: {
+  data?: ChartEvidence; bars: readonly ChartStreamBar[]; state?: ChartFeedState; retry?: () => void;
+}) {
+  const completed = data?.candles[data.candles.length - 1];
+  const streamed = bars[bars.length - 1];
+  const latest = streamed && (!completed || streamed.candle.time >= completed.time) ? streamed.candle : completed;
+  const intraday = data && !["1d", "1w", "1m"].includes(data.timeframe);
+  const date = latest && new Date(latest.time * 1000);
+  return <div className="chart-reading">
+    {latest && date && <><strong>{valueText(latest.close)}</strong><time dateTime={date.toISOString()}>
+      {intraday ? chartClock.format(date) + " ET" : chartDate.format(date)}
+    </time></>}
+    {state && <span className="chart-feed-state" data-state={state} role="status">{feedLabels[state]}</span>}
+    {retry && <Button type="button" onClick={retry}>Retry chart updates</Button>}
+  </div>;
+}
 
 
 function ChartPlotLayout({ children, draftPanel }: { children: ReactNode; draftPanel?: ReactNode }) {
@@ -115,6 +135,10 @@ function chartHistoryMessage(data: ChartEvidence | undefined, timeframe: ChartTi
 
 function useChartHistory(conid: number, timeframe: ChartTimeframe) {
   const client = useQueryClient();
+  const { status } = usePaperBrokerStatus();
+  const connected = status.data?.connected;
+  const historical = !supportsChartStream(timeframe);
+  const priorConnection = useRef(connected);
   const queryKey = ideasChartKey(conid, timeframe);
   const [lastLoaded, setLastLoaded] = useState<{ conid: number; data: ChartEvidence }>();
   const query = useQuery({
@@ -128,7 +152,12 @@ function useChartHistory(conid: number, timeframe: ChartTimeframe) {
     },
     gcTime: Infinity,
     retry: false,
+    refetchInterval: historical && connected !== false ? 300_000 : false,
   });
+  useEffect(() => {
+    if (connected && priorConnection.current === false) void client.invalidateQueries({ queryKey: ideasChartKey(conid, timeframe) });
+    priorConnection.current = connected;
+  }, [client, conid, connected, timeframe]);
   const current = query.data;
   useEffect(() => {
     if (current?.candles.length) setLastLoaded({ conid, data: current });
@@ -137,12 +166,11 @@ function useChartHistory(conid: number, timeframe: ChartTimeframe) {
   return { query, displayed };
 }
 
-export default function IdeasChart({ name, draftPanel }: { name: Candidate; draftPanel?: ReactNode }) {
+export default function IdeasChart({ name, draftPanel, draftAction }: { name: Candidate; draftPanel?: ReactNode; draftAction?: ReactNode }) {
   const [timeframe, setTimeframe] = useState<ChartTimeframe>("1d");
   const [active, setActive] = useState<readonly ChartIndicatorId[]>(chartIndicatorIds);
   const toggle = (id: ChartIndicatorId) => setActive((current) =>
     current.includes(id) ? current.filter((selected) => selected !== id) : [...current, id]);
-  const [alert, setAlert] = useState(false);
   const history = useChartHistory(name.conid, timeframe);
   const { query } = history;
   const live = useLiveChart(name.conid, timeframe);
@@ -150,14 +178,18 @@ export default function IdeasChart({ name, draftPanel }: { name: Candidate; draf
   const liveBars = data?.timeframe === timeframe ? live.bars : EMPTY_LIVE_BARS;
   const historyMessage = liveBars.length && !data?.candles.length
     ? null : chartHistoryMessage(data, timeframe, query.error, query.isFetching || query.isPending);
-  return <section><div className="ideas-row"><h2>{name.symbol} chart</h2><label>Timeframe<select aria-label="Chart timeframe" value={timeframe} onChange={(event) => setTimeframe(event.target.value as ChartTimeframe)}>
-      {chartTimeframeGroups.map(({ label, items }) => <optgroup key={label} label={label}>
-        {items.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-      </optgroup>)}
-    </select></label>
-    {supportsChartStream(timeframe) && <span role="status">{feedLabels[live.state]}</span>}
-    <Button onClick={() => setAlert(!alert)}><Bell size={16} />Price alert</Button><Button disabled={query.isFetching} onClick={() => void query.refetch()}>Refresh chart</Button></div>
-    {alert && <PriceAlert name={name} initialPrice={data?.candles[data.candles.length - 1]?.close} close={() => setAlert(false)} />}
+  const retry = !query.isFetching && (live.state === "unavailable" || query.isError || (!query.data?.candles.length && !liveBars.length))
+    ? () => { if (live.state === "unavailable") live.retry(); void query.refetch(); } : undefined;
+  const state = supportsChartStream(timeframe) ? live.state : undefined;
+  return <section><div className="ideas-row chart-topbar">
+    <div><h2>{name.symbol} chart</h2><ChartReading data={data} bars={liveBars} state={state} retry={retry} /></div>
+    <div className="ideas-row chart-controls">
+      <Picker label="Timeframe" accessibleLabel="Chart timeframe" value={timeframe} groups={chartTimeframeGroups} onChange={setTimeframe} />
+      <ChartPriceAlert key={name.conid} stock={name}
+        initialPrice={liveBars[liveBars.length - 1]?.candle.close ?? data?.candles[data.candles.length - 1]?.close} />
+      {draftAction}
+    </div>
+  </div>
     <PriceChart name={name} data={data} active={active} toggle={toggle} timeframe={data?.timeframe ?? timeframe} draftPanel={draftPanel}
       historyMessage={historyMessage} liveBars={liveBars} />
     {query.data && <>
