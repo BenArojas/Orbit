@@ -18,6 +18,7 @@ class ReconciliationSummary(BaseModel):
 
 class BrokerStatus(BaseModel):
     connected: bool
+    connected_port: int | None = None
     adapter_state: BrokerAdapterState
     kill_switch_active: bool
     api_server_available: bool

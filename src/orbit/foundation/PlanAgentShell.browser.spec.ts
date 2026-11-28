@@ -142,6 +142,13 @@ test("trusted UI holds, revision invalidation, immediate exits and offline shell
   await expect(page.getByRole("heading", { name: "Learn from the trade." })).toBeVisible();
   await expect(page.getByLabel("Orbit Agent")).toBeVisible();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const paperConnection = page.getByRole("region", { name: "Paper broker connection" });
+  await expect(paperConnection.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
+  const paperPort = paperConnection.getByText("IB Gateway · Paper API port 4002");
+  await expect(paperPort).toBeHidden();
+  await paperConnection.getByText("Connection details").click();
+  await expect(paperPort).toBeVisible();
+  await paperConnection.getByText("Connection details").click();
   await expect(page.getByRole("button", { name: "Share positions with the model" })).toHaveAttribute("aria-pressed", "false");
   await page.getByRole("button", { name: "Share positions with the model" }).click();
   await expect(page.getByRole("button", { name: "Share positions with the model" })).toHaveAttribute("aria-pressed", "true");

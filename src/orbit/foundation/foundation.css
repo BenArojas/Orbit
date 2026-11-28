@@ -101,6 +101,19 @@
 .test-log output { margin-left:8px; color:var(--ink2); }
 .test-log ol { margin-top:8px; max-height:180px; overflow:auto; font-size:12px; color:var(--ink2); }
 .settings-card { margin-bottom:16px; }
+.broker-settings-row, .broker-settings-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px 16px; }
+.broker-settings-row { justify-content:space-between; }
+.broker-settings-row p { margin:2px 0 0; }
+.broker-state[data-state=connected] { color:var(--up); }
+.broker-state[data-state=error], .broker-settings .broker-error { color:var(--down); }
+.broker-settings-actions label { display:flex; flex-wrap:wrap; align-items:center; gap:8px; color:var(--ink2); }
+.broker-settings-actions select { min-height:40px; padding:6px 9px; border:1px solid var(--edge); border-radius:8px; background:var(--card); color:var(--ink); font:inherit; }
+.broker-settings-actions button { border:1px solid var(--edge); }
+.broker-settings-actions .broker-connect-button { background:var(--s30); color:var(--on30); }
+.broker-settings-actions :disabled { opacity:.65; }
+.broker-settings-details { margin-top:14px; padding-top:10px; border-top:1px solid var(--edge); }
+.broker-settings-details summary { cursor:pointer; color:var(--ink2); }
+.broker-settings-details p { margin:6px 0 0; }
 .setting-row { display:flex; justify-content:space-between; align-items:center; gap:20px; padding:18px 0; border-top:1px solid var(--edge); }
 .setting-row p { font-size:12px; }
 .setting-row button { flex-shrink:0; border:1px solid var(--edge); }

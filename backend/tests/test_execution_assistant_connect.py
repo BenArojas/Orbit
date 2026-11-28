@@ -89,3 +89,18 @@ def test_disconnect_returns_disconnected_state():
     assert r.status_code == 200
     assert r.json()["adapter_state"] == "disconnected"
     assert r.json()["connected"] is False
+
+
+def test_live_status_uses_the_adapter_port_and_clears_it_after_disconnect():
+    from types import SimpleNamespace
+
+    from services.tws_broker_adapter import TwsBrokerAdapter
+
+    adapter = TwsBrokerAdapter()
+    adapter._ib = SimpleNamespace(isConnected=lambda: True, positions=list, openTrades=list)
+    adapter._state = "connected"
+    adapter._connected_port = 7497
+    assert adapter.get_status().connected_port == 7497
+
+    adapter._state = "disconnected"
+    assert adapter.get_status().connected_port is None

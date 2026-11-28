@@ -397,6 +397,7 @@ class TwsBrokerAdapter:
             summary = ReconciliationSummary()
         return BrokerStatus(
             connected=connected,
+            connected_port=self._connected_port if connected else None,
             adapter_state=self._state,
             kill_switch_active=self._kill_switch_active,
             reconciliation_summary=summary,
