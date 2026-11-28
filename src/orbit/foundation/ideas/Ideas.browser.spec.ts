@@ -74,13 +74,24 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
     await route.fulfill({ response });
   });
   await page.goto(`${baseURL}/ideas`);
-  await expect(page.getByText("Market: selective", { exact: true })).toBeVisible();
+  await expect(page.locator(".market-stance")).toHaveText("selective");
   await expect(page.getByText(/10 of 11 available/)).toBeVisible();
-  await expect(page.getByText(/3 of 3 names evaluated/)).toBeVisible();
-  await expect(page.getByText("Qualifies on completed bars", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/3 of 3 checked/)).toBeVisible();
+  await expect(page.getByRole("article", { name: "NVDA", exact: true })).toHaveCount(1);
   expect(scripts.some((url) => /IdeasChart-|lightweight-charts/.test(url))).toBe(false);
-  await page.getByRole("button", { name: "Show what's off today", exact: true }).click();
-  await expect(page.getByText("Off in selective", { exact: true })).toBeVisible();
+  const nvdaSetup = page.getByRole("article", { name: "NVDA", exact: true });
+  const disclosure = nvdaSetup.getByRole("button", { name: /Evidence|more/ });
+  await disclosure.focus();
+  await page.keyboard.press("Enter");
+  await expect(nvdaSetup.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
+  await expect(nvdaSetup.locator(".setup-reference dd")).toHaveText(/^\$/);
+  await expect(nvdaSetup.getByText("Rule checks", { exact: true })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(disclosure).toHaveAttribute("aria-expanded", "false");
+  await expect(nvdaSetup.locator(".setup-evidence")).toBeHidden();
+
+  await page.getByText(/^Scan details/).click();
+  await expect(page.getByText(/^Off in selective · Breakout$/)).toBeVisible();
 
   await page.getByRole("button", { name: "Playbooks", exact: true }).click();
   await page.getByLabel("Leader pullback: Minimum published RS percentile").fill("85");
@@ -88,7 +99,7 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
   await page.getByRole("button", { name: "Save playbooks", exact: true }).click();
   await expect(page.getByText("Playbooks saved. Setups re-evaluated with the new rules.")).toBeVisible();
   await page.getByRole("button", { name: "Setups", exact: true }).click();
-  await expect(page.getByText("Qualifies on completed bars", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("article", { name: "NVDA", exact: true })).toHaveCount(1);
   await page.getByRole("button", { name: "Compare NVDA", exact: true }).first().click();
   await expect(page.getByText("Leading SPY", { exact: true })).toBeVisible();
   await page.getByLabel("Compare peers", { exact: true }).fill("AMD");
@@ -197,7 +208,7 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
     if (await page.locator(".plan-agent-shell").getAttribute("data-theme") !== theme) await page.getByRole("button", { name: "Toggle theme", exact: true }).click();
     for (const width of [1024, 1280, 1440, 1920]) {
       await page.setViewportSize({ width, height: 1100 });
-      for (const [tab, heading] of [["Setups", "Setups by playbook"], ["Leaders", "Leaders"], ["Watchlists", "Local watchlists"], ["Alerts", "Alerts"], ["Thesis", "Start from a thesis"], ["Playbooks", "Your playbooks"]]) {
+      for (const [tab, heading] of [["Setups", "Matching tickers"], ["Leaders", "Leaders"], ["Watchlists", "Local watchlists"], ["Alerts", "Alerts"], ["Thesis", "Start from a thesis"], ["Playbooks", "Your playbooks"]]) {
         await page.getByRole("button", { name: tab, exact: true }).click();
         await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll("main, .workspace-content, .foundation-top, .agent-dock, .foundation-card")].every((el) => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
@@ -268,8 +279,8 @@ if (gateway) test("Ideas read-only Gateway journeys with isolated local edits an
     await route.fulfill({ response });
   });
   await page.goto(`${baseURL}/ideas`);
-  await expect(page.getByText(/^Market: (healthy|selective|defensive)$/, { exact: false })).toBeVisible({ timeout: 120_000 });
-  await page.getByRole("button", { name: "Show what's off today", exact: true }).click();
+  await expect(page.locator(".market-stance")).toHaveText(/^(healthy|selective|defensive)$/, { timeout: 120_000 });
+  await page.getByText(/^Scan details/).click();
   await page.screenshot({ path: `${evidence}/gateway-morning.png` });
   await page.getByRole("button", { name: "Watchlists", exact: true }).click();
   await page.getByLabel("List name", { exact: true }).fill("Gateway evidence");
