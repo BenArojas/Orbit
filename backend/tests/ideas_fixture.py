@@ -170,6 +170,18 @@ def fixture_app(path, *, gateway=False):
     app.dependency_overrides[get_market_assessment] = lambda: market_service
     app.dependency_overrides[plan_engine.engine] = lambda: NS(db=db)
 
+    @app.get("/session/status")
+    async def session_status():
+        return {"authenticated": True}
+
+    @app.get("/broker/status")
+    async def broker_status():
+        if adapter:
+            return adapter.get_status(await adapter.check_api_server())
+        return {"connected": True, "adapter_state": "connected", "connected_port": 4002,
+                "api_server_available": True, "kill_switch_active": False,
+                "reconciliation_summary": {"position_count": 0, "open_order_count": 0, "unmanaged_order_count": 0}}
+
     @app.get("/market/assessment")
     async def market():
         return await market_service.get_assessment()

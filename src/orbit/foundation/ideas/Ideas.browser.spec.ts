@@ -49,6 +49,19 @@ test.afterAll(async () => {
   }
   if (directory) await rm(directory, { recursive: true, force: true });
 });
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript((token) => {
+    Object.defineProperty(window, "isTauri", { value: true });
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      value: {
+        invoke: async (command: string) => {
+          if (command === "sidecar_session") return token;
+          throw new Error(`Unsupported fixture command: ${command}`);
+        },
+      },
+    });
+  }, secret);
+});
 test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: "ignoreErrors" }); });
 
 if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, charts and honest coverage in both themes and four widths", async ({ page, request }) => {
@@ -76,7 +89,6 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
   await page.goto(`${baseURL}/ideas`);
   await expect(page.locator(".market-stance")).toHaveText("selective");
   await expect(page.getByText(/10 of 11 available/)).toBeVisible();
-  await expect(page.getByText(/3 of 3 checked/)).toBeVisible();
   await expect(page.getByRole("article", { name: "NVDA", exact: true })).toHaveCount(1);
   expect(scripts.some((url) => /IdeasChart-|lightweight-charts/.test(url))).toBe(false);
   const nvdaSetup = page.getByRole("article", { name: "NVDA", exact: true });
@@ -651,5 +663,104 @@ async function installStrengthSnapshotFixture(page: Page, open: number, hold: Pr
     const headers: Record<string, string> = { ...route.request().headers(), "x-orbit-session": secret };
     delete headers.origin;
     await route.fulfill({ response: await route.fetch({ url: `${apiURL}${url.pathname}${url.search}`, headers }) });
+  });
+}
+
+if (!gateway) test("Ideas pauses offline, keeps published leaders, and resumes market and setups automatically", async ({ page }) => {
+  await installChartStreamFixture(page);
+  const session = await installIdeasMarketFixture(page);
+  await page.goto(`${baseURL}/ideas`);
+  const market = page.getByRole("region", { name: "Market overview" });
+  const setups = page.getByRole("region", { name: "Matching tickers" });
+  await expect(market.getByText("Broker disconnected", { exact: true })).toBeVisible();
+  await expect(market.getByRole("link", { name: "Paper broker connection" })).toHaveAttribute("href", "/settings");
+  await expect(setups.getByText("Scan paused until the paper broker connects.")).toBeVisible();
+  await expect(setups.getByText(/checked|No matches/)).toHaveCount(0);
+  expect(session.marketReads).toBe(0);
+  expect(session.analysisReads).toBe(0);
+  await checkSavedLeaders(page);
+  await page.getByRole("button", { name: "Setups", exact: true }).click();
+
+  session.connected = true;
+  await expect(market.getByText("Completed session · 2026-11-27")).toBeVisible({ timeout: 12_000 });
+  await expect(setups.getByText(/^0 matches · 0 of \d+ checked$/)).toBeVisible();
+  await expect(setups.getByText("There isn’t enough price data to evaluate these tickers.")).toBeVisible();
+  await expect(setups.getByText(/No matches among/)).toHaveCount(0);
+  await expect(market.getByRole("button", { name: "Refresh market" })).toHaveCount(0);
+  await pushMarketFixturePrice(page);
+  await expect(market.getByText("$602.45", { exact: true })).toBeVisible();
+
+  await expect(market.getByText("Completed session · 2026-11-30")).toBeVisible({ timeout: 15_000 });
+  await expect(setups.getByRole("article", { name: "NVDA", exact: true })).toBeVisible();
+  session.connected = false;
+  await expect(market.getByText("Broker disconnected", { exact: true })).toBeVisible({ timeout: 12_000 });
+  await expect(setups.getByText(/Last checked/)).toBeVisible();
+  await expect(setups.getByRole("article", { name: "NVDA", exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.controlledChart.streams.every((stream) => stream.aborted))).toBe(true);
+});
+
+async function checkSavedLeaders(page: Page) {
+  await page.getByRole("button", { name: "Leaders", exact: true }).click();
+  const leaders = page.getByRole("region", { name: "Leaders" });
+  await expect(leaders.getByText(/Fred6725.*Stale/)).toBeVisible();
+  await expect(leaders.getByRole("columnheader", { name: "Published RS" })).toBeVisible();
+  await expect(leaders.getByRole("row").filter({ hasText: "NVDA" })).toContainText("88");
+  await expect(leaders.getByText(/fixture-revision/)).toBeHidden();
+  await leaders.getByText("Source details", { exact: true }).click();
+  await expect(leaders.getByText(/fixture-revision/)).toBeVisible();
+  await leaders.getByText("Source details", { exact: true }).click();
+  for (const theme of ["light", "dark"]) {
+    if (await page.locator(".plan-agent-shell").getAttribute("data-theme") !== theme) {
+      await page.getByRole("button", { name: "Toggle theme", exact: true }).click();
+    }
+    await page.setViewportSize({ width: theme === "dark" ? 1024 : 1440, height: 1000 });
+    await expect(leaders.getByRole("table")).toBeVisible();
+    expect(await leaders.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  }
+}
+
+async function installIdeasMarketFixture(page: Page) {
+  const session = { connected: false, marketReads: 0, analysisReads: 0 };
+  let reconcileAt = 0;
+  await page.route("http://127.0.0.1:8000/**", async (route) => {
+    const url = new URL(route.request().url());
+    const headers: Record<string, string> = { ...route.request().headers(), "x-orbit-session": secret };
+    delete headers.origin;
+    const response = await route.fetch({ url: `${apiURL}${url.pathname}${url.search}`, headers });
+    if (url.pathname === "/broker/status") {
+      const body = await response.json();
+      return route.fulfill({ json: { ...body, connected: session.connected, adapter_state: session.connected ? "connected" : "disconnected" } });
+    }
+    if (url.pathname === "/market/assessment") {
+      session.marketReads++;
+      reconcileAt ||= Date.now() + 7_000;
+      const body = await response.json();
+      const first = Date.now() < reconcileAt;
+      const date = first ? "2026-11-27" : "2026-11-30";
+      const indices = body.indices.map((item: { symbol: string }, i: number) => ({ ...item, conid: 10 + i, session_date: date }));
+      return route.fulfill({ json: { ...body, status: "complete", indices, evidence_session: date,
+        next_reconcile_at: new Date(first ? reconcileAt : reconcileAt + 3_600_000).toISOString() } });
+    }
+    if (url.pathname.startsWith("/engine/analysis/")) {
+      session.analysisReads++;
+      if (Date.now() < reconcileAt) return route.fulfill({ json: {
+        conid: Number(url.pathname.split("/").pop()), source: "tws", coverage: { daily: 0, weekly: 0, ath: "unknown" },
+        indicators: {}, playbooks: ["lpb", "bo", "bor", "ath", "orb"].map((id) => ({ id, match: false, rules: [] })),
+      } });
+    }
+    if (url.pathname === "/engine/candidates") {
+      const body = await response.json();
+      return route.fulfill({ json: { ...body, rs: { ...body.rs, status: "stale", source_published_at: "2026-11-11T03:04:36Z" } } });
+    }
+    return route.fulfill({ response });
+  });
+  return session;
+}
+
+async function pushMarketFixturePrice(page: Page) {
+  await expect.poll(() => page.evaluate(() => window.controlledChart.streams.filter((stream) => !stream.aborted).length)).toBe(3);
+  await page.evaluate(() => {
+    const stream = window.controlledChart.streams.findIndex((item) => item.conid === 10 && item.interval === "1min" && !item.aborted);
+    window.controlledChart.push(stream, { time: Date.parse("2026-11-27T15:20:00Z") / 1000, open: 601, high: 603, low: 600, close: 602.45, volume: 100 });
   });
 }

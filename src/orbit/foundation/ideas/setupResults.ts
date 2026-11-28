@@ -32,3 +32,13 @@ export function setupEvidence(evaluation: SetupEvaluation): SetupEvidence {
     { label: "Above reference", value: price.format(rule.value - rule.required) },
   ] };
 }
+
+
+export function setupCoverage(analysis: Analysis | undefined, active: readonly PlaybookId[]) {
+  if (!analysis) return "unavailable";
+  const decisions = active.map((id) => analysis.playbooks.find((entry) => entry.id === id)?.match);
+  if (decisions.some((match) => match === true)) return "evaluated";
+  const hasPrices = analysis.coverage.daily > 0 || analysis.coverage.weekly > 0;
+  if (!hasPrices) return "unavailable";
+  return decisions.every((match) => match === false) ? "evaluated" : "incomplete";
+}

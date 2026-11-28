@@ -1,57 +1,79 @@
 import { useId, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
-import { parallaxApi } from "@/modules/parallax/api";
+import type { IdeasMarket } from "./useIdeasMarket";
 import type { SetupEvaluation, SetupResult } from "@/types/ideaSetup";
 import { analysisKey, errorText, ideasApi, playbookNames, valueText, type Analysis, type Candidate, type CandidatePool, type PlaybookId } from "./api";
-import { setupEvidence, setupPlaybookOrder, setupResults } from "./setupResults";
+import { setupCoverage, setupEvidence, setupPlaybookOrder, setupResults } from "./setupResults";
 
 const batchSize = 10;
 type OpenCandidate = (name: Candidate, compare?: boolean) => void;
 
-function useSetupScan(pool: CandidatePool, limit: number) {
-  const market = useQuery({ queryKey: ["ideas", "market"], queryFn: () => parallaxApi.marketAssessment(), staleTime: 60_000, retry: false });
-  const settings = useQuery({ queryKey: ["ideas", "playbooks"], queryFn: ideasApi.playbooks });
-  const candidates = pool.items.slice(0, limit);
-  const queries = useQueries({ queries: candidates.map((item) => ({ queryKey: [...analysisKey, item.conid], queryFn: () => ideasApi.analysis(item.conid), staleTime: 60_000, retry: false })) });
-  const posture = market.data?.posture;
+function useSetupScan(pool: CandidatePool, limit: number, market: IdeasMarket) {
+  const connected = market.connection === "connected";
+  const settings = useQuery({ queryKey: ["ideas", "playbooks"], queryFn: ideasApi.playbooks, enabled: connected });
+  const posture = market.assessment.data?.posture;
   const playbooks = settings.data;
   const off = posture && playbooks ? setupPlaybookOrder.filter((id) => !playbooks[id].postures.includes(posture)) : [];
   const active = setupPlaybookOrder.filter((id) => !off.includes(id));
-  const scanned = candidates.map((candidate, index) => ({ candidate, query: queries[index] }));
+  const enabled = connected && !!posture && !market.assessment.isError && active.length > 0;
+  const candidates = pool.items.slice(0, limit);
+  const queries = useQueries({ queries: candidates.map((item) => ({
+    queryKey: [...analysisKey, item.conid], queryFn: () => ideasApi.analysis(item.conid),
+    staleTime: 60_000, retry: false, enabled,
+  })) });
+  const scanned = candidates.map((candidate, index) => {
+    const query = queries[index];
+    return { candidate, query, coverage: setupCoverage(query.data, active) };
+  });
   const rows = setupResults(candidates, queries.map((query) => query.data), active);
-  const missing = scanned.filter(({ query }) => !query.data && query.isError);
-  const incomplete = scanned.filter(({ query }) => query.data?.playbooks.some((playbook) => active.includes(playbook.id) && playbook.match === null));
-  return { active, incomplete, market, missing, off, posture, queries, rows, scanned, settings };
+  const missing = scanned.filter(({ query, coverage }) => coverage === "unavailable" && (!!query.data || query.isError));
+  const incomplete = scanned.filter(({ query, coverage }) => coverage === "incomplete"
+    || (coverage !== "unavailable" && query.data?.playbooks.some((playbook) => active.includes(playbook.id) && playbook.match === null)));
+  return { active, connected, enabled, incomplete, missing, off, posture, queries, rows, scanned, settings };
 }
 
-export function Setups({ pool, open }: { pool: CandidatePool; open: OpenCandidate }) {
+function scanMessage(scan: ReturnType<typeof useSetupScan>, connection: IdeasMarket["connection"], size: number, checked: number) {
+  if (connection === "checking") return "Waiting for broker status.";
+  if (!scan.connected) return "Scan paused until the paper broker connects.";
+  if (!size) return "Add a local watchlist or open Leaders to find tickers to scan.";
+  if (!scan.posture) return "Waiting for completed-session market evidence.";
+  if (!scan.active.length) return "No playbooks are active for this market stance.";
+  if (scan.queries.some((query) => query.isFetching)) return "Checking setups…";
+  if (!scan.enabled || !checked) return "There isn’t enough price data to evaluate these tickers.";
+  return "No matches among the tickers with enough data.";
+}
+
+export function Setups({ pool, open, market }: { pool: CandidatePool; open: OpenCandidate; market: IdeasMarket }) {
   const [limit, setLimit] = useState(batchSize);
-  const scan = useSetupScan(pool, limit);
-  const checked = scan.queries.filter((query) => query.data).length;
-  const pending = scan.queries.some((query) => !query.data && query.isPending);
+  const scan = useSetupScan(pool, limit, market);
+  const evaluated = scan.scanned.filter((item) => item.coverage === "evaluated");
+  const lastChecked = Math.max(0, ...evaluated.map(({ query }) => query.dataUpdatedAt));
   const unscanned = Math.max(0, pool.items.length - limit);
   const heading = useId();
   return <section className="foundation-card setup-scan" aria-labelledby={heading}>
     <div className="setup-scan-header">
-      <div><h2 id={heading}>Matching tickers</h2><p role="status">{scan.rows.length} {scan.rows.length === 1 ? "match" : "matches"} · {checked} of {pool.items.length} checked</p></div>
-      <Button onClick={() => scan.queries.forEach((query) => void query.refetch())} disabled={!scan.queries.length || scan.queries.some((query) => query.isFetching)}>Re-check setups</Button>
+      <div><h2 id={heading}>Matching tickers</h2>
+        {scan.enabled && (evaluated.length > 0 || scan.missing.length > 0 || scan.incomplete.length > 0) && <p role="status">
+          {scan.rows.length} {scan.rows.length === 1 ? "match" : "matches"} · {evaluated.length} of {pool.items.length} checked
+        </p>}</div>
+      {scan.enabled && <Button onClick={() => scan.queries.forEach((query) => void query.refetch())} disabled={!scan.queries.length || scan.queries.some((query) => query.isFetching)}>Re-check setups</Button>}
     </div>
-    {scan.market.error && <p className="setup-scan-message" role="status">Market stance unavailable. {errorText(scan.market.error)}</p>}
-    {scan.settings.error && <p className="setup-scan-message" role="status">Playbook settings unavailable. {errorText(scan.settings.error)}</p>}
-    {!!scan.missing.length && <details className="setup-scan-message">
+    {(!scan.enabled || !scan.rows.length) && <div className="setup-scan-message" role="status">
+      <p>{scanMessage(scan, market.connection, pool.items.length, evaluated.length)}</p>
+      {!scan.enabled && lastChecked > 0 && <p>Last checked · {new Date(lastChecked).toLocaleDateString()}</p>}
+    </div>}
+    {scan.connected && scan.settings.error && <div className="setup-scan-message" role="status"><p>Playbook settings unavailable. {errorText(scan.settings.error)}</p></div>}
+    {scan.enabled && !!scan.missing.length && <details className="setup-scan-message">
       <summary>{scan.missing.length === 1 ? "1 ticker couldn’t be checked" : `${scan.missing.length} tickers couldn’t be checked`}</summary>
-      <ul>{scan.missing.map(({ candidate, query }) => <li key={candidate.conid}>{candidate.symbol} · {errorText(query.error)}</li>)}</ul>
+      <ul>{scan.missing.map(({ candidate, query }) => <li key={candidate.conid}>{candidate.symbol} · {query.error ? errorText(query.error) : "Price history unavailable"}</li>)}</ul>
     </details>}
-    {!scan.rows.length && <p className="setup-scan-message">
-      {pool.items.length ? pending ? "Checking setups…" : checked === 0 ? "Setup results are unavailable." : "No confirmed matches among the tickers checked." : "Add a local watchlist or refresh Leaders to evaluate setups."}
-    </p>}
     {!!scan.rows.length && <div className="setup-results">
       <div className="setup-heading" aria-hidden="true"><span>Ticker</span><span>Matched playbook and reason</span><span>Actions</span></div>
       {scan.rows.map((row) => <SetupRow key={row.candidate.conid} row={row} open={open} />)}
     </div>}
-    <ScanDetails scan={scan} open={open} />
-    {unscanned > 0 && <div className="setup-scan-message"><Button onClick={() => setLimit(limit + batchSize)}>Evaluate next {Math.min(batchSize, unscanned)} names</Button></div>}
+    {scan.enabled && <ScanDetails scan={scan} open={open} />}
+    {scan.enabled && unscanned > 0 && <div className="setup-scan-message"><Button onClick={() => setLimit(limit + batchSize)}>Evaluate next {Math.min(batchSize, unscanned)} names</Button></div>}
   </section>;
 }
 
@@ -86,7 +108,7 @@ function SetupRow({ row, open }: { row: SetupResult; open: OpenCandidate }) {
 }
 
 function ScanDetails({ scan, open }: { scan: ReturnType<typeof useSetupScan>; open: OpenCandidate }) {
-  const evaluated = scan.scanned.filter(({ query }) => query.data);
+  const evaluated = scan.scanned.filter(({ coverage }) => coverage !== "unavailable");
   return <details className="setup-scan-message">
     <summary>Scan details{scan.incomplete.length > 0 && ` · ${scan.incomplete.length} with incomplete evidence`}</summary>
     <p>Candidate pool · Published leaders and local watchlists</p>

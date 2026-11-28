@@ -1,0 +1,67 @@
+import { useEffect, useRef } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePaperBrokerStatus } from "@/hooks/usePaperBrokerConnection";
+import { parallaxApi, type MarketAssessmentResponse } from "@/modules/parallax/api";
+import { analysisKey } from "./api";
+import { useLiveChart } from "./useLiveChart";
+
+const marketKey = ["ideas", "market"] as const;
+const recoveryInterval = 60_000;
+
+export type IdeasConnection = "checking" | "connected" | "disconnected" | "unavailable";
+
+function refreshInterval(market?: MarketAssessmentResponse) {
+  const due = Date.parse(market?.next_reconcile_at ?? "");
+  if (!Number.isFinite(due)) return recoveryInterval;
+  const wait = Math.max(5_000, due - Date.now());
+  return market?.status === "complete" ? wait : Math.min(wait, recoveryInterval);
+}
+
+function useMarketIndex(symbol: string, market: MarketAssessmentResponse | undefined, enabled: boolean) {
+  const evidence = market?.indices.find((item) => item.symbol === symbol);
+  const feed = useLiveChart(enabled ? evidence?.conid ?? 0 : 0, "1min", false);
+  const latest = feed.bars[feed.bars.length - 1];
+  return { symbol, candle: latest?.candle, feed: feed.state, close: evidence?.close, session: evidence?.session_date };
+}
+
+function useMarketReconciliation(connection: IdeasConnection, visible: boolean, market: MarketAssessmentResponse | undefined) {
+  const client = useQueryClient();
+  const previous = useRef<IdeasConnection | undefined>(undefined);
+  const evidence = useRef<string | undefined>(undefined);
+  const signature = market?.evidence_session ? `${market.evidence_session}:${market.posture}:${market.status}` : "";
+  useEffect(() => {
+    if (!visible && connection === "connected") return;
+    const reconnect = connection === "connected" && previous.current !== "connected";
+    previous.current = connection;
+    if (!reconnect) return;
+    void client.invalidateQueries({ queryKey: marketKey }, { cancelRefetch: false }).then(() =>
+      client.invalidateQueries({ queryKey: analysisKey }, { cancelRefetch: false }));
+  }, [client, connection, visible]);
+  useEffect(() => {
+    if (!visible || connection !== "connected" || !signature) return;
+    if (evidence.current && evidence.current !== signature) {
+      void client.invalidateQueries({ queryKey: analysisKey }, { cancelRefetch: false });
+    }
+    evidence.current = signature;
+  }, [client, connection, signature, visible]);
+}
+
+export function useIdeasMarket(visible: boolean) {
+  const { sidecar, status } = usePaperBrokerStatus();
+  const connection: IdeasConnection = sidecar.status === "error" || status.isError ? "unavailable"
+    : sidecar.status === "starting" || status.isPending ? "checking"
+    : status.data?.connected ? "connected" : "disconnected";
+  const enabled = visible && connection === "connected";
+  const assessment = useQuery({
+    queryKey: marketKey, queryFn: ({ signal }) => parallaxApi.marketAssessment(signal), enabled,
+    staleTime: 60_000, retry: false,
+    refetchInterval: (query) => enabled ? refreshInterval(query.state.error ? undefined : query.state.data) : false,
+  });
+  useMarketReconciliation(connection, visible, assessment.data);
+  const spy = useMarketIndex("SPY", assessment.data, enabled);
+  const qqq = useMarketIndex("QQQ", assessment.data, enabled);
+  const iwm = useMarketIndex("IWM", assessment.data, enabled);
+  return { connection, assessment, liveIndices: [spy, qqq, iwm] };
+}
+
+export type IdeasMarket = ReturnType<typeof useIdeasMarket>;

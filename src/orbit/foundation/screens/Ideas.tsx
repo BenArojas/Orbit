@@ -4,6 +4,8 @@ import { create } from "zustand";
 import { Button } from "@ui-sdk/react/button";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { parallaxApi } from "@/modules/parallax/api";
+import { Leaders } from "../ideas/Leaders";
+import { useIdeasMarket } from "../ideas/useIdeasMarket";
 import { MarketStrip } from "../ideas/MarketStrip";
 import { Setups } from "../ideas/Setups";
 import { CandidateLists } from "../ideas/CandidateLists";
@@ -24,6 +26,7 @@ export default function Ideas() {
   const [tab, setTab] = useState<typeof tabs[number]>("Setups");
   const [selected, setSelected] = useState<Candidate | null>(null);
   const [mode, setMode] = useState("chart");
+  const market = useIdeasMarket(!selected);
   const [symbol, setSymbol] = useState("");
   const [searchError, setSearchError] = useState("");
   const [searching, setSearching] = useState(false);
@@ -31,7 +34,7 @@ export default function Ideas() {
   const open = (name: Candidate, compare = false) => { setSelected(name); setMode(compare ? "compare" : "chart"); };
   return <div className="workspace-content ideas-workspace">
     <div className="screen-heading"><h1>What’s your idea?</h1><p>Read the market, find a setup, and inspect the evidence.</p></div>
-    {!selected && <MarketStrip />}
+    {!selected && <MarketStrip {...market} />}
     <form className="ideas-row symbol-search" onSubmit={async (event) => {
       event.preventDefault(); setSearching(true); setSearchError("");
       try { const result = await parallaxApi.resolveConid(symbol.trim().toUpperCase(), "STK"); open({ ...result, name: result.companyName ?? null, lists: [], leader: false }); }
@@ -44,8 +47,9 @@ export default function Ideas() {
       <Suspense fallback={<p role="status">Loading {mode}…</p>}>{mode === "chart" ? <ChartPlanWorkspace key={selected.conid} instrument={selected} chart={(draftPanel) => <IdeasChart name={selected} draftPanel={draftPanel} />} /> : <Compare name={selected} candidates={pool.data?.items ?? []} onSelect={setSelected} />}</Suspense></>
       : <><nav className="ideas-tabs" aria-label="Ideas views">{tabs.map((name) => <Button key={name} aria-current={tab === name ? "page" : undefined} onClick={() => setTab(name)}>{name}</Button>)}</nav>
       {(["Setups", "Leaders", "Watchlists"] as string[]).includes(tab) && !pool.data && <p role="status">{pool.error ? errorText(pool.error) : "Loading candidate pool…"} {pool.error && <Button onClick={() => void pool.refetch()}>Retry candidate pool</Button>}</p>}
-      {tab === "Setups" && pool.data && <Setups pool={pool.data} open={open} />}
-      {(tab === "Leaders" || tab === "Watchlists") && pool.data && <CandidateLists key={tab} pool={pool.data} leaders={tab === "Leaders"} open={open} />}
+      {tab === "Setups" && pool.data && <Setups pool={pool.data} open={open} market={market} />}
+      {tab === "Leaders" && pool.data && <Leaders pool={pool.data} open={open} onOpenWatchlists={() => setTab("Watchlists")} brokerConnected={market.connection === "connected"} />}
+      {tab === "Watchlists" && pool.data && <CandidateLists pool={pool.data} open={open} />}
       {tab === "Alerts" && <Alerts open={open} />}{tab === "Playbooks" && <Playbooks />}
       {tab === "Thesis" && <section className="foundation-card thesis-card"><h2>Start from a thesis</h2>
         <label htmlFor="idea-notes">Idea notes</label>
