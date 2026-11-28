@@ -25,6 +25,7 @@ from services.plan_watch import watch_plan
 from services.tws_errors import TwsPlaceOrderGuardError
 from services.plan_analysis import completed_bars, indicator_evidence, compare, playbook_evidence, session_bars
 from services.ideas_chart import chart_evidence, history_or_empty
+from services.ideas_chart_live import LIVE_CHART_TIMEFRAMES, chart_updates
 from exceptions import IBKRConnectionError, IBKRError, SymbolNotFoundError
 
 router = APIRouter(prefix="/engine", tags=["plan-engine"])
@@ -331,6 +332,20 @@ async def comparison(conid: int, peers: list[int] = Query(default=[], max_length
 @router.get("/chart/{conid}")
 async def chart(conid: int, timeframe: ChartTimeframe = "1d", data=Depends(get_product_data)):
     return await chart_evidence(data, conid, timeframe)
+
+
+async def _chart_lines(adapter, conid, timeframe):
+    async with aclosing(chart_updates(adapter, conid, timeframe)) as updates:
+        async for update in updates:
+            yield json.dumps(update, separators=(",", ":")) + "\n"
+
+
+@router.get("/chart/{conid}/stream")
+async def chart_stream(conid: int, timeframe: ChartTimeframe = "1d", adapter=Depends(get_tws_adapter)):
+    if conid <= 0 or timeframe not in LIVE_CHART_TIMEFRAMES:
+        raise HTTPException(422, detail="This chart interval supports completed candles only.")
+    return StreamingResponse(_chart_lines(adapter, conid, timeframe),
+                             media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/candidates")

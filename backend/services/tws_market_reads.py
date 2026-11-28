@@ -7,7 +7,7 @@ import logging
 import re
 from datetime import date as date_, datetime, timezone
 
-from ib_async import Contract
+from ib_async import BarDataList, Contract
 from exceptions import IBKRConnectionError, IBKRRequestError
 from models.tws_execution_assistant import OrderSnapshot, PositionSnapshot, QuoteSnapshot, ReconciliationSnapshot
 from services.market_data_quality import quote_quality
@@ -204,6 +204,58 @@ class TwsMarketReads:
                 barSizeSetting=bar_size, whatToShow="TRADES", useRTH=True,
                 formatDate=2, keepUpToDate=False, timeout=30,
             )
+
+    def _request_chart_bars(self, ib, contract, bars, duration, bar_size):
+        pending = ib.wrapper.startReq(bars.reqId, contract, container=bars)
+        ib.wrapper.startSubscription(bars.reqId, bars, contract)
+        ib.client.reqHistoricalData(bars.reqId, contract, "", duration, bar_size, "TRADES", True, 2, True, [])
+        return pending
+
+    async def watch_chart_bars(self, conid: int, *, duration: str, bar_size: str):
+        self._a._require_data_connection()
+        contract = self._quote_contract(conid, await self.contract_metadata(conid))
+        ib = self._a._ib
+        bars = BarDataList()
+        bars.reqId, bars.contract = ib.client.getReqId(), contract
+        queue = asyncio.Queue(maxsize=1)
+
+        def offer(batch):
+            if queue.full():
+                queue.get_nowait()
+            queue.put_nowait(batch)
+
+        def disconnected():
+            offer(None)
+
+        def on_error(request_id, code, *_args):
+            if request_id == bars.reqId and code in {162, 165, 200, 354, 366, 420, 10197}:
+                disconnected()
+            elif request_id == -1 and code in {1100, 1101}:
+                disconnected()
+
+        def on_update(updates, _has_new_bar):
+            offer(updates[-4:])
+
+        ib.disconnectedEvent += disconnected
+        ib.errorEvent += on_error
+        bars.updateEvent += on_update
+        try:
+            async with self._a._data_semaphore:
+                pending = self._request_chart_bars(ib, contract, bars, duration, bar_size)
+                await asyncio.wait_for(pending, 15)
+            if not bars:
+                raise IBKRConnectionError("IBKR returned no chart bars")
+            yield self._bars_from_history(bars[-4:])
+            while (batch := await queue.get()) is not None:
+                yield self._bars_from_history(batch)
+        finally:
+            bars.updateEvent -= on_update
+            ib.disconnectedEvent -= disconnected
+            ib.errorEvent -= on_error
+            ib.wrapper._endReq(bars.reqId)
+            ib.wrapper.endSubscription(bars)
+            if ib.isConnected():
+                ib.client.cancelHistoricalData(bars.reqId)
 
     @staticmethod
     def _bars_from_history(raw):

@@ -184,6 +184,13 @@ actually run.
   averages. One- and five-minute charts show the current session, while 15-minute,
   30-minute, and hourly charts display recent sessions. Partial current hours and
   months are excluded. Insufficient history is reflected in the series coverage.
+- Authenticated `GET /engine/chart/{conid}/stream?timeframe=…` pushes
+  regular-session IBKR TRADES candles for intervals from one minute through daily.
+  Each event identifies its instrument and interval. Repeated timestamps revise
+  the forming candle, while rollover triggers completed-history refresh for
+  indicators. The client cancels the subscription when the chart changes or closes.
+  A closed-market status includes the next regular open. This is a display feed
+  with no order effects.
 - Compare includes normalized returns and aligns stock, market, available sector,
   and peers to common sessions. A missing sector mapping/history stays unavailable;
   it does not become a market proxy. These endpoints never submit broker orders.

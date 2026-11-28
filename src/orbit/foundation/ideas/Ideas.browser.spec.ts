@@ -466,3 +466,103 @@ if (!gateway) test("chart keeps candles and drawings through a delayed timeframe
     releaseHistory();
   }
 });
+
+type ControlledChartStream = {
+  streams: { conid: number; interval: string; aborted: boolean }[];
+  push: (index: number, candle: Record<string, unknown>, complete?: boolean) => void;
+  disconnect: (index: number) => void;
+};
+
+declare global {
+  interface Window { controlledChart: ControlledChartStream }
+}
+
+async function installChartStreamFixture(page: Page) {
+  await page.addInitScript(() => {
+    const original = window.fetch.bind(window);
+    const encoder = new TextEncoder();
+    const streams: ControlledChartStream["streams"] = [];
+    const controllers: ReadableStreamDefaultController<Uint8Array>[] = [];
+    const control: ControlledChartStream = {
+      streams,
+      push: (index, candle, complete = false) => {
+        const stream = streams[index];
+        controllers[index].enqueue(encoder.encode(JSON.stringify({
+          type: "bar", conid: stream.conid, timeframe: stream.interval, candle, complete,
+        }) + "\n"));
+      },
+      disconnect: (index) => controllers[index].error(new Error("Fixture transport disconnected")),
+    };
+    (window as Window & { controlledChart: ControlledChartStream }).controlledChart = control;
+    window.fetch = async (input, options) => {
+      const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+      const match = /^\/engine\/chart\/(\d+)\/stream$/.exec(url.pathname);
+      if (!match) return original(input, options);
+      const stream = { conid: Number(match[1]), interval: url.searchParams.get("timeframe")!, aborted: false };
+      streams.push(stream);
+      const body = new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          controllers.push(controller);
+          options?.signal?.addEventListener("abort", () => {
+            stream.aborted = true;
+            try { controller.error(new DOMException("Aborted", "AbortError")); } catch {}
+          }, { once: true });
+        },
+      });
+      return new Response(body, { headers: { "Content-Type": "application/x-ndjson" } });
+    };
+  });
+}
+
+if (!gateway) test("chart candle rollover, recovery, and changing subscriptions keep the plot mounted", async ({ page }) => {
+  await installChartStreamFixture(page);
+  let snapshots = 0;
+  await page.route("http://127.0.0.1:8000/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/engine/chart/1") snapshots++;
+    const headers: Record<string, string> = { ...route.request().headers(), "x-orbit-session": secret };
+    delete headers.origin;
+    await route.fulfill({ response: await route.fetch({ url: `${apiURL}${url.pathname}${url.search}`, headers }) });
+  });
+  await page.goto(`${baseURL}/ideas`);
+  const open = async (ticker: string) => {
+    await page.getByLabel("Stock ticker", { exact: true }).fill(ticker);
+    await page.getByRole("button", { name: "Open chart", exact: true }).click();
+  };
+  await open("NVDA");
+  const chart = page.locator(".ideas-chart-host canvas").first();
+  const canvas = await chart.elementHandle();
+  await expect.poll(() => page.evaluate(() => window.controlledChart.streams[0]?.conid)).toBe(1);
+  await page.getByRole("button", { name: "Draft a plan", exact: true }).click();
+  const editor = page.getByRole("form", { name: "Draft a stock plan" });
+  await editor.getByLabel("Entry limit ($)", { exact: true }).fill("101");
+  await exerciseChartFeed(page, () => snapshots);
+  await expect(editor.getByLabel("Entry limit ($)", { exact: true })).toHaveValue("101");
+  expect(await canvas?.evaluate((node) => node.isConnected)).toBe(true);
+  await page.getByLabel("Chart timeframe", { exact: true }).selectOption("15min");
+  await expect.poll(() => page.evaluate(() => window.controlledChart.streams.map(({ interval, aborted }) => [interval, aborted])))
+    .toEqual([["1d", true], ["1d", true], ["15min", false]]);
+  await open("MSFT");
+  await expect.poll(() => page.evaluate(() => window.controlledChart.streams.map(({ conid, aborted }) => [conid, aborted])))
+    .toEqual([[1, true], [1, true], [1, true], [2, false]]);
+});
+
+async function exerciseChartFeed(page: Page, snapshotCount: () => number) {
+  const initialSnapshots = snapshotCount();
+  await page.evaluate(() => {
+    const { push } = window.controlledChart;
+    push(0, { time: 1_900_000_000, open: 101, high: 102, low: 101, close: 102, volume: 100 });
+    push(0, { time: 1_900_000_000, open: 101, high: 103, low: 101, close: 103, volume: 110 }, true);
+    push(0, { time: 1_900_086_400, open: 103, high: 103, low: 103, close: 103, volume: 20 });
+  });
+  await expect(page.getByText("Updating", { exact: true })).toBeVisible();
+  await expect(page.getByText(/includes forming candle/)).toBeVisible();
+  await expect.poll(snapshotCount).toBeGreaterThan(initialSnapshots);
+  await page.evaluate(() => window.controlledChart.disconnect(0));
+  await expect(page.getByText("Updates unavailable", { exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.controlledChart.streams.length)).toBe(2);
+  await page.evaluate(() => window.controlledChart.push(1, {
+    time: 1_900_086_400, open: 103, high: 104, low: 103, close: 104, volume: 25,
+  }));
+  await expect(page.getByText("Updating", { exact: true })).toBeVisible();
+}

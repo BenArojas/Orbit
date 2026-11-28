@@ -71,6 +71,9 @@ class FixtureData:
     async def contract_metadata(self, conid):
         return {**await self.contract_info(conid), "secType": "STK", "currency": "USD", "min_tick": "0.01"}
 
+    async def watch_chart_bars(self, _conid, *, duration, bar_size):
+        yield []
+
     async def history(self, conid, period, bar):
         exchange = xcals.get_calendar("XNYS")
         sessions = exchange.sessions_in_range(self.now.date() - timedelta(days=800), self.now.date() - timedelta(days=1))

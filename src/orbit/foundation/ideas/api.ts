@@ -1,6 +1,7 @@
-import { sidecarRequest } from "@/lib/sidecarClient";
+import { sidecarRequest, sidecarStream } from "@/lib/sidecarClient";
 import type { CandleData, RSLeadersResponse, WatchlistInfo } from "@/modules/parallax/api";
 
+import type { ChartStreamEvent, LiveChartTimeframe } from "@/types/chartStream";
 import type { ChartTimeframe } from "@/types/chartTimeframe";
 import type { ChartIndicatorId } from "./chartIndicators";
 
@@ -34,6 +35,8 @@ export interface CompareEvidence {
   source: string; sector_symbol: string | null; sector_source: string | null;
   market: Comparison; sector: Comparison; peers: (Comparison & { conid: number })[];
 }
+export const ideasChartKey = (conid: number, timeframe: ChartTimeframe) => ["ideas", "chart", conid, timeframe] as const;
+
 export const ideasApi = {
   candidates: () => sidecarRequest<CandidatePool>("GET", "/engine/candidates"),
   analysis: (conid: number) => sidecarRequest<Analysis>("GET", `/engine/analysis/${conid}`),
@@ -41,6 +44,8 @@ export const ideasApi = {
   savePlaybooks: (settings: Playbooks) => sidecarRequest<Playbooks>("PUT", "/engine/playbooks", settings),
   chart: (conid: number, timeframe: ChartTimeframe, signal?: AbortSignal) =>
     sidecarRequest<ChartEvidence>("GET", `/engine/chart/${conid}?timeframe=${timeframe}`, undefined, signal),
+  chartStream: (conid: number, timeframe: LiveChartTimeframe, signal: AbortSignal) =>
+    sidecarStream<ChartStreamEvent>(`/engine/chart/${conid}/stream?timeframe=${timeframe}`, signal),
   compare: (conid: number, peers: number[]) => sidecarRequest<CompareEvidence>("GET", `/engine/compare/${conid}?${new URLSearchParams(peers.map((id) => ["peers", String(id)]))}`),
   importList: (name: string, tickers: string[]) => sidecarRequest("POST", "/watchlist/import-tickers", { name, tickers }),
 };

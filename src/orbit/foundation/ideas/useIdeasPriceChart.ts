@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { CandlestickSeries, ColorType, CrosshairMode, createChart, HistogramSeries, LineSeries, type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import { isIntradayTimeframe } from "@/types/chartTimeframe";
+import type { ChartStreamBar } from "@/types/chartStream";
 import type { ChartEvidence } from "./api";
 import { chartIndicatorIds, indicators, type ChartIndicatorId } from "./chartIndicators";
 
@@ -53,18 +54,33 @@ function replaceChartData(chart: ReturnType<typeof createPriceChart>, data: Char
   else timeScale.fitContent();
 }
 
-export function useIdeasPriceChart({ host, detachDrawings, data, theme, active }: {
+function applyLiveBars(chart: ReturnType<typeof createPriceChart>, data: ChartEvidence,
+  bars: readonly ChartStreamBar[], lastTime: number) {
+  const baseline = data.candles[data.candles.length - 1]?.time ?? 0;
+  for (const { candle } of bars) {
+    if (candle.time <= baseline || candle.time < lastTime) continue;
+    const time = candle.time as UTCTimestamp;
+    chart.candles.update({ ...candle, time });
+    chart.volume.update({ time, value: candle.volume });
+    lastTime = candle.time;
+  }
+  return lastTime;
+}
+
+export function useIdeasPriceChart({ host, detachDrawings, data, theme, active, liveBars }: {
   host: RefObject<HTMLDivElement | null>;
   detachDrawings: RefObject<(() => void) | null>;
   data?: ChartEvidence;
   theme: string;
   active: readonly ChartIndicatorId[];
+  liveBars: readonly ChartStreamBar[];
 }) {
   const [chart, setChart] = useState<ReturnType<typeof createPriceChart> | null>(null);
   const [hoverTime, setHoverTime] = useState<number | null>(null);
   const [visible, setVisible] = useState("");
   const loadedFrame = useRef<string | null>(null);
-  const hasCandles = !!data?.candles.length;
+  const lastTime = useRef(0);
+  const hasCandles = !!data && (data.candles.length > 0 || liveBars.length > 0);
 
   useLayoutEffect(() => {
     const node = host.current;
@@ -86,11 +102,16 @@ export function useIdeasPriceChart({ host, detachDrawings, data, theme, active }
   }, [chart, host, theme]);
 
   useLayoutEffect(() => {
-    if (!chart || !data?.candles.length) return;
+    if (!chart || !data) return;
     setHoverTime(null);
     replaceChartData(chart, data, loadedFrame.current !== data.timeframe);
     loadedFrame.current = data.timeframe;
+    lastTime.current = 0;
   }, [chart, data]);
+
+  useLayoutEffect(() => {
+    if (chart && data) lastTime.current = applyLiveBars(chart, data, liveBars, lastTime.current);
+  }, [chart, data, liveBars]);
 
   useLayoutEffect(() => {
     for (const key of chartIndicatorIds) chart?.lines[key].applyOptions({ visible: active.includes(key) });

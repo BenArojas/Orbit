@@ -1,0 +1,85 @@
+import { useEffect, useState } from "react";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { ApiError } from "@/lib/sidecarClient";
+import { supportsChartStream, type ChartFeedState, type ChartStreamBar, type LiveChartTimeframe } from "@/types/chartStream";
+import type { ChartTimeframe } from "@/types/chartTimeframe";
+import { ideasApi, ideasChartKey, type ChartEvidence } from "./api";
+
+type Display = { key: string; state: ChartFeedState; bars: ChartStreamBar[] };
+const EMPTY_BARS: ChartStreamBar[] = [];
+const terminalCodes = [401, 403, 404, 422];
+const chartKey = (conid: number, timeframe: ChartTimeframe) => `${conid}:${timeframe}`;
+
+function mergeBar(bars: ChartStreamBar[], event: ChartStreamBar) {
+  const next = new Map(bars.map((bar) => [bar.candle.time, bar]));
+  if (!next.get(event.candle.time)?.complete || event.complete) next.set(event.candle.time, event);
+  return [...next.values()].sort((a, b) => a.candle.time - b.candle.time).slice(-512);
+}
+
+function subscribeToChart(conid: number, timeframe: LiveChartTimeframe, client: QueryClient,
+  publish: (state: ChartFeedState, bar?: ChartStreamBar) => void) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const queryKey = ideasChartKey(conid, timeframe);
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let refresh: ReturnType<typeof setTimeout> | undefined;
+  let delay = 2_000;
+  let recovery = false;
+
+  const refreshHistory = () => {
+    clearTimeout(refresh);
+    refresh = setTimeout(() => { if (!signal.aborted) void client.invalidateQueries({ queryKey }); }, 250);
+  };
+
+  async function connect() {
+    let nextOpen: number | null = null;
+    let closed = false;
+    try {
+      for await (const event of ideasApi.chartStream(conid, timeframe, signal)) {
+        if (signal.aborted) return;
+        if (event.conid !== conid || event.timeframe !== timeframe) continue;
+        if (event.type === "status") {
+          closed = event.state === "closed";
+          nextOpen = event.retryAt;
+          break;
+        }
+        const candles = client.getQueryData<ChartEvidence>(queryKey)?.candles;
+        const latest = candles?.[candles.length - 1]?.time ?? 0;
+        if (recovery || (event.complete && event.candle.time > latest)) refreshHistory();
+        recovery = false;
+        delay = 2_000;
+        publish("updating", event);
+      }
+    } catch (error) {
+      if (error instanceof ApiError && terminalCodes.includes(error.status)) {
+        if (!signal.aborted) publish("unavailable");
+        return;
+      }
+    }
+    if (signal.aborted) return;
+    publish(closed ? "closed" : "unavailable");
+    if (closed && nextOpen === null) return;
+    recovery = true;
+    retry = setTimeout(() => void connect(), nextOpen === null ? delay : Math.max(250, nextOpen - Date.now()));
+    delay = Math.min(30_000, delay * 2);
+  }
+
+  void connect();
+  return () => { controller.abort(); clearTimeout(retry); clearTimeout(refresh); };
+}
+
+export function useLiveChart(conid: number, timeframe: ChartTimeframe) {
+  const client = useQueryClient();
+  const [display, setDisplay] = useState<Display>();
+  const key = chartKey(conid, timeframe);
+  useEffect(() => {
+    if (!supportsChartStream(timeframe)) return;
+    return subscribeToChart(conid, timeframe, client, (state, bar) => {
+      setDisplay((prior) => {
+        const bars = prior?.key === key ? prior.bars : EMPTY_BARS;
+        return { key, state, bars: bar ? mergeBar(bars, bar) : bars };
+      });
+    });
+  }, [client, conid, timeframe, key]);
+  return display?.key === key ? display : { state: "connecting" as const, bars: EMPTY_BARS };
+}

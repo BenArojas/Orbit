@@ -532,6 +532,10 @@ class TwsBrokerAdapter:
         return await self._reads.historical_data(conid, duration=duration, bar_size=bar_size)
 
 
+    def watch_chart_bars(self, conid: int, *, duration: str, bar_size: str):
+        return self._reads.watch_chart_bars(conid, duration=duration, bar_size=bar_size)
+
+
     async def _earliest_data_at(self, contract: Contract) -> datetime | None:
         return await self._reads._earliest_data_at(contract)
 
