@@ -130,3 +130,21 @@
 .compare-plot text { fill:var(--ink2); font:13px "Geist Mono Variable",monospace; }
 .comparison-readings { border-bottom:1px solid var(--edge); }
 @media(max-width:1180px) { .ideas-workspace { padding:24px 20px 50px; } }
+.strength-compare { display:grid; gap:10px; min-width:0; }
+.strength-toolbar, .strength-controls, .strength-toggle, .strength-legend { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; }
+.strength-toolbar { justify-content:space-between; }
+.strength-toolbar > span, .strength-legend span { color:var(--ink2); font-size:12px; }
+.strength-controls label { display:flex; align-items:center; gap:6px; }
+.strength-controls label select { margin:0; width:auto; }
+.strength-results { min-width:0; padding:12px; background:var(--card); border:1px solid var(--edge); border-radius:8px; }
+.strength-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:10px 0; }
+.strength-card { min-width:0; padding:8px 11px; border:1px solid var(--edge); border-radius:7px; overflow-wrap:anywhere; }
+.strength-card[data-active=true] { background:color-mix(in srgb,var(--c30) 8%,var(--card)); }
+.strength-card dt, .strength-card .strength-detail { color:var(--ink2); font-size:12px; font-weight:400; }
+.strength-card dd { margin:0; font-size:17px; font-weight:700; font-variant-numeric:tabular-nums; }
+.strength-card[data-tone=up] dd:first-of-type { color:var(--up); }
+.strength-card[data-tone=down] dd:first-of-type { color:var(--down); }
+.strength-legend { margin:10px 0 4px; font-size:12px; }
+.strength-legend strong:first-child { color:var(--c30); }
+.strength-legend strong:nth-child(2) { color:var(--warn); }
+.strength-chart { width:100%; height:clamp(260px,44vh,470px); min-width:0; overflow:hidden; }

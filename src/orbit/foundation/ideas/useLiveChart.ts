@@ -17,7 +17,7 @@ function mergeBar(bars: ChartStreamBar[], event: ChartStreamBar) {
 }
 
 function subscribeToChart(conid: number, timeframe: LiveChartTimeframe, client: QueryClient,
-  publish: (state: ChartFeedState, bar?: ChartStreamBar) => void) {
+  publish: (state: ChartFeedState, bar?: ChartStreamBar) => void, refreshOnUpdate: boolean) {
   const controller = new AbortController();
   const { signal } = controller;
   const queryKey = ideasChartKey(conid, timeframe);
@@ -45,7 +45,7 @@ function subscribeToChart(conid: number, timeframe: LiveChartTimeframe, client: 
         }
         const candles = client.getQueryData<ChartEvidence>(queryKey)?.candles;
         const latest = candles?.[candles.length - 1]?.time ?? 0;
-        if (recovery || (event.complete && event.candle.time > latest)) refreshHistory();
+        if (refreshOnUpdate && (recovery || (event.complete && event.candle.time > latest))) refreshHistory();
         recovery = false;
         delay = 2_000;
         publish("updating", event);
@@ -68,18 +68,18 @@ function subscribeToChart(conid: number, timeframe: LiveChartTimeframe, client: 
   return () => { controller.abort(); clearTimeout(retry); clearTimeout(refresh); };
 }
 
-export function useLiveChart(conid: number, timeframe: ChartTimeframe) {
+export function useLiveChart(conid: number, timeframe: ChartTimeframe, refreshOnUpdate = true) {
   const client = useQueryClient();
   const [display, setDisplay] = useState<Display>();
   const key = chartKey(conid, timeframe);
   useEffect(() => {
-    if (!supportsChartStream(timeframe)) return;
+    if (conid <= 0 || !supportsChartStream(timeframe)) return;
     return subscribeToChart(conid, timeframe, client, (state, bar) => {
       setDisplay((prior) => {
         const bars = prior?.key === key ? prior.bars : EMPTY_BARS;
         return { key, state, bars: bar ? mergeBar(bars, bar) : bars };
       });
-    });
-  }, [client, conid, timeframe, key]);
+    }, refreshOnUpdate);
+  }, [client, conid, timeframe, key, refreshOnUpdate]);
   return display?.key === key ? display : { state: "connecting" as const, bars: EMPTY_BARS };
 }

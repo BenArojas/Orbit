@@ -7,8 +7,9 @@ from datetime import date, datetime, timedelta, timezone
 
 import exchange_calendars as xcals
 
-from exceptions import IBKRError
+from exceptions import IBKRError, SymbolNotFoundError
 from models.chart_timeframe import ChartTimeframe
+from models.strength_compare import ComparisonSnapshot, StrengthCandle, StrengthSeries, StrengthSession
 from services.indicators import IndicatorService
 from services.plan_analysis import completed_bars, indicator_evidence
 from services.plan_values import ET
@@ -157,4 +158,85 @@ async def chart_evidence(data, conid, timeframe: ChartTimeframe):
         "coverage": daily_history.get("coverage", {}),
         "issues": [history["coverage"]["reason"] for history in (daily_history, weekly_history, *extra_history)
                    if not history.get("data") and history.get("coverage", {}).get("reason")],
+    }
+
+
+def _strength_session(now) -> StrengthSession:
+    calendar = xcals.get_calendar("XNYS")
+    day = now.astimezone(ET).date()
+    session = calendar.date_to_session(day, direction="previous")
+    opens = calendar.session_open(session)
+    if opens > now:
+        session = calendar.previous_session(session)
+        opens = calendar.session_open(session)
+    closes = calendar.session_close(session)
+    return {"date": session.date().isoformat(), "open": int(opens.timestamp()),
+            "close": int(closes.timestamp()), "is_open": opens <= now < closes}
+
+
+async def _strength_benchmark(data, symbol):
+    if not symbol:
+        return None
+    try:
+        return await data.get_conid(symbol, sec_type="STK")
+    except (IBKRError, SymbolNotFoundError):
+        return None
+
+
+async def _strength_metadata(data, conid):
+    try:
+        return await data.contract_info(conid)
+    except (IBKRError, SymbolNotFoundError):
+        return {}
+
+
+def _strength_candle(row, timeframe) -> StrengthCandle:
+    stamp = datetime.fromtimestamp(row["t"] / 1000, timezone.utc)
+    if timeframe == "1w":
+        stamp = stamp - timedelta(days=stamp.weekday())
+    return {"time": int(stamp.timestamp()), "open": row["o"], "high": row["h"],
+            "low": row["l"], "close": row["c"], "volume": row["v"]}
+
+
+def _strength_candles(history, timeframe, now, session):
+    if session:
+        lower, upper = session["open"] * 1000, session["close"] * 1000
+        rows = [row for row in history.get("data", []) if lower <= row["t"] < upper]
+        bars = _intraday_bars({"data": rows}, now, INTERVALS[timeframe].minutes)
+    elif timeframe == "1m":
+        bars = _monthly_bars(history, now)
+    else:
+        bars = completed_bars(history, now, weekly=timeframe == "1w")
+    candles = (_strength_candle(row, timeframe) for row in bars[-390 if session else -120:])
+    by_time = {candle["time"]: candle for candle in candles}
+    return [by_time[time] for time in sorted(by_time)]
+
+
+def _strength_series(conid, symbol, histories, timeframe, now, session) -> StrengthSeries:
+    if conid is None:
+        issue = f"{symbol} could not be resolved." if symbol else "No verified sector benchmark."
+        return {"conid": None, "symbol": symbol, "candles": [], "issue": issue}
+    candles = _strength_candles(histories[conid], timeframe, now, session)
+    issue = None if candles else histories[conid].get("coverage", {}).get("reason") or "No completed bars for this window."
+    return {"conid": conid, "symbol": symbol, "candles": candles, "issue": issue}
+
+
+async def comparison_snapshot(data, conid: int, timeframe: ChartTimeframe, *,
+                              now: datetime) -> ComparisonSnapshot:
+    interval = INTERVALS[timeframe]
+    session = _strength_session(now) if interval.minutes else None
+    metadata, market = await asyncio.gather(_strength_metadata(data, conid), _strength_benchmark(data, "SPY"))
+    sector_symbol = metadata.get("sector_etf")
+    sector = await _strength_benchmark(data, sector_symbol)
+    instruments = {"stock": (conid, metadata.get("symbol")), "market": (market, "SPY"),
+                   "sector": (sector, sector_symbol)}
+    ids = sorted({cid for cid, _ in instruments.values() if cid is not None})
+    period = "5d" if session else interval.period
+    raw = await asyncio.gather(*(history_or_empty(data, cid, period, timeframe) for cid in ids))
+    histories = dict(zip(ids, raw))
+    return {
+        "timeframe": timeframe, "session": session,
+        "stock": _strength_series(*instruments["stock"], histories, timeframe, now, session),
+        "market": _strength_series(*instruments["market"], histories, timeframe, now, session),
+        "sector": _strength_series(*instruments["sector"], histories, timeframe, now, session),
     }

@@ -101,6 +101,8 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
   await page.getByRole("button", { name: "Setups", exact: true }).click();
   await expect(page.getByRole("article", { name: "NVDA", exact: true })).toHaveCount(1);
   await page.getByRole("button", { name: "Compare NVDA", exact: true }).first().click();
+  await expect(page.getByLabel("Strength timeframe")).toHaveValue("1min");
+  await page.getByRole("button", { name: "Returns", exact: true }).click();
   await expect(page.getByText("Leading SPY", { exact: true })).toBeVisible();
   await page.getByLabel("Compare peers", { exact: true }).fill("AMD");
   await page.getByRole("button", { name: "Compare peers", exact: true }).click();
@@ -120,6 +122,7 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
   await page.getByLabel("Stock ticker").fill("MSFT");
   await page.getByRole("button", { name: "Open chart", exact: true }).click();
   await page.getByRole("button", { name: "Compare", exact: true }).click();
+  await page.getByRole("button", { name: "Returns", exact: true }).click();
   await expect(page.getByText("Lagging SPY", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Chart", exact: true }).click();
@@ -183,6 +186,8 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
   await expect(page.getByText(/200 SMA needs 200 weeks/)).toBeVisible();
   await expect(page.getByText(/9 EMA needs 27 weeks; 20 available/)).toBeVisible();
   await page.getByRole("button", { name: "Compare", exact: true }).click();
+  await expect(page.getByText("No verified sector benchmark.")).toBeVisible();
+  await page.getByRole("button", { name: "Returns", exact: true }).click();
   await expect(page.getByText(/Unavailable — no verified mapping/)).toBeVisible();
   await page.getByLabel("Compare period", { exact: true }).selectOption("1Y");
   await expect(page.getByText("Comparison unavailable", { exact: true })).toBeVisible();
@@ -576,4 +581,75 @@ async function exerciseChartFeed(page: Page, snapshotCount: () => number) {
     time: 1_900_086_400, open: 103, high: 104, low: 103, close: 104, volume: 25,
   }));
   await expect(page.getByText("Updating", { exact: true })).toBeVisible();
+}
+
+if (!gateway) test("strength aligns live bars, preserves the plot on timeframe changes, and handles missing sectors", async ({ page }) => {
+  await installChartStreamFixture(page);
+  const open = Date.parse("2026-11-27T14:30:00Z") / 1000;
+  let release = () => {};
+  const hold = new Promise<void>((resolveDelay) => { release = resolveDelay; });
+  await installStrengthSnapshotFixture(page, open, hold);
+  try {
+    await page.goto(`${baseURL}/ideas`);
+    await page.getByLabel("Stock ticker", { exact: true }).fill("NVDA");
+    await page.getByRole("button", { name: "Open chart", exact: true }).click();
+    await page.getByRole("button", { name: "Compare", exact: true }).click();
+    const timeframe = page.getByLabel("Strength timeframe");
+    await expect(timeframe.getByRole("option")).toHaveCount(9);
+    const market = page.locator(".strength-card").filter({ hasText: "Market · SPY" });
+    await expect(market).toContainText("In line");
+    await expect.poll(() => page.evaluate(() => window.controlledChart.streams.filter((s) => s.interval === "1min").map((s) => s.conid).sort())).toEqual([1, 10, 20]);
+    const next = open + 60;
+    await pushStrengthBar(page, 1, strengthFixtureCandle(next, 103));
+    await expect(market).toContainText("In line");
+    await pushStrengthBar(page, 10, strengthFixtureCandle(next, 101));
+    await expect(market).toContainText("+2.00 pts since the open");
+    await expect(market).toContainText("forming");
+    await page.getByRole("button", { name: "Sector · SMH", exact: true }).click();
+    await expect(page.getByRole("img", { name: /NVDA and SMH/ })).toBeVisible();
+    const canvas = await page.locator(".strength-chart canvas").first().elementHandle();
+    await timeframe.selectOption("15min");
+    await expect(page.getByRole("status").filter({ hasText: "Loading NVDA · 15 minutes" })).toBeVisible();
+    expect(await canvas?.evaluate((node) => node.isConnected)).toBe(true);
+    release();
+    await expect(page.getByText("Regular session · 2026-11-27 · ET · 15 minutes")).toBeVisible();
+    expect(await canvas?.evaluate((node) => node.isConnected)).toBe(true);
+    await page.getByLabel("Compare stock").selectOption("3");
+    await expect(page.getByText("No verified sector benchmark.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sector", exact: true })).toBeDisabled();
+    await expect(page.getByRole("img", { name: /NEW and SPY/ })).toBeVisible();
+  } finally {
+    release();
+  }
+});
+
+async function pushStrengthBar(page: Page, conid: number, candle: Record<string, unknown>) {
+  await page.evaluate(({ conid: id, candle: bar }) => {
+    const index = window.controlledChart.streams.findIndex((stream) => stream.conid === id && stream.interval === "1min" && !stream.aborted);
+    window.controlledChart.push(index, bar);
+  }, { conid, candle });
+}
+
+const strengthFixtureCandle = (time: number, close: number) => ({ time, open: 100, high: Math.max(100, close), low: Math.min(100, close), close, volume: 10 });
+
+async function installStrengthSnapshotFixture(page: Page, open: number, hold: Promise<void>) {
+  const bars = (conid: number, symbol: string) => ({ conid, symbol, candles: [strengthFixtureCandle(open, 100)], issue: null });
+  await page.route("http://127.0.0.1:8000/**", async (route) => {
+    const url = new URL(route.request().url());
+    const match = /^\/engine\/compare\/(\d+)\/snapshot$/.exec(url.pathname);
+    if (match) {
+      const timeframe = url.searchParams.get("timeframe");
+      if (timeframe === "15min") await hold;
+      const conid = Number(match[1]);
+      await route.fulfill({ json: {
+        timeframe, stock: bars(conid, conid === 3 ? "NEW" : "NVDA"), market: bars(10, "SPY"),
+        sector: conid === 3 ? { conid: null, symbol: null, candles: [], issue: "No verified sector benchmark." } : bars(20, "SMH"),
+        session: { date: "2026-11-27", open, close: open + 210 * 60, is_open: true },
+      } });
+      return;
+    }
+    const headers: Record<string, string> = { ...route.request().headers(), "x-orbit-session": secret };
+    delete headers.origin;
+    await route.fulfill({ response: await route.fetch({ url: `${apiURL}${url.pathname}${url.search}`, headers }) });
+  });
 }

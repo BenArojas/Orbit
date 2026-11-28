@@ -24,7 +24,7 @@ from services.plan_store import PlanConflict
 from services.plan_watch import watch_plan
 from services.tws_errors import TwsPlaceOrderGuardError
 from services.plan_analysis import completed_bars, indicator_evidence, compare, playbook_evidence, session_bars
-from services.ideas_chart import chart_evidence, history_or_empty
+from services.ideas_chart import chart_evidence, comparison_snapshot, history_or_empty
 from services.ideas_chart_live import LIVE_CHART_TIMEFRAMES, chart_updates
 from exceptions import IBKRConnectionError, IBKRError, SymbolNotFoundError
 
@@ -327,6 +327,13 @@ async def comparison(conid: int, peers: list[int] = Query(default=[], max_length
             "market": results[market_id],
             "sector": results[sector_id] if sector_id else {"status": "unavailable", "reason": "Sector mapping or history unavailable"},
             "peers": [{"conid": cid, **results[cid]} for cid in peers]}
+
+
+@router.get("/compare/{conid}/snapshot")
+async def compare_snapshot(conid: int, timeframe: ChartTimeframe = "1min", data=Depends(get_product_data)):
+    if conid <= 0:
+        raise HTTPException(422, detail="A valid stock contract is required.")
+    return await comparison_snapshot(data, conid, timeframe, now=datetime.now(timezone.utc))
 
 
 @router.get("/chart/{conid}")

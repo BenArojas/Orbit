@@ -3,6 +3,7 @@ import type { CandleData, RSLeadersResponse, WatchlistInfo } from "@/modules/par
 
 import type { ChartStreamEvent, LiveChartTimeframe } from "@/types/chartStream";
 import type { ChartTimeframe } from "@/types/chartTimeframe";
+import type { ComparisonSnapshot } from "@/types/strengthCompare";
 import type { ChartIndicatorId } from "./chartIndicators";
 
 export const playbookNames = { lpb: "Leader pullback", bo: "Breakout", bor: "Breakout and retest", ath: "All-time-high retest", orb: "Opening high breakout" };
@@ -46,6 +47,8 @@ export const ideasApi = {
     sidecarRequest<ChartEvidence>("GET", `/engine/chart/${conid}?timeframe=${timeframe}`, undefined, signal),
   chartStream: (conid: number, timeframe: LiveChartTimeframe, signal: AbortSignal) =>
     sidecarStream<ChartStreamEvent>(`/engine/chart/${conid}/stream?timeframe=${timeframe}`, signal),
+  comparisonSnapshot: (conid: number, timeframe: ChartTimeframe, signal?: AbortSignal) =>
+    sidecarRequest<ComparisonSnapshot>("GET", `/engine/compare/${conid}/snapshot?timeframe=${timeframe}`, undefined, signal),
   compare: (conid: number, peers: number[]) => sidecarRequest<CompareEvidence>("GET", `/engine/compare/${conid}?${new URLSearchParams(peers.map((id) => ["peers", String(id)]))}`),
   importList: (name: string, tickers: string[]) => sidecarRequest("POST", "/watchlist/import-tickers", { name, tickers }),
 };
