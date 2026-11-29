@@ -31,7 +31,7 @@ export default function Ideas() {
   const [mode, setMode] = useState<StockView>("chart");
   const showMarket = !selected && tab !== "Thesis" && tab !== "Watchlists" && tab !== "Alerts";
   const market = useIdeasMarket(showMarket);
-  const pool = useQuery({ queryKey: ["ideas", "candidates"], queryFn: ideasApi.candidates, retry: false });
+  const pool = useQuery({ queryKey: ["ideas", "candidates"], queryFn: ideasApi.candidates, enabled: market.sidecarStatus === "ready", retry: false });
   const open = (name: Candidate, compare = false) => { setSelected(name); setMode(compare ? "compare" : "chart"); };
   const search = <TickerSearch label={selected ? "Change symbol" : "Search ticker"} candidates={pool.data?.items}
     onSelect={(stock) => selected ? setSelected(stock) : open(stock)} />;
@@ -42,7 +42,7 @@ export default function Ideas() {
       : <><header className="ideas-heading"><h1>Ideas</h1>{search}</header>{showMarket && <MarketStrip {...market} />}</>}
     {selected ? <Suspense fallback={<p role="status">Loading {mode}…</p>}>{mode === "chart" ? <ChartPlanWorkspace key={selected.conid} instrument={selected} chart={(draftPanel, draftAction) => <IdeasChart name={selected} draftPanel={draftPanel} draftAction={draftAction} />} /> : <Compare name={selected} candidates={pool.data?.items ?? []} onSelect={setSelected} />}</Suspense>
       : <><nav className="ideas-tabs" aria-label="Ideas views">{tabs.map((name) => <Button key={name} aria-current={tab === name ? "page" : undefined} onClick={() => setTab(name)}>{name}</Button>)}</nav>
-      {(["Setups", "Leaders", "Watchlists"] as string[]).includes(tab) && !pool.data && <p role="status">{pool.error ? errorText(pool.error) : "Loading candidate pool…"} {pool.error && <Button onClick={() => void pool.refetch()}>Retry candidate pool</Button>}</p>}
+      {(["Setups", "Leaders", "Watchlists"] as string[]).includes(tab) && !pool.data && <p role="status">{pool.error ? errorText(pool.error) : market.sidecarStatus === "error" ? "Orbit’s data service is unavailable." : "Loading candidate pool…"} {pool.error && <Button onClick={() => void pool.refetch()}>Retry candidate pool</Button>}</p>}
       {tab === "Setups" && pool.data && <Setups pool={pool.data} open={open} market={market} />}
       {tab === "Leaders" && pool.data && <Leaders pool={pool.data} open={open} onOpenWatchlists={() => setTab("Watchlists")} brokerConnected={market.connection === "connected"} />}
       {tab === "Watchlists" && pool.data && <CandidateLists pool={pool.data} open={open} />}

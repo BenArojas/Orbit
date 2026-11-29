@@ -61,7 +61,7 @@ export function useIdeasMarket(visible: boolean) {
   const spy = useMarketIndex("SPY", assessment.data, enabled);
   const qqq = useMarketIndex("QQQ", assessment.data, enabled);
   const iwm = useMarketIndex("IWM", assessment.data, enabled);
-  return { connection, assessment, liveIndices: [spy, qqq, iwm] };
+  return { connection, sidecarStatus: sidecar.status, assessment, liveIndices: [spy, qqq, iwm] };
 }
 
 export type IdeasMarket = ReturnType<typeof useIdeasMarket>;
