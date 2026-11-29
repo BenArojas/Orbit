@@ -153,7 +153,7 @@
 @keyframes foundation-shimmer { to { background-position:-200% 0; } }
 @media(max-width:1180px) {
   .foundation-body { --agent-dock-width:300px; }
-  .shell-tools [aria-label="Pro details"], .shell-tools kbd { display:none; }
+  .shell-tools kbd { display:none; }
   .ideas-grid { grid-template-columns:1fr; }
   .thesis-card { min-height:0; }
 }

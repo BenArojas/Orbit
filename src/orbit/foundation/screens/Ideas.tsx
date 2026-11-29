@@ -7,6 +7,7 @@ import { useAgentWorkspaceTicker } from "../agent/useAgentWorkspaceTicker";
 import { Leaders } from "../ideas/Leaders";
 import { useIdeasMarket } from "../ideas/useIdeasMarket";
 import { MarketStrip } from "../ideas/MarketStrip";
+import { StockWatchlistControl } from "../ideas/StockWatchlistControl";
 import { StockWorkspaceHeader, type StockView } from "../ideas/StockWorkspaceHeader";
 import { Setups } from "../ideas/Setups";
 import { CandidateLists } from "../ideas/CandidateLists";
@@ -28,14 +29,16 @@ export default function Ideas() {
   const [selected, setSelected] = useState<Candidate | null>(null);
   useAgentWorkspaceTicker(selected?.symbol ?? null);
   const [mode, setMode] = useState<StockView>("chart");
-  const showMarket = !selected && tab !== "Thesis" && tab !== "Watchlists";
+  const showMarket = !selected && tab !== "Thesis" && tab !== "Watchlists" && tab !== "Alerts";
   const market = useIdeasMarket(showMarket);
   const pool = useQuery({ queryKey: ["ideas", "candidates"], queryFn: ideasApi.candidates, retry: false });
   const open = (name: Candidate, compare = false) => { setSelected(name); setMode(compare ? "compare" : "chart"); };
   const search = <TickerSearch label={selected ? "Change symbol" : "Search ticker"} candidates={pool.data?.items}
     onSelect={(stock) => selected ? setSelected(stock) : open(stock)} />;
   return <div className="workspace-content ideas-workspace">
-    {selected ? <StockWorkspaceHeader stock={selected} view={mode} onView={setMode} onBack={() => setSelected(null)} search={search} />
+    {selected ? <StockWorkspaceHeader stock={selected} view={mode} onView={setMode} onBack={() => setSelected(null)} search={search}
+      watchlistAction={<StockWatchlistControl key={selected.conid} stock={pool.data?.items.find((item) => item.conid === selected.conid) ?? selected}
+        lists={pool.data?.watchlists ?? []} />} />
       : <><header className="ideas-heading"><h1>Ideas</h1>{search}</header>{showMarket && <MarketStrip {...market} />}</>}
     {selected ? <Suspense fallback={<p role="status">Loading {mode}…</p>}>{mode === "chart" ? <ChartPlanWorkspace key={selected.conid} instrument={selected} chart={(draftPanel, draftAction) => <IdeasChart name={selected} draftPanel={draftPanel} draftAction={draftAction} />} /> : <Compare name={selected} candidates={pool.data?.items ?? []} onSelect={setSelected} />}</Suspense>
       : <><nav className="ideas-tabs" aria-label="Ideas views">{tabs.map((name) => <Button key={name} aria-current={tab === name ? "page" : undefined} onClick={() => setTab(name)}>{name}</Button>)}</nav>
@@ -43,7 +46,7 @@ export default function Ideas() {
       {tab === "Setups" && pool.data && <Setups pool={pool.data} open={open} market={market} />}
       {tab === "Leaders" && pool.data && <Leaders pool={pool.data} open={open} onOpenWatchlists={() => setTab("Watchlists")} brokerConnected={market.connection === "connected"} />}
       {tab === "Watchlists" && pool.data && <CandidateLists pool={pool.data} open={open} />}
-      {tab === "Alerts" && <Alerts open={open} />}{tab === "Playbooks" && <Playbooks />}
+      {tab === "Alerts" && <Alerts open={open} connection={market.connection} />}{tab === "Playbooks" && <Playbooks />}
       {tab === "Thesis" && <ThesisPanel notes={notes} onNotesChange={setNotes} /> }</>}
   </div>;
 }

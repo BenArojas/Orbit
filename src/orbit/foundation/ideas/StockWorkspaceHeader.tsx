@@ -4,14 +4,14 @@ import type { Candidate } from "./api";
 
 export type StockView = "chart" | "compare";
 
-export function StockWorkspaceHeader({ stock, view, onView, onBack, search }: {
-  stock: Candidate; view: StockView; onView: (view: StockView) => void; onBack: () => void; search: ReactNode;
+export function StockWorkspaceHeader({ stock, view, onView, onBack, search, watchlistAction }: {
+  stock: Candidate; view: StockView; onView: (view: StockView) => void; onBack: () => void; search: ReactNode; watchlistAction?: ReactNode;
 }) {
   return <header className="stock-workspace-header">
     <button className="stock-back" type="button" onClick={onBack}>
       <ArrowLeft aria-hidden="true" size={15} />Back to ideas
     </button>
-    <div className="stock-identity"><h1>{stock.symbol}</h1>{stock.name && <p>{stock.name}</p>}</div>
+    <div className="stock-identity"><div><h1>{stock.symbol}</h1>{stock.name && <p>{stock.name}</p>}</div>{watchlistAction}</div>
     <div className="stock-view-bar">
       <nav className="stock-view-switch" aria-label="Stock views">
         <button type="button" aria-pressed={view === "chart"} onClick={() => onView("chart")}>Chart</button>

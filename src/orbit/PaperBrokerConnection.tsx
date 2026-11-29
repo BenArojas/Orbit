@@ -38,7 +38,7 @@ export function PaperBrokerConnection() {
   const description = connected ? isPaperPort(connectedPort) ? `${paperApps[connectedPort]} · Paper account` : "Interactive Brokers"
     : broker?.api_server_available ? "Broker app detected. Choose the app you’re using to connect."
       : "Open TWS or IB Gateway and sign in to your paper account.";
-  return <section className="foundation-card settings-card broker-settings" data-agent-hidden aria-labelledby={id}>
+  return <section id="paper-broker" className="foundation-card settings-card broker-settings" data-agent-hidden aria-labelledby={id}>
     <h2 id={id}>Paper broker connection</h2>
     <div className="broker-settings-row">
       <div role="status"><strong className="broker-state" data-state={connected && !status.isError ? "connected" : failed || sidecar.status === "error" ? "error" : "idle"}>{label}</strong><p>{description}</p></div>

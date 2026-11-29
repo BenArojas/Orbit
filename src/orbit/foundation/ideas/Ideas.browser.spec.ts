@@ -714,6 +714,27 @@ if (!gateway) test("Ideas pauses offline, keeps published leaders, and resumes m
   await expect(setups.getByText(/Last checked/)).toBeVisible();
   await expect(setups.getByRole("article", { name: "NVDA", exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.controlledChart.streams.every((stream) => stream.aborted))).toBe(true);
+  await page.getByRole("button", { name: "Alerts", exact: true }).click();
+  await expect(page.getByText("Alert checks are waiting for IBKR")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Alert rules" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Recent hits" })).toBeVisible();
+  await page.getByRole("button", { name: "Leaders", exact: true }).click();
+  await page.getByRole("button", { name: "Open NVDA chart", exact: true }).click();
+  const chart = page.getByRole("region", { name: "NVDA chart and plan" });
+  const draft = chart.getByRole("button", { name: "Draft a plan", exact: true });
+  const alert = chart.getByRole("button", { name: "Price alert", exact: true });
+  await expect(chart.getByText("Connect IBKR to load the NVDA chart")).toBeVisible();
+  await expect(chart.getByRole("link", { name: "Paper broker settings" })).toHaveAttribute("href", "/settings#paper-broker");
+  await expect(draft).toHaveCount(0);
+  await expect(alert).toHaveCount(0);
+  session.connected = true;
+  await expect(draft).toBeVisible({ timeout: 12_000 });
+  await expect(alert).toBeVisible();
+  await draft.click();
+  session.connected = false;
+  await expect(chart.getByText(/Last available/)).toBeVisible({ timeout: 12_000 });
+  await expect(alert).toHaveCount(0);
+  await expect(chart.getByRole("form", { name: "Draft a stock plan" })).toBeVisible();
 });
 
 async function checkSavedLeaders(page: Page) {
@@ -723,6 +744,13 @@ async function checkSavedLeaders(page: Page) {
   await expect(leaders.getByRole("columnheader", { name: "Published RS" })).toBeVisible();
   await expect(leaders.getByRole("row").filter({ hasText: "NVDA" })).toContainText("88");
   await expect(leaders.getByText(/fixture-revision/)).toBeHidden();
+  await leaders.getByText("Source details", { exact: true }).click();
+  await expect(leaders.getByText(/fixture-revision/)).toHaveCount(0);
+  await expect(leaders.getByRole("columnheader", { name: "Actions" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Show pro details" }).click();
+  await page.getByRole("button", { name: "Ideas", exact: true }).click();
+  await page.getByRole("button", { name: "Leaders", exact: true }).click();
   await leaders.getByText("Source details", { exact: true }).click();
   await expect(leaders.getByText(/fixture-revision/)).toBeVisible();
   await leaders.getByText("Source details", { exact: true }).click();
@@ -741,6 +769,9 @@ async function installIdeasMarketFixture(page: Page) {
   let reconcileAt = 0;
   await page.route("http://127.0.0.1:8000/**", async (route) => {
     const url = new URL(route.request().url());
+    if (!session.connected && /^\/engine\/chart\/\d+$/.test(url.pathname)) {
+      return route.fulfill({ status: 503, json: { detail: "Paper broker disconnected" } });
+    }
     const headers: Record<string, string> = { ...route.request().headers(), "x-orbit-session": secret };
     delete headers.origin;
     const response = await route.fetch({ url: `${apiURL}${url.pathname}${url.search}`, headers });

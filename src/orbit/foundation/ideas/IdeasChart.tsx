@@ -12,6 +12,7 @@ import DrawingsLayer from "@/components/charts/DrawingsLayer";
 import { useDrawingsStore } from "@/store/drawings";
 import { useDeleteDrawing, useDrawings } from "@/hooks/useDrawings";
 import { useSettingsStore } from "@/store/settings";
+import { ChartUnavailable } from "./ChartUnavailable";
 import { ChartPriceAlert } from "./ChartPriceAlert";
 import { errorText, ideasApi, ideasChartKey, valueText, type Candidate, type ChartEvidence } from "./api";
 
@@ -86,9 +87,9 @@ function IndicatorCoverage({ data, active }: { data: ChartEvidence; active: read
   </ul>;
 }
 
-function PriceChart({ data, name, active, toggle, timeframe, draftPanel, historyMessage, liveBars }: {
+function PriceChart({ data, name, active, toggle, timeframe, draftPanel, historyMessage, liveBars, empty }: {
   data?: ChartEvidence; name: Candidate; active: readonly ChartIndicatorId[]; toggle: (id: ChartIndicatorId) => void; timeframe: string;
-  draftPanel?: ReactNode; historyMessage: string | null; liveBars: readonly ChartStreamBar[];
+  empty?: ReactNode; draftPanel?: ReactNode; historyMessage: string | null; liveBars: readonly ChartStreamBar[];
 }) {
   const host = useRef<HTMLDivElement>(null);
   const detachDrawings = useRef<(() => void) | null>(null);
@@ -101,8 +102,8 @@ function PriceChart({ data, name, active, toggle, timeframe, draftPanel, history
   const { chart, visible, hoverTime } = useIdeasPriceChart({ host, detachDrawings, data, theme, active, liveBars });
   const hasCandles = !!data && (data.candles.length > 0 || liveBars.length > 0);
   return <>
-    <ChartLegend data={data} active={active} toggle={toggle} hoverTime={hoverTime} />
     {hasCandles && <>
+      <ChartLegend data={data} active={active} toggle={toggle} hoverTime={hoverTime} />
       <ChartToolbar chart={chart?.api ?? null} remove={remove} />
       {tool && <p className="chart-drawing-hint" role="status">
         {tool === "horizontal_line" ? "Click a price to place the level." : "Click the start and end of the line."} Esc cancels.
@@ -116,7 +117,7 @@ function PriceChart({ data, name, active, toggle, timeframe, draftPanel, history
         {writes[writes.length - 1] === "error" && <p role="alert">Drawing was not saved. Reconnect and try again.</p>}
         {!!drawings.data?.length && <details><summary>Drawing levels</summary><ul>{drawings.data.map((drawing) => <li key={drawing.id}>{drawing.kind.replace(/_/g, " ")}: {drawing.anchors.map((anchor) => valueText(anchor.price)).join(" → ")}</li>)}</ul></details>}
         {drawings.error && <p role="alert">Drawings unavailable: {errorText(drawings.error)}</p>}{remove.error && <p role="alert">{errorText(remove.error)}</p>}
-      </> : <p role="status">{historyMessage}</p>}
+      </> : empty}
     </ChartPlotLayout>
   </>;
 }
@@ -135,10 +136,12 @@ function chartHistoryMessage(data: ChartEvidence | undefined, timeframe: ChartTi
 
 function useChartHistory(conid: number, timeframe: ChartTimeframe) {
   const client = useQueryClient();
-  const { status } = usePaperBrokerStatus();
+  const { sidecar, status } = usePaperBrokerStatus();
   const connected = status.data?.connected;
+  const connection = sidecar.status === "error" || status.isError ? "unavailable"
+    : connected === undefined ? "checking" : connected ? "connected" : "disconnected";
   const historical = !supportsChartStream(timeframe);
-  const priorConnection = useRef(connected);
+  const priorConnection = useRef(connection);
   const queryKey = ideasChartKey(conid, timeframe);
   const [lastLoaded, setLastLoaded] = useState<{ conid: number; data: ChartEvidence }>();
   const query = useQuery({
@@ -155,15 +158,15 @@ function useChartHistory(conid: number, timeframe: ChartTimeframe) {
     refetchInterval: historical && connected !== false ? 300_000 : false,
   });
   useEffect(() => {
-    if (connected && priorConnection.current === false) void client.invalidateQueries({ queryKey: ideasChartKey(conid, timeframe) });
-    priorConnection.current = connected;
-  }, [client, conid, connected, timeframe]);
+    if (connection === "connected" && (priorConnection.current === "disconnected" || priorConnection.current === "unavailable")) void client.invalidateQueries({ queryKey: ideasChartKey(conid, timeframe) });
+    priorConnection.current = connection;
+  }, [client, conid, connection, timeframe]);
   const current = query.data;
   useEffect(() => {
     if (current?.candles.length) setLastLoaded({ conid, data: current });
   }, [conid, current]);
   const displayed = current?.candles.length ? current : lastLoaded?.conid === conid ? lastLoaded.data : current;
-  return { query, displayed };
+  return { query, displayed, connection };
 }
 
 export default function IdeasChart({ name, draftPanel, draftAction }: { name: Candidate; draftPanel?: ReactNode; draftAction?: ReactNode }) {
@@ -180,20 +183,42 @@ export default function IdeasChart({ name, draftPanel, draftAction }: { name: Ca
     ? null : chartHistoryMessage(data, timeframe, query.error, query.isFetching || query.isPending);
   const retry = !query.isFetching && (live.state === "unavailable" || query.isError || (!query.data?.candles.length && !liveBars.length))
     ? () => { if (live.state === "unavailable") live.retry(); void query.refetch(); } : undefined;
-  const state = supportsChartStream(timeframe) ? live.state : undefined;
+  return <ChartWorkspace name={name} timeframe={timeframe} setTimeframe={setTimeframe} active={active} toggle={toggle}
+    draftPanel={draftPanel} draftAction={draftAction} data={data} liveBars={liveBars} feed={live.state} history={history}
+    historyMessage={historyMessage} retry={retry} />;
+}
+
+function ChartWorkspace({ name, timeframe, setTimeframe, active, toggle, draftPanel, draftAction, data, liveBars,
+  feed, history: { query, connection }, historyMessage, retry }: {
+  name: Candidate; timeframe: ChartTimeframe; setTimeframe: (next: ChartTimeframe) => void;
+  active: readonly ChartIndicatorId[]; toggle: (id: ChartIndicatorId) => void; draftPanel?: ReactNode; draftAction?: ReactNode;
+  data?: ChartEvidence; liveBars: readonly ChartStreamBar[]; feed: ChartFeedState;
+  history: ReturnType<typeof useChartHistory>; historyMessage: string | null; retry?: () => void;
+}) {
+  const hasCandles = !!(data?.candles.length || liveBars.length);
+  const offline = connection === "disconnected" || connection === "unavailable";
+  const chartReady = connection === "connected" && hasCandles && !query.isError && data?.timeframe === timeframe;
+  const emptyReason = connection === "disconnected" ? "disconnected" : connection === "unavailable" ? "connection-unavailable"
+    : query.isPending || query.isFetching ? "loading" : "history-unavailable";
+  const issues = [...new Set(query.data?.issues ?? [])];
   return <section><div className="ideas-row chart-topbar">
-    <div><h2>{name.symbol} chart</h2><ChartReading data={data} bars={liveBars} state={state} retry={retry} /></div>
-    <div className="ideas-row chart-controls">
-      <Picker label="Timeframe" accessibleLabel="Chart timeframe" value={timeframe} groups={chartTimeframeGroups} onChange={setTimeframe} />
-      <ChartPriceAlert key={name.conid} stock={name}
-        initialPrice={liveBars[liveBars.length - 1]?.candle.close ?? data?.candles[data.candles.length - 1]?.close} />
-      {draftAction}
+    <div><h2>{name.symbol} chart</h2>
+      {hasCandles && (offline ? <div className="chart-last-available"><strong>Last available · Broker disconnected</strong>
+        <ChartReading data={data} bars={liveBars} /></div>
+        : <ChartReading data={data} bars={liveBars} state={supportsChartStream(timeframe) ? feed : undefined} retry={retry} />)}
     </div>
+    {(!offline || hasCandles) && <div className="ideas-row chart-controls">
+      <Picker label="Timeframe" accessibleLabel="Chart timeframe" value={timeframe} groups={chartTimeframeGroups} onChange={setTimeframe} />
+      {chartReady && <ChartPriceAlert key={name.conid} stock={name}
+        initialPrice={liveBars[liveBars.length - 1]?.candle.close ?? data?.candles[data.candles.length - 1]?.close} />}
+      {chartReady && draftAction}
+    </div>}
   </div>
     <PriceChart name={name} data={data} active={active} toggle={toggle} timeframe={data?.timeframe ?? timeframe} draftPanel={draftPanel}
-      historyMessage={historyMessage} liveBars={liveBars} />
-    {query.data && <>
+      historyMessage={offline ? null : historyMessage} liveBars={liveBars}
+      empty={<ChartUnavailable symbol={name.symbol} reason={emptyReason} onRetry={retry} />} />
+    {hasCandles && !offline && query.data && <>
       <IndicatorCoverage data={query.data} active={active} />
-      {query.data.issues.map((issue) => <p key={issue} role="status">{issue}</p>)}</>}
+      {issues.map((issue) => <p key={issue} role="status">{issue}</p>)}</>}
   </section>;
 }
