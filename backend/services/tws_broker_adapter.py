@@ -52,6 +52,7 @@ from services.tws_field_values import (
 )
 
 from services.tws_stream_hub import TwsStreamHub
+from services.tws_history_cache import TwsHistoryCache
 from services.tws_market_reads import TwsMarketReads
 from services.tws_engine_orders import TwsEngineOrders
 
@@ -84,6 +85,7 @@ class TwsBrokerAdapter:
         self._storage_tasks: set[asyncio.Task] = set()
         self._storage_error: str | None = None
         self._contract_metadata_cache: dict[int, dict] = {}
+        self._history_cache = TwsHistoryCache()
         self._reconciling = False
 
         self._streams = TwsStreamHub(self)
@@ -136,6 +138,7 @@ class TwsBrokerAdapter:
             self._clear_stream_registry()
             self._pnl_singles.clear()
             self._contract_metadata_cache.clear()
+            self._history_cache.clear()
 
         self._stream_connected_handler = _on_connected
         self._stream_disconnected_handler = _on_disconnected
@@ -560,14 +563,20 @@ class TwsBrokerAdapter:
         return await self._reads._sector_etf_overrides()
 
 
+    async def resolve_us_stock(self, symbol: str) -> dict | None:
+        resolver = getattr(self._reads, "resolve_us_stock", None)
+        return await resolver(symbol) if callable(resolver) else None
+
     async def search_contract_metadata(self, symbol: str, sec_type: str = "") -> list[dict]:
         return await self._reads.search_contract_metadata(symbol, sec_type)
 
 
     async def historical_data(
-        self, conid: int, *, duration: str, bar_size: str
+        self, conid: int, *, duration: str, bar_size: str, include_earliest: bool = True
     ) -> dict:
-        return await self._reads.historical_data(conid, duration=duration, bar_size=bar_size)
+        return await self._reads.historical_data(
+            conid, duration=duration, bar_size=bar_size, include_earliest=include_earliest
+        )
 
 
     def watch_chart_bars(self, conid: int, *, duration: str, bar_size: str):

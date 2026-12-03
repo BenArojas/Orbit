@@ -5,8 +5,10 @@ import type { IdeasMarket } from "./useIdeasMarket";
 import type { SetupEvaluation, SetupResult } from "@/types/ideaSetup";
 import { analysisKey, errorText, ideasApi, playbookNames, valueText, type Analysis, type Candidate, type CandidatePool, type PlaybookId } from "./api";
 import { setupCoverage, setupEvidence, setupPlaybookOrder, setupResults } from "./setupResults";
+import { createConcurrencyLimiter } from "./requestQueue";
 
 const batchSize = 10;
+const limitAnalysis = createConcurrencyLimiter(3);
 type OpenCandidate = (name: Candidate, compare?: boolean) => void;
 
 function useSetupScan(pool: CandidatePool, limit: number, market: IdeasMarket) {
@@ -19,7 +21,7 @@ function useSetupScan(pool: CandidatePool, limit: number, market: IdeasMarket) {
   const enabled = connected && !!posture && !market.assessment.isError && active.length > 0;
   const candidates = pool.items.slice(0, limit);
   const queries = useQueries({ queries: candidates.map((item) => ({
-    queryKey: [...analysisKey, item.conid], queryFn: () => ideasApi.analysis(item.conid),
+    queryKey: [...analysisKey, item.conid], queryFn: () => limitAnalysis(() => ideasApi.analysis(item.conid)),
     staleTime: 60_000, retry: false, enabled,
   })) });
   const scanned = candidates.map((candidate, index) => {

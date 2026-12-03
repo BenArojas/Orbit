@@ -281,8 +281,10 @@ async def analysis(conid: int, data=Depends(get_product_data), rs=Depends(get_rs
                    assessment=Depends(get_market_assessment), db=Depends(get_db)):
     now = datetime.now(timezone.utc)
     daily_history, weekly_history, intraday_history, posture = await asyncio.gather(
-        history_or_empty(data, conid, "3y", "1d"), history_or_empty(data, conid, "3y", "1w"),
-        history_or_empty(data, conid, "2d", "5min"), assessment.get_assessment())
+        history_or_empty(data, conid, "3y", "1d", include_earliest=True),
+        history_or_empty(data, conid, "3y", "1w", include_earliest=False),
+        history_or_empty(data, conid, "2d", "5min", include_earliest=False),
+        assessment.get_assessment())
     daily, weekly = completed_bars(daily_history, now), completed_bars(weekly_history, now, weekly=True)
     intraday = session_bars(intraday_history, now)
     indicators = indicator_evidence(daily, weekly, intraday)
@@ -307,7 +309,8 @@ async def analysis(conid: int, data=Depends(get_product_data), rs=Depends(get_rs
 async def comparison(conid: int, peers: list[int] = Query(default=[], max_length=3), data=Depends(get_product_data)):
     now = datetime.now(timezone.utc)
     metadata = await data.contract_info(conid)
-    stock = completed_bars(await data.history(conid, "2y", "1d"), now)
+    fetch_bars = getattr(data, "history_bars", data.history)
+    stock = completed_bars(await fetch_bars(conid, "2y", "1d"), now)
     market_id = await data.get_conid("SPY", sec_type="STK")
     sector = metadata.get("sector_etf")
     try:
@@ -315,7 +318,7 @@ async def comparison(conid: int, peers: list[int] = Query(default=[], max_length
     except (IBKRError, SymbolNotFoundError):
         sector_id = None
     ids = {market_id, *peers, *([sector_id] if sector_id else [])}
-    histories = await asyncio.gather(*(history_or_empty(data, cid, "2y", "1d") for cid in sorted(ids)))
+    histories = await asyncio.gather(*(history_or_empty(data, cid, "2y", "1d", include_earliest=False) for cid in sorted(ids)))
     completed = {cid: completed_bars(history, now) for cid, history in zip(sorted(ids), histories)}
     common = {b["date"] for b in stock}
     for bars in completed.values():

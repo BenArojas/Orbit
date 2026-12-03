@@ -216,9 +216,10 @@ class MarketAssessmentService:
             symbol: result for symbol, result in zip(ALL_SYMBOLS, resolved)
             if isinstance(result, int)
         }
+        fetch_history = getattr(self.ibkr, "history_bars", self.ibkr.history_fresh)
         histories = await asyncio.gather(
             *(
-                self.ibkr.history_fresh(conids[symbol], period="1y", bar="1d", outside_rth=False)
+                fetch_history(conids[symbol], period="1y", bar="1d", outside_rth=False)
                 if symbol in conids else asyncio.sleep(0, result=None)
                 for symbol in ALL_SYMBOLS
             ),

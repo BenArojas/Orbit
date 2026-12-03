@@ -76,6 +76,15 @@ class TwsDataService:
     _US_EQUITY_EXCHANGES = frozenset({"NASDAQ", "NYSE", "ARCA", "AMEX", "BATS", "IEX", "ISLAND", "NMS"})
 
     async def get_conid(self, symbol: str, sec_type: str = "", force_refresh: bool = False) -> int:
+        if sec_type in ("", "STK") and not force_refresh:
+            direct = getattr(self.adapter, "resolve_us_stock", None)
+            if callable(direct):
+                found = await direct(symbol)
+                if found is not None:
+                    await self.db.upsert_instrument(
+                        found["conid"], found["symbol"], found["companyHeader"], found["secType"]
+                    )
+                    return found["conid"]
         rows = await self.search(symbol, sec_type)
         if not sec_type and any(row["secType"] == "STK" and row["symbol"].upper() == symbol.upper() for row in rows):
             rows = [row for row in rows if row["secType"] == "STK"]
@@ -92,7 +101,8 @@ class TwsDataService:
         return exact.pop()
 
     async def history(
-        self, conid: int, period: str = "1m", bar: str = "30min", outside_rth: bool = False
+        self, conid: int, period: str = "1m", bar: str = "30min", outside_rth: bool = False,
+        *, include_earliest: bool = True,
     ) -> dict:
         match = re.fullmatch(r"([1-9]\d*)([dwmy])", period.lower())
         if match is None or bar not in BAR_SIZES:
@@ -101,9 +111,19 @@ class TwsDataService:
         duration = f"{count * 7} D" if unit == "w" else f"{count} {dict(d='D', m='M', y='Y')[unit]}"
         try:
             # Orbit v1 is RTH-only, including legacy callers requesting extended data.
+            if not include_earliest:
+                return await self.adapter.historical_data(
+                    conid, duration=duration, bar_size=BAR_SIZES[bar], include_earliest=False
+                )
             return await self.adapter.historical_data(conid, duration=duration, bar_size=BAR_SIZES[bar])
         except (TimeoutError, OSError, RuntimeError) as exc:
             raise IBKRConnectionError("TWS historical data unavailable") from exc
+
+    async def history_bars(
+        self, conid: int, period: str = "1m", bar: str = "30min", outside_rth: bool = False
+    ) -> dict:
+        """Fetch completed bars without the extra reqHeadTimeStamp call when ATH isn't needed."""
+        return await self.history(conid, period=period, bar=bar, outside_rth=outside_rth, include_earliest=False)
 
     history_fresh = history
 

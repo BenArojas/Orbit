@@ -194,6 +194,12 @@ actually run.
 - Compare includes normalized returns and aligns stock, market, available sector,
   and peers to common sessions. A missing sector mapping/history stays unavailable;
   it does not become a market proxy. These endpoints never submit broker orders.
+- Exact US USD stock lookups (`get_conid`) qualify directly via
+  `reqContractDetails` (and connection-scoped metadata cache) before falling back
+  to `reqMatchingSymbols`. Completed daily, weekly, and monthly bar histories are
+  cached per ET trading session inside `TwsHistoryCache` (cleared on disconnect;
+  intraday bars are never cached), and endpoints that do not compute ATH skip
+  `reqHeadTimeStamp`.
 
 ## Phase 5 drafting slice
 

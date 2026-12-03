@@ -7,11 +7,12 @@ import logging
 import re
 from datetime import date as date_, datetime, timezone
 
-from ib_async import BarDataList, Contract
+from ib_async import BarDataList, Contract, Stock
 from exceptions import IBKRConnectionError, IBKRRequestError
 from models.tws_execution_assistant import OrderSnapshot, PositionSnapshot, QuoteSnapshot, ReconciliationSnapshot
 from services.market_data_quality import quote_quality
 from services.tws_account_scope import verify_trading_identity
+from services.tws_history_cache import completed_session_key
 from services.tws_errors import TwsPlaceOrderGuardError
 from services.tws_field_values import (
     _MDT_MAP, _EXPECTED_MDT_ERRORS, _ib_log, _SuppressExpectedMdtWarnings,
@@ -500,6 +501,35 @@ class TwsMarketReads:
             else:
                 log.warning("Ignoring invalid sector-ETF override %r -> %r", key, value)
         return overrides
+    async def resolve_us_stock(self, symbol: str) -> dict | None:
+        """Fast 1-call qualification for exact US USD stocks/ETFs, avoiding reqMatchingSymbols pacing."""
+        self._a._require_data_connection()
+        target = symbol.strip().upper()
+        if not target:
+            return None
+        cached = next((m for m in self._a._contract_metadata_cache.values()
+                       if m.get("secType") == "STK" and m.get("currency") == "USD"
+                       and str(m.get("symbol", "")).upper() == target), None)
+        if cached is not None:
+            return dict(cached)
+        try:
+            async with self._a._data_semaphore:
+                details = await self._a._await_data(
+                    self._a._ib.reqContractDetailsAsync(Stock(target, "SMART", "USD"))
+                )
+        except (IBKRError, OSError, RuntimeError, TimeoutError):
+            return None
+        exact = [
+            d for d in (details or [])
+            if d.contract.secType == "STK" and d.contract.currency == "USD"
+            and d.contract.symbol.upper() == target and d.contract.conId > 0
+        ]
+        if len(exact) != 1:
+            return None
+        meta = self._a._contract_metadata(exact[0])
+        self._a._contract_metadata_cache[meta["conid"]] = meta
+        return dict(meta)
+
     async def search_contract_metadata(self, symbol: str, sec_type: str = "") -> list[dict]:
         self._a._require_data_connection()
         async with self._a._data_semaphore:
@@ -549,20 +579,26 @@ class TwsMarketReads:
         return earliest_at, window_high, ath, ath_status, reason
 
     async def historical_data(
-        self, conid: int, *, duration: str, bar_size: str
+        self, conid: int, *, duration: str, bar_size: str, include_earliest: bool = True
     ) -> dict:
         self._a._require_data_connection()
+        cache = getattr(self._a, "_history_cache", None)
+        skey = completed_session_key(datetime.now(timezone.utc))
+        if cache is not None and not include_earliest:
+            cached = cache.get_bars(conid, duration, bar_size, skey)
+            if cached is not None:
+                return cached
         metadata = await self._a.contract_metadata(conid)
         contract = Contract(
             conId=conid, secType=metadata["secType"], currency=metadata["currency"],
             exchange="SMART" if metadata["secType"] in ("STK", "OPT") else metadata["exchange"],
         )
-        earliest = await self._a._earliest_data_at(contract)
+        earliest = await self._a._earliest_data_at(contract) if include_earliest else None
         raw = await self._history_request(contract, duration, bar_size)
 
         bars = self._bars_from_history(raw)
         earliest_at, window_high, ath, ath_status, reason = self._history_coverage(bars, earliest)
-        return {
+        result = {
             "data": bars, "source": "tws", "outside_rth": False,
             "coverage": {
                 "requested_duration": duration, "bar_size": bar_size, "bars": len(bars),
@@ -574,6 +610,9 @@ class TwsMarketReads:
                 "reason": reason,
             },
         }
+        if cache is not None:
+            cache.set_bars(conid, duration, bar_size, skey, result)
+        return result
     async def _earliest_data_at(self, contract: Contract) -> datetime | None:
         """IBKR's earliest available TRADES data for a contract (reqHeadTimeStamp).
 

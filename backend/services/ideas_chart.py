@@ -38,8 +38,10 @@ INTERVALS: dict[ChartTimeframe, ChartInterval] = {
 }
 
 
-async def history_or_empty(data, conid, period, bar):
+async def history_or_empty(data, conid, period, bar, *, include_earliest=True):
     try:
+        if not include_earliest and hasattr(data, "history_bars"):
+            return await data.history_bars(conid, period, bar)
         return await data.history(conid, period, bar)
     except IBKRError as exc:
         return {"data": [], "coverage": {"ath_status": "unknown", "reason": str(exc)}}
@@ -232,7 +234,7 @@ async def comparison_snapshot(data, conid: int, timeframe: ChartTimeframe, *,
                    "sector": (sector, sector_symbol)}
     ids = sorted({cid for cid, _ in instruments.values() if cid is not None})
     period = "5d" if session else interval.period
-    raw = await asyncio.gather(*(history_or_empty(data, cid, period, timeframe) for cid in ids))
+    raw = await asyncio.gather(*(history_or_empty(data, cid, period, timeframe, include_earliest=False) for cid in ids))
     histories = dict(zip(ids, raw))
     return {
         "timeframe": timeframe, "session": session,
