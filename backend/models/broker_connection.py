@@ -3,11 +3,13 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 BrokerAdapterState = Literal["not_initialized", "connecting", "connected", "disconnected", "error"]
+BrokerPort = Literal[4002, 7497, 4001, 7496]
+AccountMode = Literal["paper", "live", "unknown"]
 
 
 class BrokerConnect(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    port: Literal[4002, 7497] = 4002
+    port: BrokerPort = 4002
 
 
 class ReconciliationSummary(BaseModel):
@@ -20,6 +22,7 @@ class BrokerStatus(BaseModel):
     connected: bool
     connected_port: int | None = None
     adapter_state: BrokerAdapterState
+    account_mode: AccountMode = "unknown"
     kill_switch_active: bool
     api_server_available: bool
     reconciliation_summary: ReconciliationSummary

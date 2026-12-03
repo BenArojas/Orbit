@@ -5,11 +5,12 @@ import sqlite3
 
 from services.tws_errors import TwsPlaceOrderGuardError
 from services.plan_values import number
+from services.tws_account_scope import verify_trading_identity
 
 
 async def record_reconnected_positions(adapter, positions, observed_at):
     try:
-        account = adapter.assert_paper_identity()
+        account = verify_trading_identity(adapter)
     except TwsPlaceOrderGuardError:
         return
     baseline = {}

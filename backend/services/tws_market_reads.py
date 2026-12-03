@@ -11,6 +11,7 @@ from ib_async import BarDataList, Contract
 from exceptions import IBKRConnectionError, IBKRRequestError
 from models.tws_execution_assistant import OrderSnapshot, PositionSnapshot, QuoteSnapshot, ReconciliationSnapshot
 from services.market_data_quality import quote_quality
+from services.tws_account_scope import verify_trading_identity
 from services.tws_errors import TwsPlaceOrderGuardError
 from services.tws_field_values import (
     _MDT_MAP, _EXPECTED_MDT_ERRORS, _ib_log, _SuppressExpectedMdtWarnings,
@@ -350,7 +351,7 @@ class TwsMarketReads:
         )
     async def entry_account_snapshot(self) -> dict:
         """Fresh observed margin fields for entry preflight, with no cached fallback."""
-        account = self._a.assert_paper_identity()
+        account = verify_trading_identity(self._a)
         async with self._a._entry_account_lock:
             values = {}
             def observed(row):
@@ -362,7 +363,7 @@ class TwsMarketReads:
             try:
                 self._a._ib.client.reqAccountSummary(request_id, "All", "BuyingPower,AvailableFunds,TotalCashValue,NetLiquidation")
                 await self._a._await_data(future)
-                if self._a.assert_paper_identity() != account:
+                if verify_trading_identity(self._a) != account:
                     raise TwsPlaceOrderGuardError("account_changed")
                 return {"summary": values, "summary_freshness": "fresh" if values else "unknown",
                         "received_at": datetime.now(timezone.utc).isoformat()}

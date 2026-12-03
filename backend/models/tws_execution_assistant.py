@@ -5,8 +5,9 @@ from pydantic import BaseModel
 
 from models.tws_order_capabilities import TwsOrderType
 
-# Ports recognized as IBKR paper environments. Unknown/live ports are read-only.
+# Ports recognized as IBKR paper and live environments. Unknown ports fail closed.
 PAPER_PORTS: frozenset[int] = frozenset({4002, 7497})
+LIVE_PORTS: frozenset[int] = frozenset({4001, 7496})
 
 
 class PositionSnapshot(BaseModel):

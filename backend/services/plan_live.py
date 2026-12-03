@@ -15,6 +15,7 @@ from services.plan_engine import PlanEngine
 from services.plan_errors import PlanBlockedError
 from services.plan_store import PlanConflict
 from services.plan_values import number
+from services.tws_account_scope import verify_trading_identity
 
 _PLAN_LOCKS: dict[str, asyncio.Lock] = {}
 
@@ -235,7 +236,7 @@ class LiveTradeService:
                 raise IBKRConnectionError("Gateway is disconnected. Remaining entry orders stay at IBKR until reconnect.")
             if not ctx["open_entries"]:
                 raise PlanConflict("No unfilled entry remainder to cancel")
-            self.adapter.assert_paper_identity()
+            verify_trading_identity(self.adapter)
             canceled = [
                 self.adapter.cancel_engine_order(order.order_id, expected_order_ref=order.order_ref)
                 for order in ctx["open_entries"]
@@ -284,7 +285,7 @@ class LiveTradeService:
         """D45: Close Orbit-managed trades and cancel Orbit-armed entries ONLY. Never touch other holdings."""
         if not self._connected():
             raise IBKRConnectionError("Gateway is disconnected. Orbit cannot flatten resting broker orders until reconnect.")
-        self.adapter.assert_paper_identity()
+        verify_trading_identity(self.adapter)
         snapshot = await self.live_snapshot()
         canceled_armed = []
         exited_trades = []
@@ -306,7 +307,7 @@ class LiveTradeService:
     async def close_holding(self, conid: int) -> dict:
         if not self._connected():
             raise IBKRConnectionError("Gateway is disconnected. Reconnect before closing a holding.")
-        self.adapter.assert_paper_identity()
+        verify_trading_identity(self.adapter)
         snapshot = await self.live_snapshot()
         holding = next((h for h in snapshot["holdings"] if h["conid"] == conid), None)
         if holding is None:
@@ -324,7 +325,7 @@ class LiveTradeService:
     async def protect_holding(self, conid: int, stop_price: Decimal) -> dict:
         if not self._connected():
             raise IBKRConnectionError("Gateway is disconnected. Reconnect before placing a protective stop.")
-        self.adapter.assert_paper_identity()
+        verify_trading_identity(self.adapter)
         snapshot = await self.live_snapshot()
         holding = next((h for h in snapshot["holdings"] if h["conid"] == conid), None)
         if holding is None:
@@ -347,7 +348,7 @@ class LiveTradeService:
     async def cancel_working_order(self, order_id: int, *, confirmed_hold: bool = False) -> dict:
         if not self._connected():
             raise IBKRConnectionError("Gateway is disconnected. Working orders remain at IBKR until reconnect.")
-        self.adapter.assert_paper_identity()
+        verify_trading_identity(self.adapter)
         snapshot = await self.live_snapshot()
         order = next((o for o in snapshot["working_orders"] if o["order_id"] == order_id), None)
         if order is None:

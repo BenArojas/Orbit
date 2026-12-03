@@ -134,9 +134,8 @@ class TwsEngineOrders:
     async def submit_engine_package(
         self, *, conid: int, metadata: dict, legs: list[dict],
     ) -> list[dict]:
-        """Submit a Phase 5 paper engine package (parent-linked stock brackets or single-leg long option)."""
-        self._a._ensure_order_mutation_allowed(mode="paper")
-        account = self._a.assert_paper_identity()
+        """Submit an engine package (parent-linked stock brackets or single-leg long option)."""
+        account = self._a._ensure_order_mutation_allowed(reducing=False)
         sec_type = self._validate_engine_package(metadata, legs)
         contract = self._engine_contract(conid, metadata, sec_type)
 
@@ -154,12 +153,12 @@ class TwsEngineOrders:
         ]
     def cancel_engine_order(self, order_id: int, *, expected_order_ref: str) -> dict:
         """Risk-reducing cancel for an unfilled Orbit entry leg; allowed while trading is locked."""
-        self._a._ensure_order_mutation_allowed(mode="paper", reducing=True)
+        account = self._a._ensure_order_mutation_allowed(reducing=True)
         trade = self._a._open_trade_by_order_id(order_id)
         if trade is None:
             raise TwsPlaceOrderGuardError("order_not_found")
-        if trade.order.account and trade.order.account != self._a.assert_paper_identity():
-            raise TwsPlaceOrderGuardError("not_paper_account")
+        if trade.order.account and trade.order.account != account:
+            raise TwsPlaceOrderGuardError("account_mismatch")
         if trade.order.orderRef != expected_order_ref:
             raise TwsPlaceOrderGuardError("order_ref_mismatch")
         self._a._ib.cancelOrder(trade.order)
@@ -172,13 +171,12 @@ class TwsEngineOrders:
         self, order_id: int, *, expected_order_ref: str, new_stop: float, reducing: bool,
     ) -> dict:
         """Modify a proven parent-linked protective stop in place (same orderId, never cancel-and-replace)."""
-        self._a._ensure_order_mutation_allowed(mode="paper", reducing=reducing)
+        account = self._a._ensure_order_mutation_allowed(reducing=reducing)
         trade = self._a._open_trade_by_order_id(order_id)
         if trade is None:
             raise TwsPlaceOrderGuardError("order_not_found")
-        account = self._a.assert_paper_identity()
         if trade.order.account and trade.order.account != account:
-            raise TwsPlaceOrderGuardError("not_paper_account")
+            raise TwsPlaceOrderGuardError("account_mismatch")
         if trade.order.orderRef != expected_order_ref:
             raise TwsPlaceOrderGuardError("order_ref_mismatch")
         if trade.order.orderType != "STP" or trade.order.action != "SELL":
@@ -204,8 +202,7 @@ class TwsEngineOrders:
         self, *, conid: int, metadata: dict, quantity: float, order_ref: str, cancel_order_ids: list[int],
     ) -> dict:
         """Risk-reducing market exit for an Orbit trade: cancel only its own working orders, then SELL MKT."""
-        self._a._ensure_order_mutation_allowed(mode="paper", reducing=True)
-        account = self._a.assert_paper_identity()
+        account = self._a._ensure_order_mutation_allowed(reducing=True)
         canceled = self._cancel_own_orders(account, cancel_order_ids)
         sec_type = metadata.get("secType") or "STK"
         contract = self._engine_contract(conid, metadata, sec_type)
@@ -230,8 +227,7 @@ class TwsEngineOrders:
         }
     def protect_holding_stop(self, *, conid: int, metadata: dict, quantity: float, stop_price: float) -> dict:
         """Risk-reducing GTC protective stop for an unprotected stock holding (never options)."""
-        self._a._ensure_order_mutation_allowed(mode="paper", reducing=True)
-        account = self._a.assert_paper_identity()
+        account = self._a._ensure_order_mutation_allowed(reducing=True)
         if metadata.get("secType") != "STK" or metadata.get("currency") != "USD":
             raise TwsPlaceOrderGuardError("option_brackets_unsupported")
         contract = Contract(
@@ -264,12 +260,12 @@ class TwsEngineOrders:
         }
     def cancel_working_order(self, order_id: int, *, reducing: bool) -> dict:
         """Cancel a non-Orbit working order; removing a protective stop requires reducing=False."""
-        self._a._ensure_order_mutation_allowed(mode="paper", reducing=reducing)
+        account = self._a._ensure_order_mutation_allowed(reducing=reducing)
         trade = self._a._open_trade_by_order_id(order_id)
         if trade is None:
             raise TwsPlaceOrderGuardError("order_not_found")
-        if trade.order.account and trade.order.account != self._a.assert_paper_identity():
-            raise TwsPlaceOrderGuardError("not_paper_account")
+        if trade.order.account and trade.order.account != account:
+            raise TwsPlaceOrderGuardError("account_mismatch")
         self._a._ib.cancelOrder(trade.order)
         return {
             "order_id": order_id,

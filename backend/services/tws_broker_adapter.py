@@ -21,6 +21,7 @@ from services.market_data_quality import quote_quality
 
 from models.tws_execution_assistant import (
     BarSnapshot,
+    LIVE_PORTS,
     MarketDataType,
     OrderSnapshot,
     PAPER_PORTS,
@@ -44,7 +45,7 @@ from services.tws_errors import (
     EngineSubmissionInterruptedError, _advanced_reject_from_raw,
 )
 from services.tws_field_values import (
-    _IBKR_UNSET, PAPER_ACCOUNT_PATTERN, _MDT_MAP, _EXPECTED_MDT_ERRORS,
+    _IBKR_UNSET, LIVE_ACCOUNT_PATTERN, PAPER_ACCOUNT_PATTERN, _MDT_MAP, _EXPECTED_MDT_ERRORS,
     _ib_log, _EXPECTED_MDT_PATTERN, _SuppressExpectedMdtWarnings,
     _quote_val, _lmt_price, _nan_to_none, _order_stop_price,
     _order_parent_id, _order_oca_group, _order_ref,
@@ -220,6 +221,23 @@ class TwsBrokerAdapter:
         """Fail-closed paper gate: True only for ports 4002 and 7497."""
         return self._connected_port in PAPER_PORTS
 
+    def is_live_port(self) -> bool:
+        """Fail-closed live gate: True only for ports 4001 and 7496."""
+        return self._connected_port in LIVE_PORTS
+
+    def account_mode(self) -> str:
+        """Return verified 'paper' or 'live' only when port and single account prefix agree."""
+        if not self.is_connected():
+            return "unknown"
+        account = self.connected_account_id()
+        if not account:
+            return "unknown"
+        if self.is_paper_port() and PAPER_ACCOUNT_PATTERN.fullmatch(account):
+            return "paper"
+        if self.is_live_port() and LIVE_ACCOUNT_PATTERN.fullmatch(account):
+            return "live"
+        return "unknown"
+
     def is_kill_switch_active(self) -> bool:
         return self._kill_switch_active
 
@@ -232,7 +250,8 @@ class TwsBrokerAdapter:
     def connected_account_id(self) -> str | None:
         if not self.is_connected():
             return None
-        accounts = self._ib.managedAccounts()
+        managed = getattr(self._ib, "managedAccounts", None)
+        accounts = managed() if callable(managed) else []
         return accounts[0] if len(accounts) == 1 else None
 
     def assert_paper_identity(self) -> str:
@@ -245,6 +264,21 @@ class TwsBrokerAdapter:
         if not account or not PAPER_ACCOUNT_PATTERN.fullmatch(account):
             raise TwsPlaceOrderGuardError("not_paper_account")
         return account
+
+    def assert_trading_identity(self) -> str:
+        """Verify fresh single-account identity matching either paper (4002/7497+DU) or live (4001/7496+U)."""
+        if not self.is_connected():
+            raise TwsPlaceOrderGuardError("not_connected")
+        account = self.connected_account_id()
+        if self.is_paper_port():
+            if not account or not PAPER_ACCOUNT_PATTERN.fullmatch(account):
+                raise TwsPlaceOrderGuardError("not_paper_account")
+            return account
+        if self.is_live_port():
+            if not account or not LIVE_ACCOUNT_PATTERN.fullmatch(account):
+                raise TwsPlaceOrderGuardError("not_live_account")
+            return account
+        raise TwsPlaceOrderGuardError("unsupported_broker_port")
 
     def paper_identity_evidence(self) -> dict:
         """Diagnostic shape only, never account identifiers."""
@@ -372,7 +406,7 @@ class TwsBrokerAdapter:
         """
         if self.is_connected():
             return True
-        for port in (4002, 7497):
+        for port in (4002, 7497, 4001, 7496):
             try:
                 _, writer = await asyncio.wait_for(
                     asyncio.open_connection(self._last_host, port), timeout=0.5
@@ -399,6 +433,7 @@ class TwsBrokerAdapter:
             connected=connected,
             connected_port=self._connected_port if connected else None,
             adapter_state=self._state,
+            account_mode=self.account_mode(),
             kill_switch_active=self._kill_switch_active,
             reconciliation_summary=summary,
             api_server_available=api_server_available,
@@ -417,16 +452,18 @@ class TwsBrokerAdapter:
 
 
     def _ensure_order_mutation_allowed(
-        self, *, mode: str, live_policy: object | None = None, reducing: bool = False,
-    ) -> None:
-        """Phase 0 is paper-only even when an internal caller requests live mode."""
-        if mode != "paper":
-            raise TwsPlaceOrderGuardError("live_trading_disabled")
-        self.assert_paper_identity()
+        self, *, mode: str | None = None, live_policy: object | None = None, reducing: bool = False,
+    ) -> str:
+        """Enforce verified paper or live single-account identity and D14/D15 risk guards."""
+        account = self.assert_trading_identity()
+        active_mode = self.account_mode()
+        if mode is not None and mode != active_mode:
+            raise TwsPlaceOrderGuardError("account_mode_mismatch")
         if self._storage_error is not None and not reducing:
             raise TwsPlaceOrderGuardError("broker_log_unavailable")
         if self._kill_switch_active and not reducing:
             raise TwsPlaceOrderGuardError("kill_switch_active")
+        return account
 
     def _open_trade_by_order_id(self, order_id: int):  # type: ignore[return]
         for trade in self._ib.openTrades():

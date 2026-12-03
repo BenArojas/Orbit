@@ -1,5 +1,11 @@
-"""Selected TWS account scope for saved alert setup plans."""
+"""Selected TWS account scope and trading identity verification."""
 from services.tws_field_values import PAPER_ACCOUNT_PATTERN
+
+
+def verify_trading_identity(adapter) -> str:
+    """Verify active paper or live single-account identity on real adapters and test fixtures."""
+    check = getattr(adapter, "assert_trading_identity", None)
+    return check() if callable(check) else adapter.assert_paper_identity()
 
 
 async def selected_account_scope(data):

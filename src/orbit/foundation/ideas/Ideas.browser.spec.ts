@@ -690,7 +690,7 @@ if (!gateway) test("Ideas pauses offline, keeps published leaders, and resumes m
   const market = page.getByRole("region", { name: "Market overview" });
   const setups = page.getByRole("region", { name: "Matching tickers" });
   await expect(market.getByText("Broker disconnected", { exact: true })).toBeVisible();
-  await expect(market.getByRole("link", { name: "Paper broker connection" })).toHaveAttribute("href", "/settings");
+  await expect(market.getByRole("link", { name: "Broker connection" })).toHaveAttribute("href", "/settings");
   await expect(setups.getByText("Scan paused until the paper broker connects.")).toBeVisible();
   await expect(setups.getByText(/checked|No matches/)).toHaveCount(0);
   expect(session.marketReads).toBe(0);

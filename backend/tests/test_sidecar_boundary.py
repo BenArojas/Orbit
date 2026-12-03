@@ -185,12 +185,15 @@ def verify_streams(client):
     (4002, ["DU12345"], True, 200),
     (7497, ["DU12345"], True, 200),
     (4002, ["DUQ12345"], True, 200),
+    (4001, ["U12345"], True, 200),
+    (7496, ["U12345"], True, 200),
     (4001, ["DU12345"], True, 409),
     (7496, ["DU12345"], True, 409),
     (4002, ["U12345"], True, 409),
     (4002, [], True, 409),
     (4002, ["DU12345", "U12345"], True, 409),
     (4002, ["DU12345", "DU67890"], True, 409),
+    (4001, ["U12345", "U67890"], True, 409),
     (4002, ["DU-not-an-account"], True, 409),
     (4002, ["DUQR12345"], True, 409),
     (4002, ["du12345"], True, 409),
@@ -230,7 +233,9 @@ async def test_paper_order_identity_at_real_api_boundary(port, accounts, connect
             assert all(call.args[1].account == accounts[0] for call in broker.placeOrder.call_args_list)
         else:
             broker.placeOrder.assert_not_called()
-        with pytest.raises(TwsPlaceOrderGuardError, match="live_trading_disabled"):
-            adapter._ensure_order_mutation_allowed(mode="live", live_policy=MagicMock())
+        if expected == 200:
+            wrong_mode = "live" if port in (4002, 7497) else "paper"
+            with pytest.raises(TwsPlaceOrderGuardError, match="account_mode_mismatch"):
+                adapter._ensure_order_mutation_allowed(mode=wrong_mode)
     finally:
         await db.close()

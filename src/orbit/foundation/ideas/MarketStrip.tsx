@@ -14,7 +14,7 @@ export function MarketStrip({ connection, assessment, liveIndices }: IdeasMarket
     {!connected && <div className="market-connection">
       <div role="status"><strong>{connection === "checking" ? "Checking broker connection…" : connection === "disconnected" ? "Broker disconnected" : "Broker status unavailable"}</strong>
         <p>{hasEvidence ? "Showing the last available market data." : connection === "checking" ? "Market data will appear when the broker is ready." : "Connect your paper broker for market data and setup scans."}</p></div>
-      {connection !== "checking" && <Link to="/settings">Paper broker connection</Link>}
+      {connection !== "checking" && <Link to="/settings">Broker connection</Link>}
     </div>}
     {connected && <dl className="market-summary market-prices" aria-label="Index prices">
       {liveIndices.map((index) => <IndexPrice key={index.symbol} index={index} />)}

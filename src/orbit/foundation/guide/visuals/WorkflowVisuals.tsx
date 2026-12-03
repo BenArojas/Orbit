@@ -18,8 +18,8 @@ export function WorkflowLoopSvg() {
     <text x="32" y="116" className="gv-title">Local Python Sidecar + SQLite</text>
     <text x="32" y="131" className="gv-sub">Owns sizing math, indicators, guardrails, and durable trade records</text>
     <rect x="434" y="96" width="188" height="44" rx="9" className="gv-box-warn" />
-    <text x="448" y="116" className="gv-title">Paper Gate Only</text>
-    <text x="448" y="131" className="gv-mono">Port 4002/7497 · DU*</text>
+    <text x="448" y="116" className="gv-title">Verified Account Gate</text>
+    <text x="448" y="131" className="gv-mono">Paper DU* · Live U*</text>
   </svg>;
 }
 

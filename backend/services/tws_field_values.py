@@ -11,6 +11,7 @@ _IBKR_UNSET = 1.7976931348623157e+308
 # IBKR paper IDs are "DU" plus digits, optionally with one letter after "DU"
 # (observed on a real paper Gateway). Live accounts begin with "U".
 PAPER_ACCOUNT_PATTERN = re.compile(r"DU[A-Z]?[0-9]+")
+LIVE_ACCOUNT_PATTERN = re.compile(r"U[0-9]+")
 _MDT_MAP: dict[int, str] = {1: "live", 2: "frozen", 3: "delayed", 4: "delayed_frozen"}
 
 # IBKR codes that are expected market-data permission responses, not real errors.

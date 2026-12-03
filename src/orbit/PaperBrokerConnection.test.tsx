@@ -57,6 +57,20 @@ it("uses the actual connected port and keeps that app selected after disconnecti
   expect(brokerApi.disconnect).toHaveBeenCalledTimes(1);
 });
 
+it("connects to a live IB Gateway port and displays Live account", async () => {
+  vi.mocked(brokerApi.connect).mockResolvedValue({
+    ...disconnected, adapter_state: "connected", connected: true, connected_port: 4001, account_mode: "live",
+  });
+  renderConnection();
+  const connect = screen.getByRole("button", { name: /^Connect$/ });
+  await waitFor(() => expect(connect).toBeEnabled());
+  fireEvent.change(screen.getByRole("combobox", { name: "Broker app" }), { target: { value: "4001" } });
+  fireEvent.click(connect);
+  expect(await screen.findByRole("button", { name: "Disconnect" })).toBeEnabled();
+  expect(brokerApi.connect).toHaveBeenCalledWith(4001);
+  expect(screen.getByRole("status")).toHaveTextContent("ConnectedIB Gateway · Live account");
+});
+
 it("blocks Connect while Orbit’s backend is unavailable", () => {
   vi.mocked(useSidecar).mockReturnValue({ status: "error", error: "Orbit backend could not start." });
   renderConnection();

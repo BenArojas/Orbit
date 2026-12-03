@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSidecar } from "@/hooks/useSidecar";
 import { brokerApi } from "@/services/brokerConnectionApi";
-import type { BrokerStatus, PaperPort } from "@/types/brokerConnection";
+import type { BrokerPort, BrokerStatus } from "@/types/brokerConnection";
 
 const statusKey = ["tws-status"] as const;
 
@@ -21,7 +21,7 @@ export function usePaperBrokerConnection() {
     await cancelStatus();
     client.setQueryData(statusKey, result);
   };
-  const connect = useMutation({ mutationFn: (port: PaperPort) => brokerApi.connect(port), onMutate: cancelStatus, onSuccess: updateStatus });
+  const connect = useMutation({ mutationFn: (port: BrokerPort) => brokerApi.connect(port), onMutate: cancelStatus, onSuccess: updateStatus });
   const disconnect = useMutation({ mutationFn: brokerApi.disconnect, onMutate: cancelStatus, onSuccess: updateStatus });
   const { sidecar, status } = usePaperBrokerStatus(connect.isPending || disconnect.isPending);
   return { sidecar, status, connect, disconnect };

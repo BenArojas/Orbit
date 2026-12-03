@@ -9,6 +9,7 @@ from services.market_data_quality import quote_quality
 from services.latency_trace import latency_enabled, time_read
 from services.plan_packaging import package, session_bounds, sizing
 from services.plan_values import ET, number
+from services.tws_account_scope import verify_trading_identity
 
 
 def verify_engine_contract(metadata, draft):
@@ -119,7 +120,7 @@ async def _entry_reads(adapter, conid, metadata, *, experiment: bool):
 async def evaluate_plan(engine, plan_id, revision, *, register_orders: bool):
     plan = await engine.plan(plan_id, revision)
     draft = PlanDraft.model_validate(plan["draft"])
-    engine.adapter.assert_paper_identity()
+    verify_trading_identity(engine.adapter)
     with time_read("contract_metadata"):
         metadata = await engine.adapter.contract_metadata(draft.conid)
     verify_engine_contract(metadata, draft)
@@ -139,7 +140,7 @@ async def evaluate_plan(engine, plan_id, revision, *, register_orders: bool):
     positions = engine.adapter.get_reconciliation().positions
     if any(p.conid == draft.conid and p.position != 0 for p in positions):
         reasons.append("existing_position_no_averaging")
-    account_id = engine.adapter.assert_paper_identity()
+    account_id = verify_trading_identity(engine.adapter)
     await engine.plan(plan_id, revision)
     legs = package(plan, size, now=now) if bounds or draft.horizon == "swing" else []
     for leg in legs:

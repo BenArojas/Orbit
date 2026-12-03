@@ -6,7 +6,7 @@ import type { useAgentDockLayout } from "./agent/useAgentDockLayout";
 import { destinations } from "./destinations";
 import { sectionForPathname } from "./guide/guideSearch";
 
-export function ShellHeader({ theme, setTheme, openPalette, agent }: { theme: ThemeMode; setTheme: (mode: ThemeMode) => void; openPalette: () => void; agent: Pick<ReturnType<typeof useAgentDockLayout>, "open" | "toggle" | "trigger"> }) {
+export function ShellHeader({ theme, setTheme, openPalette, agent, isLive }: { theme: ThemeMode; setTheme: (mode: ThemeMode) => void; openPalette: () => void; agent: Pick<ReturnType<typeof useAgentDockLayout>, "open" | "toggle" | "trigger">; isLive: boolean }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   return <header className="foundation-top">
@@ -17,7 +17,7 @@ export function ShellHeader({ theme, setTheme, openPalette, agent }: { theme: Th
           onClick={() => navigate(`/${name.toLowerCase()}`)}>{name}</Button>)}
       </nav>
       <div className="shell-tools">
-        <span className="foundation-mode">Paper only</span>
+        <span className="foundation-mode" data-mode={isLive ? "live" : "paper"}>{isLive ? "Live account" : "Paper"}</span>
         <Button aria-label="Toggle theme" title="Toggle theme (⌘⇧D)" onClick={() => setTheme(theme === "light" ? "dark" : "light")}>
           {theme === "light" ? <Moon size={16} /> : <Sun size={16} />}
         </Button>

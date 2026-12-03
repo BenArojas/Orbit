@@ -1,8 +1,8 @@
 import { sidecarRequest } from "@/lib/sidecarClient";
-import type { BrokerStatus, PaperPort } from "@/types/brokerConnection";
+import type { BrokerPort, BrokerStatus } from "@/types/brokerConnection";
 
 export const brokerApi = {
   status: () => sidecarRequest<BrokerStatus>("GET", "/broker/status"),
-  connect: (port: PaperPort) => sidecarRequest<BrokerStatus>("POST", "/broker/connect", { port }),
+  connect: (port: BrokerPort) => sidecarRequest<BrokerStatus>("POST", "/broker/connect", { port }),
   disconnect: () => sidecarRequest<BrokerStatus>("POST", "/broker/disconnect"),
 };

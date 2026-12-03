@@ -21,9 +21,9 @@ export const GETTING_STARTED_TOPICS: readonly GuideTopic[] = [
         body: "Position size, planned risk, indicators, playbooks, Compare metrics, and guardrails are computed in the local Python sidecar, never guessed by the UI or Agent.",
       },
       {
-        tone: "limit",
-        label: "Paper account only until Phase 10",
-        body: "Orbit enforces both a paper port (4002 or 7497) and a single DU paper account prefix. Live trading remains disabled until separately approved.",
+        tone: "safety",
+        label: "Strict port and account-prefix match",
+        body: "Paper ports (4002/7497) require a single DU account, and live ports (4001/7496) require a single U account. Paper and live plans stay isolated by account binding.",
       },
     ],
     openIn: { label: "Open Ideas", to: "/ideas" },
@@ -31,13 +31,13 @@ export const GETTING_STARTED_TOPICS: readonly GuideTopic[] = [
   {
     id: "paper-broker-connection",
     section: "start",
-    title: "Connect IB Gateway or TWS (Paper)",
-    summary: "Connect once in Settings to stream live quotes, candles, option chains, and paper order state.",
-    keywords: ["ibkr", "gateway", "tws", "connect", "port", "4002", "7497", "10197", "disconnect"],
+    title: "Connect IB Gateway or TWS (Paper or Live)",
+    summary: "Connect once in Settings to stream live quotes, candles, option chains, and order state on your paper or live account.",
+    keywords: ["ibkr", "gateway", "tws", "connect", "port", "4002", "7497", "4001", "7496", "live", "10197", "disconnect"],
     steps: [
-      "Open IB Gateway (paper port 4002) or TWS (paper port 7497) on this Mac.",
-      "Go to Settings → Paper broker connection, select the port, and click Connect.",
-      "Verify the status shows connected on your single DU paper account before arming orders.",
+      "Open IB Gateway (paper 4002 / live 4001) or TWS (paper 7497 / live 7496) on this Mac.",
+      "Go to Settings → Broker connection, select your app and mode, and click Connect.",
+      "Verify the top bar shows Paper workspace or Live account before arming orders.",
     ],
     callouts: [
       {

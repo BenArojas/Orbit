@@ -15,6 +15,7 @@ from services.live_trade_card import (
 )
 from services.live_trade_context import build_trade_context
 from services.plan_values import ET, number
+from services.tws_account_scope import verify_trading_identity
 from services.tws_errors import TwsPlaceOrderGuardError
 
 
@@ -31,7 +32,7 @@ def _paper_verified(adapter, connected):
     if not connected:
         return False
     try:
-        adapter.assert_paper_identity()
+        verify_trading_identity(adapter)
         return True
     except TwsPlaceOrderGuardError:
         return False

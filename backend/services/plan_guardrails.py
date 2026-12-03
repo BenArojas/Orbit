@@ -8,6 +8,7 @@ from models.plan_engine import PlanDraft
 from services.plan_packaging import session_bounds
 from services.plan_store import PlanConflict
 from services.plan_values import ET, is_entry_role, number
+from services.tws_account_scope import verify_trading_identity
 
 
 def _disconnected_report(now, disconnected):
@@ -59,7 +60,7 @@ async def cancel_armed_entry(engine, plan_id, *, reason: str = "owner_cancel", g
         raise IBKRConnectionError(
             "Gateway is disconnected. Submitted orders may still be resting at IBKR and Orbit cannot cancel them until it reconnects."
         )
-    engine.adapter.assert_paper_identity()
+    verify_trading_identity(engine.adapter)
     refresher = getattr(engine.adapter, "refresh_open_orders", None)
     if refresher is not None:
         await refresher()
