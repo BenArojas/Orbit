@@ -84,7 +84,12 @@ class FixtureData:
         elif bar == "5min":
             return {"data": [], "coverage": {"ath_status": "unknown"}}
         else:
-            days = list({d.isocalendar()[:2]: d for d in sessions}.values())[-(20 if conid == 3 else 70):] if bar == "1w" else sessions[-(100 if conid == 3 else 300):]
+            if bar == "1w":
+                current_week = self.now.date().isocalendar()[:2]
+                closed_weeks = [d for wk, d in {d.isocalendar()[:2]: d for d in sessions}.items() if wk < current_week]
+                days = closed_weeks[-(20 if conid == 3 else 70):]
+            else:
+                days = sessions[-(100 if conid == 3 else 300):]
             rows = []
             for index, day in enumerate(days):
                 close = 100 if bar == "1w" or conid in (10, 20) else 80 + index * 20 / (len(days) - 1) if conid != 2 else 120 - index / 10

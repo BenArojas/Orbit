@@ -9,6 +9,7 @@ const screens = [
   ["live", lazy(() => import("./foundation/screens/Live"))],
   ["review", lazy(() => import("./foundation/screens/Review"))],
   ["settings", lazy(() => import("./foundation/screens/Settings"))],
+  ["guide", lazy(() => import("./foundation/screens/Guide"))],
   ["foundation-test", lazy(() => import("./foundation/TestWorkspace").then((m) => ({ default: () => <m.TestWorkspace live /> })))],
 ] as const;
 

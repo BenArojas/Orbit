@@ -1,0 +1,45 @@
+.guide-visual {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--c60);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guide-visual svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.guide-visual figcaption {
+  font-size: 11px;
+  color: var(--ink3);
+  line-height: 1.35;
+}
+
+.gv-box { fill: var(--card); stroke: var(--edge); stroke-width: 1.25; }
+.gv-box-raise { fill: var(--raise); stroke: var(--edge); stroke-width: 1.25; }
+.gv-box-accent { fill: var(--s30); stroke: var(--s30edge, var(--c30)); stroke-width: 1.25; }
+.gv-box-hold { fill: var(--c10); stroke: var(--warn); stroke-width: 1.25; }
+.gv-box-safe { fill: var(--card); stroke: var(--up); stroke-width: 1.5; }
+.gv-box-warn { fill: var(--card); stroke: var(--warn); stroke-width: 1.5; }
+.gv-box-block { fill: var(--card); stroke: var(--down); stroke-width: 1.5; }
+
+.gv-title { fill: var(--ink); font-size: 12px; font-weight: 700; font-family: "Schibsted Grotesk Variable", system-ui, sans-serif; }
+.gv-sub { fill: var(--ink2); font-size: 10.5px; font-weight: 500; font-family: "Schibsted Grotesk Variable", system-ui, sans-serif; }
+.gv-mono { fill: var(--ink); font-size: 10.5px; font-weight: 600; font-family: "Geist Mono Variable", monospace; }
+.gv-on30 { fill: var(--on30); font-size: 12px; font-weight: 700; font-family: "Schibsted Grotesk Variable", system-ui, sans-serif; }
+.gv-on30-sub { fill: var(--on30muted); font-size: 10px; font-family: "Schibsted Grotesk Variable", system-ui, sans-serif; }
+.gv-on10 { fill: var(--on10); font-size: 11.5px; font-weight: 700; font-family: "Schibsted Grotesk Variable", system-ui, sans-serif; }
+
+.gv-up { fill: var(--up); stroke: var(--up); }
+.gv-down { fill: var(--down); stroke: var(--down); }
+.gv-warn { fill: var(--warn); stroke: var(--warn); }
+.gv-c30 { fill: var(--c30); stroke: var(--c30); }
+.gv-muted { stroke: var(--edge); stroke-width: 1.25; fill: none; }
+.gv-arrow { stroke: var(--ink3); stroke-width: 1.5; fill: none; }
+.gv-dash { stroke: var(--ink3); stroke-width: 1.25; stroke-dasharray: 4 3; fill: none; }

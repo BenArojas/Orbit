@@ -1,0 +1,75 @@
+import type { GuideTopic } from "@/types/guide";
+
+export const GETTING_STARTED_TOPICS: readonly GuideTopic[] = [
+  {
+    id: "workflow-overview",
+    section: "start",
+    visual: "workflow-loop",
+    title: "The Orbit workflow: Ideas → Plans → Live → Review",
+    summary: "Orbit keeps research, risk-sized planning, trade management, and journaling in one deterministic desktop loop.",
+    keywords: ["workflow", "overview", "start", "paper", "sidecar", "math", "python"],
+    steps: [
+      "Start in Ideas to check market stance, scan setups, compare relative strength, inspect charts, and set alerts.",
+      "Move to Plans (or draft right beside the chart) to size shares or single-leg options to your exact dollar risk budget.",
+      "Use Live after arming or filling a plan to manage stops, partial fills, target forks, and other IBKR holdings.",
+      "Finish in Review to inspect closed trade stories, playbook R-multiples, and what the Agent sees in memory.",
+    ],
+    callouts: [
+      {
+        tone: "safety",
+        label: "Python owns every actionable number",
+        body: "Position size, planned risk, indicators, playbooks, Compare metrics, and guardrails are computed in the local Python sidecar, never guessed by the UI or Agent.",
+      },
+      {
+        tone: "limit",
+        label: "Paper account only until Phase 10",
+        body: "Orbit enforces both a paper port (4002 or 7497) and a single DU paper account prefix. Live trading remains disabled until separately approved.",
+      },
+    ],
+    openIn: { label: "Open Ideas", to: "/ideas" },
+  },
+  {
+    id: "paper-broker-connection",
+    section: "start",
+    title: "Connect IB Gateway or TWS (Paper)",
+    summary: "Connect once in Settings to stream live quotes, candles, option chains, and paper order state.",
+    keywords: ["ibkr", "gateway", "tws", "connect", "port", "4002", "7497", "10197", "disconnect"],
+    steps: [
+      "Open IB Gateway (paper port 4002) or TWS (paper port 7497) on this Mac.",
+      "Go to Settings → Paper broker connection, select the port, and click Connect.",
+      "Verify the status shows connected on your single DU paper account before arming orders.",
+    ],
+    callouts: [
+      {
+        tone: "tip",
+        label: "No live quotes? Check competing sessions",
+        body: "IBKR blocks paper live quotes (Error 10197 / 162) if IBKR Mobile or another live session is logged in on the same account. Log out on your phone to restore live data.",
+      },
+      {
+        tone: "safety",
+        label: "Fail-closed when disconnected",
+        body: "When Gateway disconnects, placing locks immediately while resting stops and targets already at IBKR keep working. Saved watchlists, Leaders, and Review stay readable offline.",
+      },
+    ],
+    openIn: { label: "Broker settings", to: "/settings#paper-broker" },
+  },
+  {
+    id: "navigation-themes-shortcuts",
+    section: "start",
+    title: "Command Palette, themes, and navigation",
+    summary: "Move across workspaces quickly with keyboard shortcuts and switch between Concrete light and Warm Graphite dark.",
+    keywords: ["command", "palette", "search", "theme", "light", "dark", "concrete", "graphite", "shortcuts"],
+    steps: [
+      "Press Cmd+K (Ctrl+K) from any screen to jump between workspaces, open this Guide, or toggle theme.",
+      "Press Cmd+Shift+D (Ctrl+Shift+D) to flip between Concrete (light) and Warm Graphite (dark).",
+      "Press ? outside any text field to open this Guide pre-filtered to your current screen.",
+      "Toggle Pro details in Settings to display extra technical metadata such as Leaders publication revisions.",
+    ],
+    shortcuts: [
+      { keys: ["⌘K"], action: "Open Command Palette", scope: "Global" },
+      { keys: ["⌘⇧D"], action: "Toggle Concrete / Warm Graphite theme", scope: "Global" },
+      { keys: ["?"], action: "Open Feature Guide for current screen", scope: "Global" },
+    ],
+    openIn: { label: "Open Settings", to: "/settings" },
+  },
+];

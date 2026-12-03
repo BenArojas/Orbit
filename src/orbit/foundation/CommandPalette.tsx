@@ -18,7 +18,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         <CommandInput id="orbit-command-search" aria-label="Find a command" placeholder="Search screens and appearance…" />
         <CommandEmpty>No matching commands.</CommandEmpty>
         <CommandList>
-          {["Ideas", "Plans", "Live", "Review", "Settings"].map((name) => <CommandItem key={name} value={name.toLowerCase()}>{name}</CommandItem>)}
+          {["Ideas", "Plans", "Live", "Review", "Settings", "Guide"].map((name) => <CommandItem key={name} value={name.toLowerCase()}>{name}</CommandItem>)}
           <CommandItem value="theme">Toggle theme</CommandItem>
         </CommandList>
       </Command>
