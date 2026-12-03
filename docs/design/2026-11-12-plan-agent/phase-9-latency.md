@@ -59,8 +59,18 @@ trace was captured during the separate Phase 6 clean-day session (2-share
 bracket, `X-Orbit-Latency`): `to_place_ms = 573.09` — local SQLite/guards/order
 build `7.48 ms`, fresh IBKR read union `565.61 ms` (contract metadata 0.09,
 account summary 149.58, quote 415.94). No submit-path optimization was
-enabled for that send. The `UI → sidecar` and repeated `sidecar → placeOrder`
-submit samples still require the human-operated run on a clean trading day.
+enabled for that send. Two additional real RTH submit traces were captured during the 2026-12-03
+clean-day Phase 6 session (`X-Orbit-Latency`, 2-share brackets, sequential
+send-time reads):
+
+- `TLT` (open): `to_place_ms = 620.55 ms` (`local_ms = 8.70 ms`, `read_union_ms = 611.85 ms`: `contract_metadata = 0.08 ms`, `get_quote = 452.24 ms`, `entry_account_snapshot = 159.53 ms`).
+- `IWM` (armed): `to_place_ms = 533.82 ms` (`local_ms = 7.93 ms`, `read_union_ms = 525.88 ms`: `contract_metadata = 0.08 ms`, `get_quote = 363.01 ms`, `entry_account_snapshot = 162.79 ms`).
+
+Across all three real RTH submits to date (`573.09`, `620.55`, `533.82 ms`),
+local SQLite/guard/order construction stayed at `7.48–8.70 ms` while fresh
+IBKR quote + account reads accounted for `>98%` of total pre-send latency.
+The human-operated `ORBIT_PHASE9_MANUAL=1` run remains open to capture
+end-to-end `UI → sidecar` samples with the real 400 ms hold control.
 
 ## Paper Gateway evidence, 2026-11-25
 

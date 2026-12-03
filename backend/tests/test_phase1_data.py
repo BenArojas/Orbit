@@ -344,6 +344,36 @@ async def test_fresh_delayed_quote_authorizes_paper_entry(tmp_path, monkeypatch)
     await db.close()
 
 
+async def test_get_conid_prefers_unique_us_primary_exchange_and_skips_unresolvable_candidates(tmp_path, monkeypatch):
+    # Real IBKR regression: SMH returns both NASDAQ USD and LSEETF USD STK listings,
+    # while XLF unfiltered search includes an unresolvable XLF.IV IND contract.
+    db, adapter = await setup(tmp_path, monkeypatch)
+
+    async def match_smh(_symbol):
+        return [
+            NS(contract=Contract(conId=101, symbol="SMH", secType="STK")),
+            NS(contract=Contract(conId=102, symbol="SMH", secType="STK")),
+            NS(contract=Contract(conId=999, symbol="SMH.IV", secType="IND")),
+        ]
+
+    async def details_smh(contract):
+        if contract.conId == 999:
+            return []
+        exch = "NASDAQ" if contract.conId == 101 else "LSEETF"
+        return [ContractDetails(
+            contract=Contract(conId=contract.conId, symbol="SMH", secType="STK",
+                              exchange="SMART", primaryExchange=exch, currency="USD"),
+            longName="VanEck Semiconductor ETF", minTick=.01,
+        )]
+
+    adapter._ib.reqMatchingSymbolsAsync = match_smh
+    adapter._ib.reqContractDetailsAsync = details_smh
+    data = TwsDataService(adapter, db)
+    assert await data.get_conid("SMH", sec_type="STK") == 101
+    assert await data.get_conid("SMH") == 101
+    await db.close()
+
+
 async def submit_quote_case(client, adapter):
     quote = await adapter.get_quote(1)
     adapter.get_quote = lambda *_a, **_kw: asyncio.sleep(0, result=quote.model_copy(update={

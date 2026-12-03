@@ -510,9 +510,17 @@ class TwsMarketReads:
             d.contract for d in descriptions or []
             if not sec_type or d.contract.secType == sec_type
         ][:20]
-        results = await asyncio.gather(
-            *(self._a.contract_metadata(c.conId) for c in candidates)
+        raw = await asyncio.gather(
+            *(self._a.contract_metadata(c.conId) for c in candidates),
+            return_exceptions=True,
         )
+        results = []
+        for item in raw:
+            if isinstance(item, IBKRRequestError):
+                continue
+            if isinstance(item, BaseException):
+                raise item
+            results.append(item)
         return results
     @staticmethod
     def _history_coverage(bars, earliest):

@@ -73,12 +73,20 @@ class TwsDataService:
     async def option_contract_info(self, underlying_conid: int, month: str, strike: float, right: str) -> list[dict]:
         return await self.adapter.option_contracts(underlying_conid, month, strike, right)
 
+    _US_EQUITY_EXCHANGES = frozenset({"NASDAQ", "NYSE", "ARCA", "AMEX", "BATS", "IEX", "ISLAND", "NMS"})
+
     async def get_conid(self, symbol: str, sec_type: str = "", force_refresh: bool = False) -> int:
         rows = await self.search(symbol, sec_type)
         if not sec_type and any(row["secType"] == "STK" and row["symbol"].upper() == symbol.upper() for row in rows):
             rows = [row for row in rows if row["secType"] == "STK"]
-        exact = {row["conid"] for row in rows if row["symbol"].upper() == symbol.upper()
-                 and row["currency"] == "USD"}
+        matches = [row for row in rows if row["symbol"].upper() == symbol.upper()
+                   and row["currency"] == "USD"]
+        exact = {row["conid"] for row in matches}
+        if len(exact) > 1:
+            us_exact = {row["conid"] for row in matches
+                        if (row.get("listingExchange") or "").upper() in self._US_EQUITY_EXCHANGES}
+            if len(us_exact) == 1:
+                exact = us_exact
         if len(exact) != 1:
             raise SymbolNotFoundError(f"{symbol}: missing or ambiguous TWS contract")
         return exact.pop()

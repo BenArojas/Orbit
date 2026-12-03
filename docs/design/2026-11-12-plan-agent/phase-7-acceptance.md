@@ -71,9 +71,17 @@ baseline holdings unchanged, source DB SHA-256 unchanged):
   encoding and key-isolation tests in `backend/tests/test_agent_runtime.py`
   *(note: OpenRouter shares Vercel's `/v1/chat/completions` path, while OpenAI
   uses `/v1/responses` which remains verified by automated transport tests)*.
-- **Still required to close Phase 7:** packaged `.app` smoke with the rebuilt
-  sidecar (post-fix, resolving unsigned Keychain ACL prompts), and real-paper
-  live check-ins paired with the next clean-day Phase 6 trade run.
+- **2026-12-03 RTH check-in & packaged sidecar update:** The rebuilt packaged
+  sidecar passed isolated smoke (`/health`, `401` auth, `404` retired route,
+  Migration 6, separate MCP `401` lockdown, `0` orphans). During the real-paper
+  Phase 6 `TLT` run, `GET /agent/check-ins` returned identical IDs on repeat
+  reads and zero replayed cards after restart/reconnect, but missed the
+  immediate `fill` card because `list_checkins` did not reconcile first and
+  strictly rejected slight IBKR server clock lead. Fixed both (reconcile inside
+  `_collect` + 5s broker clock-skew tolerance) with regression coverage in
+  `backend/tests/test_agent_runtime.py`. Natural market check-in events (`fill`,
+  `target`, `near_stop`, `volume`, `checkpoint`) remain `not_observed` on live
+  paper data.
 
 ## Separate subscription gate
 

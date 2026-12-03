@@ -6,10 +6,11 @@ from services.agent_thesis_context import bar_time
 from services.live_order_roles import is_target_role
 
 LIFETIME = timedelta(seconds=45)
+CLOCK_SKEW = timedelta(seconds=5)
 
 
 def evaluate_checkin(kind, event_id, trade, occurred, now):
-    if not occurred <= now < occurred + LIFETIME:
+    if not occurred - CLOCK_SKEW <= now < occurred + LIFETIME:
         return None
     choices = ["keep_plan"]
     if trade.get("can_stop_to_entry") and kind != "near_stop":

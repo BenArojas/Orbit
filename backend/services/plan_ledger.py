@@ -41,7 +41,7 @@ def _apply_fill(fill, refs, filled_by_ref, multiplier, policies, now_fn, acc):
     try:
         quantity, price = number(fill["quantity"]), number(fill["price"])
         when = datetime.fromisoformat(fill["executed_at"])
-        if when.tzinfo is None or when > now_fn() or quantity <= 0 or quantity % 1 or price <= 0 or fill["side"] not in {"BOT", "SLD"} or fill.get("currency") != "USD":
+        if when.tzinfo is None or when > now_fn() + timedelta(seconds=5) or quantity <= 0 or quantity % 1 or price <= 0 or fill["side"] not in {"BOT", "SLD"} or fill.get("currency") != "USD":
             raise ValueError("Invalid execution")
         leg = json.loads(refs[fill["order_ref"]]["payload"])
         total = filled_by_ref.get(fill["order_ref"], Decimal(0)) + quantity

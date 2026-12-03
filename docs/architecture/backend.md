@@ -208,8 +208,11 @@ actually run.
   It does not require a current quote, register orders, or send to the broker.
   Contract-data failures return a visible 503; it does not invent a tick size.
 - Stock-only pasted watchlists explicitly pass `sec_type="STK"` to resolution.
-  An unrelated non-stock match that cannot be qualified must not make a valid
-  USD stock unresolved. The all-or-nothing import rule is unchanged.
+  An unrelated non-stock match that cannot be qualified is skipped during search
+  qualification so it does not break a valid USD stock, and when multiple USD
+  listings share a symbol (such as `SMH` on NASDAQ vs LSEETF), `get_conid`
+  prefers a unique US primary exchange while still failing closed on true
+  ambiguity. The all-or-nothing import rule is unchanged.
 - Drafts include an optional `watching` flag (default false). It lives in the
   existing versioned JSON payload; no schema migration is required. Watch changes
   use the same accepted revision/conflict contract as other edits.

@@ -557,7 +557,17 @@ acceptance remain unverified.
 
 Review projects trade stories and playbook results from durable SQLite records and shows the exact Level 0/1 memory payload. Unmatched fills and unexplained position changes are displayed separately from Orbit trades. Migration 5 adds reconciliation records without dropping existing data.
 
-Client Portal, broker mode switching, and the free-form ticket are retired. See the [Phase 8 ownership audit](phase-8-ownership.md) for retained data paths. Scenario 17 and migration recovery are exercised with an isolated database and fake broker. Separate real-paper and real-provider acceptance for Phases 2, 6, and 7 remains open. No Flex import or Phase 9/10 work is included.
+Client Portal, broker mode switching, and the free-form ticket are retired. See the [Phase 8 ownership audit](phase-8-ownership.md) for retained data paths. Scenario 17 and migration recovery are exercised with an isolated database and fake broker. No Flex import or Phase 10 live-trading work is included.
+
+### Consolidated real-paper RTH acceptance (2026-12-03)
+
+Ran on IB Gateway Paper (port `4002`, single `DU` account, isolated temporary SQLite DB, baseline holdings verified unchanged before and after, source `backend/parallax.db` SHA-256 unchanged):
+
+- **Post-Phase-9 features (read-only, `0` orders):** All 7 expanded chart timeframes (`1min`, `15min`, `1h`, `4h`, `1d`, `1w`, `1m`) on `SPY`, live NDJSON candle stream (`GET /engine/chart/756733/stream?timeframe=1min`), chart-side draft sizing and atomic promotion to a saved engine plan (`/engine/chart-drafts`), and intraday relative-strength Compare (`GET /engine/compare/4815747/snapshot?timeframe=1min` returning 70 aligned `1min` candles across `NVDA`, `SPY`, and `SMH` after fixing US-exchange disambiguation and unresolvable non-stock search candidates) **PASSED**.
+- **Phase 6 Live (real paper orders):** 2-share `TLT` bracket filled cleanly (`open`, `protection_warning: null`); `tighten` (`79.19 -> 79.34`) and `widen-preview` + `widen` (`79.34 -> 79.24`) updated the parent-linked broker stop with zero duplicates; 2-share `IWM` resting breakout armed cleanly; `POST /engine/live/flatten-orbit` canceled `IWM`, market-exited `TLT` via its registered `:exit` `order_ref` so Orbit reconciled `TLT` to `status: "closed"` / `open_quantity: "0"`, and left all 6 pre-existing baseline holdings identically untouched (**PASSED**). `stop-to-entry` and `target1_fork` did not trigger naturally during the run (`not_observed`).
+- **Phase 8 Review & full process restart:** After stopping Sidecar #1 and starting a fresh Sidecar #2 against the same SQLite DB and reconnecting to `4002`, `GET /engine/review` reconstructed the complete `TLT` chronological trade story (revision, submission, fills, deduplicated commissions, tighten, widen, exit, `planned_risk_usd: "1.60"`, `net_realized_usd: "-2.622706"`, `realized_r: "-1.63919125"`), matching `playbook` results (`orb`, 1 trade), empty `unmatched` with baseline holdings kept separate, and exact Level 1 -> Level 0 `/agent/status` memory parity (**PASSED**).
+- **Phase 7 check-ins:** Repeat reads and post-restart reads returned zero duplicates/replays; initial fill check-in was missed due to missing reconciliation before check-in collection and sub-second IBKR execution clock skew (fixed and regression-tested; live market event check-ins remain `not_observed`).
+- **Remaining before Phase 10:** Human-operated Phase 9 submit-latency samples (`ORBIT_PHASE9_MANUAL=1`) for `UI -> sidecar` and repeated `sidecar -> placeOrder`, plus explicit owner approval before enabling Phase 10 live trading.
 
 ## 8. Known risks and non-goals
 

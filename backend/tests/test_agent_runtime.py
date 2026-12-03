@@ -332,3 +332,33 @@ async def test_fenced_screenshot_json_and_order_refusal_variants(runtime):
     for safe in ("Should I tighten my stop or keep the plan?", "What is the close price of SPY?"):
         assert (await client.post("/agent/turn", json={"message": safe})).json()["status"] == "answered"
 
+
+async def test_checkins_reconcile_fresh_fill_with_broker_clock_skew(runtime, monkeypatch):
+    from services.plan_engine import PlanEngine
+    from tests.test_phase6_live import LiveBroker
+    from tests.test_plan_engine import NOW
+
+    client, app, _, _ = runtime
+    broker = LiveBroker()
+    broker.quote.bid, broker.quote.ask, broker.quote.last = 18.88, 18.89, 18.89
+    app.state.tws_adapter = broker
+    app.state.agent_market = MarketReads(FakeBroker(), broker)
+    init = PlanEngine.__init__
+    monkeypatch.setattr(PlanEngine, "__init__", lambda self, db, adapter, **kwargs: init(self, db, adapter, now=lambda: NOW))
+    engine = PlanEngine(app.state.db, broker)
+    plan = await app.state.db.save_engine_plan({
+        "conid": 1, "entry": "18.90", "trigger": "18.85", "stop": "18.05",
+        "targets": ["19.65"], "risk_budget": "8.50", "playbook": "orb",
+    }, now=NOW)
+    receipt = await engine.submit(plan["id"], 1, "checkin-skew-fixture")
+    broker.open_orders = []
+    # Broker server clock 2s ahead of local clock, and /agent/check-ins called directly without prior /engine/live.
+    await app.state.db.record_broker_execution("skew-fill-1", {
+        "execution_id": "skew-fill-1", "order_ref": receipt["legs"][0]["order_ref"], "conid": 1,
+        "quantity": "10", "currency": "USD", "account": "DU123456", "side": "BOT", "price": "18.88",
+        "executed_at": (NOW + timedelta(seconds=2)).isoformat(),
+    })
+    await app.state.db.record_broker_commission("skew-fill-1", {"amount": "0.11", "currency": "USD"})
+    items = (await client.get("/agent/check-ins")).json()["items"]
+    assert [item["kind"] for item in items] == ["fill"]
+

@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timedelta
 
 from exceptions import IBKRError
-from services.agent_checkin_rules import evaluate_checkin, execution_signals, is_near_stop, volume_signal
+from services.agent_checkin_rules import CLOCK_SKEW, evaluate_checkin, execution_signals, is_near_stop, volume_signal
 from services.agent_thesis_context import read_history
 from services.live_snapshot import _collect_orbit_trades
 from services.plan_engine import PlanEngine
@@ -36,6 +36,7 @@ async def list_checkins(state):
 
 async def _collect(state, engine, checks, now):
     db, adapter = state.db, state.tws_adapter
+    await engine.reconcile()
     plans, execution_events = await _candidate_plans(db, adapter, now)
     trades, *_ = await _collect_orbit_trades(
         engine, db, adapter, plans, True, adapter.is_connected, [],
@@ -75,7 +76,7 @@ async def _candidate_plans(db, adapter, now):
 
 def _is_recent(value, recent, now):
     try:
-        return recent < datetime.fromisoformat(value) <= now
+        return recent < datetime.fromisoformat(value) <= now + CLOCK_SKEW
     except (ValueError, TypeError):
         return False
 
