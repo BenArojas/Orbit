@@ -1,17 +1,48 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-type Preferences = {
+export interface FoundationPreferencesState {
   proDetails: boolean;
   agentPinned: boolean;
-  set: (value: Partial<Pick<Preferences, "proDetails" | "agentPinned">>) => void;
+  showLevel2Card: boolean;
+  showExecutionStyle: boolean;
+  enableShortSelling: boolean;
+  enablePyramidAdds: boolean;
+  showRawGreeks: boolean;
+  showExtendedHours: boolean;
+}
+
+export type Preferences = FoundationPreferencesState & {
+  set: (value: Partial<FoundationPreferencesState>) => void;
+};
+
+const DEFAULT_PREFS: FoundationPreferencesState = {
+  proDetails: false,
+  agentPinned: false,
+  showLevel2Card: false,
+  showExecutionStyle: false,
+  enableShortSelling: false,
+  enablePyramidAdds: false,
+  showRawGreeks: false,
+  showExtendedHours: false,
 };
 
 export const useFoundationPreferences = create<Preferences>()(persist(
   (set) => ({
-    proDetails: false,
-    agentPinned: false,
+    ...DEFAULT_PREFS,
     set,
   }),
-  { name: "orbit.ui-preferences", partialize: ({ proDetails, agentPinned }) => ({ proDetails, agentPinned }) },
+  {
+    name: "orbit.ui-preferences",
+    partialize: (state) => ({
+      proDetails: state.proDetails,
+      agentPinned: state.agentPinned,
+      showLevel2Card: state.showLevel2Card,
+      showExecutionStyle: state.showExecutionStyle,
+      enableShortSelling: state.enableShortSelling,
+      enablePyramidAdds: state.enablePyramidAdds,
+      showRawGreeks: state.showRawGreeks,
+      showExtendedHours: state.showExtendedHours,
+    }),
+  },
 ));

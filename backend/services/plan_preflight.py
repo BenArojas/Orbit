@@ -65,10 +65,16 @@ def _market_blocks(adapter, draft, policy, quality, quote):
     if quote.bid is not None and quote.ask is not None:
         if number(quote.ask) - number(quote.bid) > policy.max_spread:
             reasons.append("spread")
-        if number(quote.ask) > draft.entry:
+        is_short = getattr(draft, "direction", "long") == "short"
+        if is_short:
+            if number(quote.bid) < draft.entry:
+                reasons.append("chase_limit")
+        elif number(quote.ask) > draft.entry:
             reasons.append("chase_limit")
-    if draft.trigger is not None and draft.entry - draft.trigger > policy.chase:
-        reasons.append("chase_budget")
+    if draft.trigger is not None:
+        gap = (draft.trigger - draft.entry) if getattr(draft, "direction", "long") == "short" else (draft.entry - draft.trigger)
+        if gap > policy.chase:
+            reasons.append("chase_budget")
     return reasons
 
 
@@ -127,11 +133,11 @@ def _execution_note(draft: PlanDraft) -> str:
     return "Preflight snapshot only. Hold 0.4 s to submit this exact revision to your paper account; all guards re-check at send time."
 
 
-def _preview_payload(plan, size, legs, reasons, quality, quote, now, draft, what_if=None):
+def _preview_payload(plan, size, legs, reasons, quality, quote, now, draft, what_if=None, shortability=None):
     return {
         "plan": plan, "sizing": size, "legs": legs, "eligible": not reasons, "blocks": reasons,
         "quote": quality, "market_data_type": quote.market_data_type, "checked_at": now.isoformat(),
-        "what_if": what_if,
+        "what_if": what_if, "shortability": shortability,
         "capabilities": {
             "order_submission": True, "paper_only": True, "option_brackets": False,
             "vertical_debit_spreads": True,
@@ -265,7 +271,13 @@ async def evaluate_plan(engine, plan_id, revision, *, register_orders: bool):
     else:
         quality = quote_quality(quote.received_at, quote.market_data_type, quote.bid, quote.ask, now=now)
         order_meta = metadata
-    reasons = _collect_blocks(engine, draft, plan, policy, ledger, size, quality, quote, account, now)
+    reasons = await _collect_blocks(engine, draft, plan, policy, ledger, size, quality, quote, account, now)
+    shortability = None
+    if draft.instrument == "stock" and draft.direction == "short":
+        from services.tws_shortable import read_shortable_shares
+        shortability = await read_shortable_shares(engine.adapter, draft.conid, metadata, size["quantity"])
+        if not shortability["eligible"]:
+            reasons.append("not_shortable")
     account_id = verify_trading_identity(engine.adapter)
     await engine.plan(plan_id, revision)
     bounds = session_bounds(now)
@@ -275,11 +287,36 @@ async def evaluate_plan(engine, plan_id, revision, *, register_orders: bool):
     if register_orders:
         await engine.db.register_engine_orders(plan_id, revision, legs, account_hash)
     what_if = await _whatif_for(engine.adapter, draft, order_meta, legs, register_orders)
-    payload = _preview_payload(plan, size, legs, reasons, quality, quote, now, draft, what_if=what_if)
+    payload = _preview_payload(plan, size, legs, reasons, quality, quote, now, draft, what_if=what_if, shortability=shortability)
     return plan, draft, order_meta, size, legs, reasons, account_hash, payload
 
 
-def _collect_blocks(engine, draft, plan, policy, ledger, size, quality, quote, account, now):
+async def _pyramid_eligible(engine, draft: PlanDraft) -> bool:
+    """Controlled pyramid add is unlocked only when live broker stops cover Lot 1 at or past breakeven."""
+    from decimal import Decimal
+    from services.live_trade_context import build_trade_context
+    if not draft.parent_plan_id:
+        return False
+    try:
+        ctx = await build_trade_context(engine, engine.db, engine.adapter, draft.parent_plan_id, engine._adapter_connected)
+    except Exception:
+        return False
+    parent_draft = ctx["draft"]
+    if parent_draft.conid != draft.conid or parent_draft.direction != draft.direction:
+        return False
+    open_stops = ctx["open_stops"]
+    if ctx["open_qty"] <= 0 or ctx["avg_entry"] is None or not open_stops:
+        return False
+    covered = sum((Decimal(str(o.quantity)) for o in open_stops), Decimal(0))
+    prices = [number(o.stop_price) for o in open_stops if o.stop_price is not None]
+    if covered < ctx["open_qty"] or len(prices) != len(open_stops):
+        return False
+    if draft.direction == "short":
+        return max(prices) <= ctx["avg_entry"]
+    return min(prices) >= ctx["avg_entry"]
+
+
+async def _collect_blocks(engine, draft, plan, policy, ledger, size, quality, quote, account, now):
     bounds = session_bounds(now)
     reasons = []
     reasons += _market_blocks(engine.adapter, draft, policy, quality, quote)
@@ -288,6 +325,10 @@ def _collect_blocks(engine, draft, plan, policy, ledger, size, quality, quote, a
     reasons += _buying_power_blocks(account, size, now)
     positions = engine.adapter.get_reconciliation().positions
     blocked_conids = {draft.conid, draft.spread.short_conid} if draft.spread is not None else {draft.conid}
-    if any(p.conid in blocked_conids and p.position != 0 for p in positions):
+    has_existing = any(p.conid in blocked_conids and p.position != 0 for p in positions)
+    if draft.parent_plan_id:
+        if not await _pyramid_eligible(engine, draft):
+            reasons.append("pyramid_parent_not_at_breakeven")
+    elif has_existing:
         reasons.append("existing_position_no_averaging")
     return reasons

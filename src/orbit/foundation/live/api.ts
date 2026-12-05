@@ -30,12 +30,30 @@ export interface Target1ForkInfo {
   default_seconds: number;
 }
 
+export interface StopPreset {
+  id: string;
+  label: string;
+  pro_label: string;
+  price: string;
+  eligible: boolean;
+  reason?: string | null;
+}
+
+export interface PartialTrimResult {
+  plan_id: string;
+  trimmed_quantity: string;
+  surviving_quantity: string;
+  resized_stops: { order_id: number; order_ref: string; quantity: number; status: string }[];
+  protection_status: "verified" | "pending_reconcile" | "mismatch" | "unprotected";
+}
+
 export interface LiveOrbitTrade {
   plan_id: string;
   revision: number;
   symbol: string;
   conid: number;
   instrument: "stock" | "option";
+  direction?: "long" | "short";
   horizon: "intraday" | "swing";
   playbook: string | null;
   right: string | null;
@@ -53,6 +71,10 @@ export interface LiveOrbitTrade {
   realized_pnl: string;
   unrealized_pnl: string | null;
   total_pnl: string | null;
+  r_multiple?: number | null;
+  unrealized_r?: number | null;
+  realized_r?: number | null;
+  open_risk_at_stop?: string;
   current_stop: string | null;
   min_tick?: string;
   stop_order_ids: number[];
@@ -63,6 +85,8 @@ export interface LiveOrbitTrade {
   can_stop_to_entry: boolean;
   can_widen: boolean;
   can_exit: boolean;
+  can_partial_trim?: boolean;
+  can_pyramid_add?: boolean;
   can_cancel_armed: boolean;
   worst_case: string | null;
   worst_case_note: string;
@@ -98,6 +122,7 @@ export interface LiveHolding {
   at_risk_value: string | null;
   protection_status: "protected" | "no_stop" | "option_defined_risk";
   stop_price: string | null;
+  protect_presets?: StopPreset[];
 }
 
 export interface WorkingOrder {
@@ -144,6 +169,8 @@ export interface LiveSnapshot {
     account_value: string | null;
     invested: string | null;
     day_pnl: string | null;
+    total_open_risk_at_stops?: string | null;
+    total_open_risk_pct?: number | null;
     freshness: string;
   };
 }
@@ -189,10 +216,20 @@ export const liveApi = {
     ),
   closeHolding: (conid: number) =>
     sidecarRequest<{ conid: number; symbol: string }>("POST", `/engine/live/holdings/${conid}/close`),
+  stopPresets: (planId: string) =>
+    sidecarRequest<{ plan_id: string; presets: StopPreset[] }>("GET", `/engine/live/trades/${planId}/stop-presets`),
+  trailingStop: (
+    planId: string,
+    payload: { order_type: "TRAIL" | "TRAIL LIMIT"; trail_amount?: string; trail_percent?: string; limit_offset?: string },
+  ) => sidecarRequest<{ plan_id: string; order_type: string }>("POST", `/engine/live/trades/${planId}/trailing-stop`, payload),
+  partialTrim: (planId: string, fraction: "0.25" | "0.50") =>
+    sidecarRequest<PartialTrimResult>("POST", `/engine/live/trades/${planId}/trim`, { fraction }),
   protectHolding: (conid: number, stopPrice: string) =>
     sidecarRequest<{ conid: number; symbol: string; stop_price: string }>(
       "POST", `/engine/live/holdings/${conid}/protect`, { stop_price: stopPrice },
     ),
+  adoptHolding: (conid: number, payload: { stop: string; targets: string[]; horizon?: "intraday" | "swing" }) =>
+    sidecarRequest<{ plan: unknown; stop_order: unknown }>("POST", `/engine/live/holdings/${conid}/adopt`, payload),
   cancelWorkingOrder: (orderId: number, confirmedHold: boolean) =>
     sidecarRequest<{ order_id: number; kind: string }>(
       "POST", `/engine/live/working-orders/${orderId}/cancel`, { confirmed_hold: confirmedHold },

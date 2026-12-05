@@ -26,10 +26,22 @@ export interface OptionAnchorSpec {
   trigger_condition: "above" | "below";
 }
 
+export type ExecutionStyle = "standard" | "adaptive_normal" | "adaptive_urgent" | "midprice";
+
+export interface ShortabilitySnapshot {
+  available_shares: number | null;
+  status: "shortable" | "hard_to_borrow" | "unavailable";
+  eligible: boolean;
+  message: string;
+}
+
 export interface Draft {
   conid: number; instrument: "stock" | "option" | "option_spread"; entry: string; trigger: string | null;
   stop: string | null; targets: string[]; risk_budget: string; horizon: "intraday" | "swing";
   entry_expires_at: string | null; playbook: PlaybookId | null; watching: boolean;
+  direction?: "long" | "short";
+  parent_plan_id?: string | null;
+  execution_style?: ExecutionStyle;
   spread?: OptionSpreadSpec | null;
   option_anchor?: OptionAnchorSpec | null;
 }
@@ -72,6 +84,7 @@ export interface Preview {
   order_state?: OrderState;
   execution_note?: string;
   what_if?: WhatIfPreview | null;
+  shortability?: ShortabilitySnapshot | null;
 }
 export interface SubmissionResult {
   plan: Plan;
@@ -143,4 +156,6 @@ export const blockNames: Record<string, string> = {
   time_exit_reached: "Today's time-exit deadline has passed.", entry_expired: "Entry has expired.",
   buying_power_stale: "Buying-power data is stale.", buying_power_unknown: "Buying power is unavailable.",
   buying_power: "Insufficient buying power.", existing_position_no_averaging: "Already holding this instrument. Averaging down is not supported.",
+  not_shortable: "Not enough shortable shares available at IBKR (tick 236 check).",
+  pyramid_parent_not_at_breakeven: "Move Lot 1's protective stop to breakeven or better before adding Lot 2.",
 };

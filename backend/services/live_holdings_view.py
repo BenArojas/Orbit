@@ -61,7 +61,7 @@ def holding_values(pos):
             "mkt_px": mkt_px, "mkt_val": mkt_val, "unreal": unreal, "unreal_pct": unreal_pct}
 
 
-def holding_row(pos, vals, *, is_orbit, stop_px, vs_spy, today_et):
+def holding_row(pos, vals, *, is_orbit, stop_px, vs_spy, today_et, protect_presets=None):
     is_option = vals["is_option"]
     dte = parse_dte(pos.expiry, today_et) if is_option else None
     protection_status = (
@@ -99,6 +99,7 @@ def holding_row(pos, vals, *, is_orbit, stop_px, vs_spy, today_et):
         "at_risk_value": f"{mkt_val:.2f}" if (is_option and mkt_val is not None) else None,
         "protection_status": protection_status,
         "stop_price": f"{Decimal(str(stop_px)):.2f}" if stop_px is not None else None,
+        "protect_presets": protect_presets or [],
     }
 
 
@@ -106,6 +107,8 @@ def account_summary_base(has_positions, invested_total, day_pnl_total, has_day_p
     return {"cash": None, "buying_power": None, "account_value": None,
             "invested": f"{invested_total:.2f}" if has_positions else None,
             "day_pnl": f"{day_pnl_total:.2f}" if has_day_pnl else None,
+            "total_open_risk_at_stops": "0.00",
+            "total_open_risk_pct": None,
             "freshness": "unknown"}
 
 

@@ -15,6 +15,8 @@ export interface ChartPlanDraftFields {
   playbook: Draft["playbook"];
   watching: boolean;
   entryExpiresAt: string | null;
+  direction?: "long" | "short";
+  executionStyle?: "standard" | "adaptive_normal" | "adaptive_urgent" | "midprice";
 }
 
 export interface ChartPlanDraft {
@@ -33,4 +35,4 @@ export type ChartPlanDraftResult =
   | { status: "working"; draft: ChartPlanDraft; reason: string }
   | { status: "verified"; plan: Plan };
 
-export type ChartPlanSizeRequest = Pick<ChartPlanDraftFields, "conid" | "entry" | "stop" | "riskBudget">;
+export type ChartPlanSizeRequest = Pick<ChartPlanDraftFields, "conid" | "entry" | "stop" | "riskBudget" | "direction">;

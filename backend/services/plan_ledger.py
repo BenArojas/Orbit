@@ -73,9 +73,10 @@ def _apply_fill(fill, refs, filled_by_ref, multiplier, policies, now_fn, acc):
             acc["unknown"] = True
         else:
             acc["fees"] += number(commission["amount"])
-        if "_stop" in fill["order_ref"] and fill["side"] == "SLD":
+        if "_stop" in fill["order_ref"] and fill["side"] in {"SLD", "BOT"}:
             deadline = when + timedelta(minutes=policies.cooldown_minutes)
             acc["cooldown"] = max(acc["cooldown"], deadline) if acc["cooldown"] else deadline
+            acc["last"] = when
         acc["executions"].append({k: fill[k] for k in ("execution_id", "order_ref", "executed_at", "quantity", "price", "side")})
     except (ValueError, KeyError, TypeError):
         acc["unknown"] = True
@@ -95,9 +96,11 @@ def _plan_fill_state(plan_id, fills, refs, draft, policies, now_fn, today):
         _apply_fill(fill, refs, filled_by_ref, multiplier, policies, now_fn, acc)
     bought, sold, cash, fees = acc["bought"], acc["sold"], acc["cash"], acc["fees"]
     unknown, last = acc["unknown"], acc["last"]
-    if sold > bought:
+    is_short = draft.direction == "short"
+    entered, exited = (sold, bought) if is_short else (bought, sold)
+    if exited > entered:
         unknown = True
-    closed = bought > 0 and bought == sold
+    closed = entered > 0 and entered == exited
     net = cash - fees if closed and not unknown else None
     loss, incomplete = Decimal(0), False
     if closed and last and last.astimezone(ET).date() == today:
@@ -108,7 +111,7 @@ def _plan_fill_state(plan_id, fills, refs, draft, policies, now_fn, today):
     if unknown:
         incomplete = True
     state = {"plan_id": plan_id, "bought": str(bought), "sold": str(sold),
-             "open_quantity": str(bought - sold), "status": "unresolved" if unknown else "closed" if closed else "open",
+             "open_quantity": str(entered - exited), "status": "unresolved" if unknown else "closed" if closed else "open",
              "net_realized": str(net) if net is not None else None,
              "closed_at": last.isoformat() if closed and last else None, "executions": acc["executions"]}
     return state, acc["cooldown"], loss, incomplete

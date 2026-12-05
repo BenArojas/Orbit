@@ -138,7 +138,23 @@ def _requested_bars(timeframe, history, daily, weekly, now):
     return bars, _visible_intraday(bars, now, interval.sessions)
 
 
-async def chart_evidence(data, conid, timeframe: ChartTimeframe):
+def _extended_intraday_bars(history, now, minutes):
+    """Display-only completed intraday bars including premarket/after-hours (orders remain RTH-only)."""
+    rows = sorted(history.get("data", []), key=lambda r: r["t"])
+    bars = []
+    for idx, row in enumerate(rows):
+        start = datetime.fromtimestamp(row["t"] / 1000, timezone.utc)
+        end = start + timedelta(minutes=minutes)
+        if idx + 1 < len(rows):
+            nxt = datetime.fromtimestamp(rows[idx + 1]["t"] / 1000, timezone.utc)
+            end = min(end, nxt)
+        if end <= now and _valid_bar(row):
+            bars.append(row)
+    return bars
+
+
+async def chart_evidence(data, conid, timeframe: ChartTimeframe, *, include_extended: bool = False):
+    from services.chart_overlays import build_chart_overlays
     now = datetime.now(timezone.utc)
     interval = INTERVALS[timeframe]
     weekly_period = interval.period if timeframe == "1w" else "3y"
@@ -150,13 +166,26 @@ async def chart_evidence(data, conid, timeframe: ChartTimeframe):
     daily = completed_bars(daily_history, now)
     weekly = completed_bars(weekly_history, now, weekly=True)
     history = extra_history[0] if extra_history else weekly_history if timeframe == "1w" else daily_history
-    bars, visible = _requested_bars(timeframe, history, daily, weekly, now)
+    if include_extended and interval.minutes:
+        bars = _extended_intraday_bars(history, now, interval.minutes)
+        visible = bars[-1500:]
+    else:
+        bars, visible = _requested_bars(timeframe, history, daily, weekly, now)
+    intraday_for_overlays = history.get("data", []) if interval.minutes else []
+    rth_count = len(_intraday_bars(history, now, interval.minutes)) if (include_extended and interval.minutes) else len(bars)
+    overlays = build_chart_overlays(
+        daily_bars=daily,
+        intraday_bars=intraday_for_overlays,
+        now=now,
+        extended_hours_included=bool(include_extended and interval.minutes and len(bars) > rth_count),
+    )
     return {
         "conid": conid, "source": "tws", "timeframe": timeframe, "completed_bars_only": True,
         "candles": [{"time": bar["t"] // 1000, "open": bar["o"], "high": bar["h"],
                      "low": bar["l"], "close": bar["c"], "volume": bar["v"]} for bar in visible],
         "series": _chart_series(bars, visible, timeframe),
         "indicators": indicator_evidence(daily, weekly, visible if timeframe == "5min" else ()),
+        "overlays": overlays,
         "coverage": daily_history.get("coverage", {}),
         "issues": [history["coverage"]["reason"] for history in (daily_history, weekly_history, *extra_history)
                    if not history.get("data") and history.get("coverage", {}).get("reason")],

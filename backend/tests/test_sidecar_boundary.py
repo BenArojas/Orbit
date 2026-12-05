@@ -81,6 +81,9 @@ POST /engine/live/trades/{plan_id}/cancel-remainder
 POST /engine/live/flatten-orbit
 POST /engine/live/holdings/{conid}/close
 POST /engine/live/holdings/{conid}/protect
+POST /engine/live/holdings/{conid}/adopt
+POST /engine/live/trades/{plan_id}/trailing-stop
+POST /engine/live/trades/{plan_id}/trim
 POST /engine/live/working-orders/{order_id}/cancel
 POST /data/options/copilot/propose
 POST /engine/scenarios

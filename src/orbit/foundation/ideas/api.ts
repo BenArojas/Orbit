@@ -1,8 +1,10 @@
 import { sidecarRequest, sidecarStream } from "@/lib/sidecarClient";
 import type { CandleData, RSLeadersResponse, WatchlistInfo } from "@/modules/parallax/api";
 
+import type { ChartSessionOverlays } from "@/types/chartPlanOverlay";
 import type { ChartStreamEvent, LiveChartTimeframe } from "@/types/chartStream";
 import type { ChartTimeframe } from "@/types/chartTimeframe";
+import type { MicrostructureSnapshot } from "@/types/microstructure";
 import type { ComparisonSnapshot } from "@/types/strengthCompare";
 import type { ChartIndicatorId } from "./chartIndicators";
 
@@ -21,7 +23,8 @@ export interface Analysis {
 export interface ChartEvidence {
   source: string; timeframe: ChartTimeframe; candles: CandleData[];
   series: Record<ChartIndicatorId, { points: { time: number; value: number }[]; needs_bars: number; has_bars: number; unit: string }>;
-  indicators: Analysis["indicators"]; coverage: { ath_status: string; reason?: string }; issues: string[];
+  indicators: Analysis["indicators"]; overlays?: ChartSessionOverlays;
+  coverage: { ath_status: string; reason?: string }; issues: string[];
 }
 export type Period = "1M" | "3M" | "6M" | "1Y";
 export interface Comparison {
@@ -36,7 +39,8 @@ export interface CompareEvidence {
   source: string; sector_symbol: string | null; sector_source: string | null;
   market: Comparison; sector: Comparison; peers: (Comparison & { conid: number })[];
 }
-export const ideasChartKey = (conid: number, timeframe: ChartTimeframe) => ["ideas", "chart", conid, timeframe] as const;
+export const ideasChartKey = (conid: number, timeframe: ChartTimeframe, includeExtended = false) =>
+  ["ideas", "chart", conid, timeframe, includeExtended ? "ext" : "rth"] as const;
 
 export interface BatchAnalysisResponse {
   items: Record<string, Analysis>;
@@ -49,8 +53,15 @@ export const ideasApi = {
   analysisBatch: (conids: number[]) => sidecarRequest<BatchAnalysisResponse>("POST", "/engine/analysis/batch", { conids }),
   playbooks: () => sidecarRequest<Playbooks>("GET", "/engine/playbooks"),
   savePlaybooks: (settings: Playbooks) => sidecarRequest<Playbooks>("PUT", "/engine/playbooks", settings),
-  chart: (conid: number, timeframe: ChartTimeframe, signal?: AbortSignal) =>
-    sidecarRequest<ChartEvidence>("GET", `/engine/chart/${conid}?timeframe=${timeframe}`, undefined, signal),
+  chart: (conid: number, timeframe: ChartTimeframe, signal?: AbortSignal, includeExtended = false) =>
+    sidecarRequest<ChartEvidence>(
+      "GET",
+      `/engine/chart/${conid}?timeframe=${timeframe}&include_extended=${includeExtended ? "true" : "false"}`,
+      undefined,
+      signal,
+    ),
+  microstructure: (conid: number, signal?: AbortSignal) =>
+    sidecarRequest<MicrostructureSnapshot>("GET", `/engine/microstructure/${conid}`, undefined, signal),
   chartStream: (conid: number, timeframe: LiveChartTimeframe, signal: AbortSignal) =>
     sidecarStream<ChartStreamEvent>(`/engine/chart/${conid}/stream?timeframe=${timeframe}`, signal),
   comparisonSnapshot: (conid: number, timeframe: ChartTimeframe, signal?: AbortSignal) =>

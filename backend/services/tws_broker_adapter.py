@@ -648,11 +648,35 @@ class TwsBrokerAdapter:
     ) -> dict:
         return self._engine_orders.modify_engine_stop(order_id, expected_order_ref=expected_order_ref, new_stop=new_stop, reducing=reducing)
 
+    def modify_engine_stop_quantity(
+        self, order_id: int, *, expected_order_ref: str, new_quantity: float,
+    ) -> dict:
+        return self._engine_orders.modify_engine_stop_quantity(order_id, expected_order_ref=expected_order_ref, new_quantity=new_quantity)
+
+    def modify_engine_stop_trailing(
+        self,
+        order_id: int,
+        *,
+        expected_order_ref: str,
+        order_type: str,
+        trail_amount: float | None,
+        trail_percent: float | None,
+        limit_offset: float | None,
+    ) -> dict:
+        return self._engine_orders.modify_engine_stop_trailing(
+            order_id,
+            expected_order_ref=expected_order_ref,
+            order_type=order_type,
+            trail_amount=trail_amount,
+            trail_percent=trail_percent,
+            limit_offset=limit_offset,
+        )
+
 
     async def exit_engine_position(
-        self, *, conid: int, metadata: dict, quantity: float, order_ref: str, cancel_order_ids: list[int],
+        self, *, conid: int, metadata: dict, quantity: float, order_ref: str, cancel_order_ids: list[int], action: str = "SELL",
     ) -> dict:
-        return await self._engine_orders.exit_engine_position(conid=conid, metadata=metadata, quantity=quantity, order_ref=order_ref, cancel_order_ids=cancel_order_ids)
+        return await self._engine_orders.exit_engine_position(conid=conid, metadata=metadata, quantity=quantity, order_ref=order_ref, cancel_order_ids=cancel_order_ids, action=action)
 
 
     def protect_holding_stop(self, *, conid: int, metadata: dict, quantity: float, stop_price: float) -> dict:

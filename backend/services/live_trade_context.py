@@ -8,11 +8,13 @@ from services.plan_store import PlanConflict
 from services.plan_values import is_entry_role, number
 
 
-def _summarize_fills(executions, leg_by_ref, multiplier):
-    bought = Decimal(0)
-    sold = Decimal(0)
-    buy_cost = Decimal(0)
-    realized_cash = Decimal(0)
+def _summarize_fills(executions, leg_by_ref, multiplier, *, direction: str = "long"):
+    entry_side = "SLD" if direction == "short" else "BOT"
+    exit_side = "BOT" if direction == "short" else "SLD"
+    entered = Decimal(0)
+    exited = Decimal(0)
+    entry_cost = Decimal(0)
+    exit_cash = Decimal(0)
     fees = Decimal(0)
     t1_sold = Decimal(0)
     t1_price = None
@@ -20,12 +22,12 @@ def _summarize_fills(executions, leg_by_ref, multiplier):
     for fill in executions:
         qty = number(fill["quantity"])
         px = number(fill["price"])
-        if fill.get("side") == "BOT":
-            bought += qty
-            buy_cost += qty * px
-        elif fill.get("side") == "SLD":
-            sold += qty
-            realized_cash += qty * px * multiplier
+        if fill.get("side") == entry_side:
+            entered += qty
+            entry_cost += qty * px
+        elif fill.get("side") == exit_side:
+            exited += qty
+            exit_cash += qty * px * multiplier
             leg = leg_by_ref.get(fill["order_ref"])
             if leg and leg["role"] == "lot0_target":
                 t1_sold += qty
@@ -34,7 +36,7 @@ def _summarize_fills(executions, leg_by_ref, multiplier):
         comm = fill.get("commission")
         if comm and comm.get("currency") == "USD":
             fees += number(comm["amount"])
-    return {"bought": bought, "sold": sold, "buy_cost": buy_cost, "realized_cash": realized_cash,
+    return {"bought": entered, "sold": exited, "buy_cost": entry_cost, "realized_cash": exit_cash,
             "fees": fees, "t1_sold": t1_sold, "t1_price": t1_price, "t1_at": t1_at}
 
 
@@ -100,12 +102,20 @@ async def build_trade_context(engine, db, adapter, plan_id, connected_fn):
     executions = await _plan_executions(db, all_refs)
     multiplier = Decimal(100) if draft.instrument == "option" else Decimal(1)
 
-    fills = _summarize_fills(executions, leg_by_ref, multiplier)
+    fills = _summarize_fills(executions, leg_by_ref, multiplier, direction=draft.direction)
     bought, sold = fills["bought"], fills["sold"]
     avg_entry = (fills["buy_cost"] / bought) if bought > 0 else None
     open_qty = max(Decimal(0), bought - sold)
     planned_qty = sum((Decimal(leg["quantity"]) for leg in submitted_legs if is_entry_role(leg["role"])), Decimal(0))
-    realized_pnl = (fills["realized_cash"] - (avg_entry * sold * multiplier) - fills["fees"]) if (avg_entry is not None and sold > 0) else -fills["fees"]
+    if avg_entry is not None and sold > 0:
+        gross = (
+            (avg_entry * sold * multiplier) - fills["realized_cash"]
+            if draft.direction == "short"
+            else fills["realized_cash"] - (avg_entry * sold * multiplier)
+        )
+        realized_pnl = gross - fills["fees"]
+    else:
+        realized_pnl = -fills["fees"]
 
     connected = connected_fn()
     recon = adapter.get_reconciliation() if connected else None

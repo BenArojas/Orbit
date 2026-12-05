@@ -32,7 +32,7 @@ export function HoldingsPanel({ snapshot }: { snapshot: LiveSnapshot }) {
   const [protectingConid, setProtectingConid] = useState<number | null>(null);
   const [protectStop, setProtectStop] = useState("");
 
-  const { closeHolding, protectHolding, cancelWorking } = useHoldingActions(() => {
+  const { closeHolding, protectHolding, adoptHolding, cancelWorking } = useHoldingActions(() => {
     setProtectingConid(null);
     setProtectStop("");
   });
@@ -46,7 +46,7 @@ export function HoldingsPanel({ snapshot }: { snapshot: LiveSnapshot }) {
 
   const tableActions: HoldingActionProps = {
     connected: snapshot.connected, protectingConid, protectStop,
-    setProtectingConid, setProtectStop, closeHolding, protectHolding,
+    setProtectingConid, setProtectStop, closeHolding, protectHolding, adoptHolding,
   };
 
   return <>
@@ -58,6 +58,7 @@ export function HoldingsPanel({ snapshot }: { snapshot: LiveSnapshot }) {
       {view === "leaders" && <HoldingsLeaders sort={sort} setSort={setSort} sortedLeaders={sortedLeaders} />}
       {closeHolding.error && <p role="alert">{liveError(closeHolding.error)}</p>}
       {protectHolding.error && <p role="alert">{liveError(protectHolding.error)}</p>}
+      {adoptHolding.error && <p role="alert">{liveError(adoptHolding.error)}</p>}
     </section>
     <WorkingOrdersPanel workingOrders={snapshot.working_orders} connected={snapshot.connected} cancelWorking={cancelWorking} />
   </>;

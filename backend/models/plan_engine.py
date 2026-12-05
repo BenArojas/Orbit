@@ -6,6 +6,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 Money = Annotated[Decimal, Field(gt=0, allow_inf_nan=False, max_digits=18, decimal_places=8)]
 ExecutionStyle = Literal["standard", "adaptive_normal", "adaptive_urgent", "midprice"]
+Direction = Literal["long", "short"]
 
 
 class OptionSpreadSpec(BaseModel):
@@ -55,6 +56,8 @@ class PlanDraft(BaseModel):
     entry_expires_at: AwareDatetime | None = None
     playbook: Literal["lpb", "bo", "bor", "ath", "orb"] | None = None
     watching: bool = False
+    direction: Direction = "long"
+    parent_plan_id: str | None = Field(default=None, min_length=1, max_length=64)
     execution_style: ExecutionStyle = "standard"
     spread: OptionSpreadSpec | None = None
     option_anchor: OptionAnchorSpec | None = None
@@ -64,18 +67,33 @@ class PlanDraft(BaseModel):
         if self.instrument == "stock":
             self._validate_stock_fields()
         else:
+            if self.direction == "short":
+                raise ValueError("Short-selling plans are supported for stocks/ETFs only")
+            if self.parent_plan_id is not None:
+                raise ValueError("Controlled pyramid adds are supported for stock plans only")
             self._validate_option_fields()
         return self
 
     def _validate_stock_fields(self) -> None:
         if self.spread is not None or self.option_anchor is not None:
             raise ValueError("Stock plans cannot include option spread or option anchor fields")
+        if self.direction == "short":
+            self._validate_short_stock_fields()
+            return
         if self.stop is None or self.stop >= self.entry:
             raise ValueError("A stock plan requires a positive stop below its worst entry")
         if not self.targets or any(t <= self.entry for t in self.targets) or self.targets != sorted(set(self.targets)):
             raise ValueError("Stock targets must be increasing and above the entry limit")
         if self.trigger is not None and not (self.stop < self.trigger <= self.entry):
             raise ValueError("Breakout trigger must be above the stop and at or below the limit")
+
+    def _validate_short_stock_fields(self) -> None:
+        if self.stop is None or self.stop <= self.entry:
+            raise ValueError("A short stock plan requires a protective stop above its worst entry")
+        if not self.targets or any(t >= self.entry for t in self.targets) or self.targets != sorted(set(self.targets), reverse=True):
+            raise ValueError("Short stock targets must be decreasing and below the entry limit")
+        if self.trigger is not None and not (self.entry <= self.trigger < self.stop):
+            raise ValueError("Short breakdown trigger must be below the stop and at or above the limit")
 
     def _validate_option_fields(self) -> None:
         if self.trigger is not None or self.stop is not None or self.targets:
@@ -238,3 +256,32 @@ class PlaybookSettings(BaseModel):
 class BatchAnalysisRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     conids: list[int] = Field(min_length=1, max_length=50)
+
+
+class TrailingStopRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    order_type: Literal["TRAIL", "TRAIL LIMIT"] = "TRAIL"
+    trail_amount: Money | None = None
+    trail_percent: Decimal | None = Field(default=None, gt=0, le=50, allow_inf_nan=False)
+    limit_offset: Decimal | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _validate_trail(self):
+        if (self.trail_amount is None) == (self.trail_percent is None):
+            raise ValueError("Provide either trail_amount ($) or trail_percent (%), not both")
+        if self.order_type == "TRAIL LIMIT" and self.limit_offset is None:
+            raise ValueError("TRAIL LIMIT requires a non-negative limit_offset")
+        return self
+
+
+class PartialTrimRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    fraction: Literal["0.25", "0.50"]
+
+
+class AdoptHoldingRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    stop: Money
+    targets: list[Money] = Field(min_length=1, max_length=2)
+    horizon: Literal["intraday", "swing"] = "swing"
+    playbook: Literal["lpb", "bo", "bor", "ath", "orb"] | None = None

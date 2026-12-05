@@ -2,7 +2,7 @@ from typing import Annotated, ClassVar, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
 
-from models.plan_engine import Money
+from models.plan_engine import Direction, ExecutionStyle, Money
 
 PriceInput = Annotated[str, StringConstraints(strip_whitespace=True, max_length=32)]
 
@@ -20,6 +20,8 @@ class ChartDraftFields(BaseModel):
     playbook: Literal["lpb", "bo", "bor", "ath", "orb"] | None = None
     watching: bool = False
     entryExpiresAt: AwareDatetime | None = None
+    direction: Direction = "long"
+    executionStyle: ExecutionStyle = "standard"
 
 
 class ChartDraftSave(BaseModel):
@@ -35,3 +37,4 @@ class ChartDraftSize(BaseModel):
     entry: Money
     stop: Money
     riskBudget: Money
+    direction: Direction = "long"

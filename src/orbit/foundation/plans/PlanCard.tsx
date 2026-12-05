@@ -35,7 +35,15 @@ export function PlanCard({ plan, edit }: { plan: Plan; edit: () => void }) {
       <Button disabled={preview.isPending || hasSubmitted} onClick={() => preview.mutate()}>Check preflight</Button>
     </div>
     {watch.error && <p role="alert">{planError(watch.error)}</p>}
-    {draft.watching && !hasSubmitted && <WatchPrice plan={plan} />}
+    {draft.watching && !hasSubmitted && (
+      <WatchPrice
+        plan={plan}
+        preview={preview.data}
+        holdRevision={holdRevision}
+        armPending={submit.isPending}
+        onArm={() => submit.mutate()}
+      />
+    )}
     {preview.error && <p role="alert">{planError(preview.error)}</p>}
     {preview.data && !hasSubmitted && <PreflightConsole plan={plan} preview={preview} submit={submit} actionLabel={actionLabel} holdRevision={holdRevision} />}
     {!preview.data && !hasSubmitted && (
@@ -52,6 +60,11 @@ function PreflightConsole({ plan, preview, submit, actionLabel, holdRevision }: 
   return <section aria-label="Preflight console" className="plan-console">
       <h3>Preflight snapshot</h3>
       <Sizing size={preview.data.sizing} />
+      {preview.data.shortability && (
+        <p className="shortability-preview">
+          Short locate check (tick 236): <strong>{preview.data.shortability.status.replace(/_/g, " ")}</strong> · {preview.data.shortability.message}
+        </p>
+      )}
       {preview.data.what_if?.status === "available" && (
         <p className="whatif-preview">
           Broker whatIf preview · Margin change: {preview.data.what_if.init_margin_change ?? "n/a"} ·

@@ -177,13 +177,38 @@ async def _collect_holdings(engine, data, connected_fn, raw_positions, active_or
         if pos.daily_pnl is not None:
             day_pnl_total += Decimal(str(pos.daily_pnl))
             has_day_pnl = True
+        from domain.stop_presets import compute_holding_protect_presets
+        stop_px = protect_stop_by_conid.get(pos.conid)
+        presets = (
+            compute_holding_protect_presets(market_price=vals["mkt_px"])
+            if (not vals["is_option"] and stop_px is None and vals["mkt_px"] is not None)
+            else []
+        )
         holdings.append(holding_row(
             pos, vals, is_orbit=is_orbit,
-            stop_px=protect_stop_by_conid.get(pos.conid),
+            stop_px=stop_px,
             vs_spy=vs_spy_by_conid.get(pos.conid) if not vals["is_option"] else None,
             today_et=today_et,
+            protect_presets=presets,
         ))
     return holdings, unmatched_position_changes, invested_total, day_pnl_total, has_day_pnl
+
+
+def _apply_total_open_risk(account_summary: dict, orbit_trades: list[dict], holdings: list[dict]) -> None:
+    total_risk = sum((Decimal(str(t.get("open_risk_at_stop") or "0")) for t in orbit_trades), Decimal(0))
+    for h in holdings:
+        if h.get("is_orbit"):
+            continue
+        if h.get("is_option") and h.get("at_risk_value"):
+            total_risk += Decimal(str(h["at_risk_value"]))
+        elif h.get("protection_status") == "protected" and h.get("stop_price") and h.get("market_price"):
+            diff = Decimal(str(h["market_price"])) - Decimal(str(h["stop_price"]))
+            if diff > 0:
+                total_risk += diff * Decimal(str(abs(h.get("quantity") or 0)))
+    account_summary["total_open_risk_at_stops"] = f"{total_risk:.2f}"
+    acct_val = account_summary.get("account_value")
+    if acct_val and Decimal(str(acct_val)) > 0:
+        account_summary["total_open_risk_pct"] = round(float((total_risk / Decimal(str(acct_val))) * 100), 2)
 
 
 async def _account_summary(adapter, connected, has_positions, invested_total, day_pnl_total, has_day_pnl):
@@ -254,6 +279,7 @@ async def build_live_snapshot(engine, db, adapter, data, connected_fn):
     account_summary = await _account_summary(
         adapter, connected, bool(raw_positions), invested_total, day_pnl_total, has_day_pnl,
     )
+    _apply_total_open_risk(account_summary, orbit_trades, holdings)
     catch_up_events.sort(key=lambda item: item.get("time") or "", reverse=True)
     return _snapshot_payload(
         now, connected, paper_verified, policy, ledger, lock_reasons,

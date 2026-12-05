@@ -12,9 +12,10 @@ import json
 from deps import get_db, get_tws_adapter, get_product_data, get_rs_leaders, get_market_assessment
 from models.chart_timeframe import ChartTimeframe
 from models.plan_engine import (
-    BatchAnalysisRequest, ForkChoiceRequest, GuardSettings, PlanCancelRequest, PlanDraft, PlanRevision, PlanSelection,
-    PlanSubmission, PlaybookSettings, ProtectHoldingRequest, RiskProposal, RiskAcceptance,
-    TightenStopRequest, WidenPreviewRequest, WidenStopRequest, WorkingOrderCancelRequest,
+    AdoptHoldingRequest, BatchAnalysisRequest, ForkChoiceRequest, GuardSettings, PartialTrimRequest,
+    PlanCancelRequest, PlanDraft, PlanRevision, PlanSelection, PlanSubmission, PlaybookSettings,
+    ProtectHoldingRequest, RiskProposal, RiskAcceptance, TightenStopRequest, TrailingStopRequest,
+    WidenPreviewRequest, WidenStopRequest, WorkingOrderCancelRequest,
 )
 from services.plan_engine import PlanEngine
 from services.latency_trace import latency_enabled
@@ -380,8 +381,25 @@ async def compare_snapshot(conid: int, timeframe: ChartTimeframe = "1min", data=
 
 
 @router.get("/chart/{conid}")
-async def chart(conid: int, timeframe: ChartTimeframe = "1d", data=Depends(get_product_data)):
-    return await chart_evidence(data, conid, timeframe)
+async def chart(
+    conid: int,
+    timeframe: ChartTimeframe = "1d",
+    include_extended: bool = False,
+    data=Depends(get_product_data),
+):
+    return await chart_evidence(data, conid, timeframe, include_extended=include_extended)
+
+
+@router.get("/microstructure/{conid}")
+async def microstructure(
+    conid: int,
+    adapter=Depends(get_tws_adapter),
+    data=Depends(get_product_data),
+):
+    from services.microstructure import build_microstructure_snapshot
+    if conid <= 0:
+        raise HTTPException(422, detail="A valid contract is required.")
+    return await build_microstructure_snapshot(adapter, data, conid, datetime.now(timezone.utc))
 
 
 async def _chart_lines(adapter, conid, timeframe):
@@ -499,4 +517,46 @@ async def live_protect_holding(conid: int, request: ProtectHoldingRequest, servi
 async def live_cancel_working(order_id: int, request: WorkingOrderCancelRequest | None = None, service=Depends(live_service)):
     return await _live_action(
         lambda: service.cancel_working_order(order_id, confirmed_hold=bool(request and request.confirmed_hold))
+    )
+
+
+@router.get("/live/trades/{plan_id}/stop-presets")
+async def live_stop_presets(plan_id: str, service=Depends(live_service)):
+    from services.plan_live_actions import trade_stop_presets
+    return await _live_action(lambda: trade_stop_presets(service, plan_id))
+
+
+@router.post("/live/trades/{plan_id}/trailing-stop")
+async def live_trailing_stop(plan_id: str, request: TrailingStopRequest, service=Depends(live_service)):
+    from services.plan_live_actions import convert_to_trailing_stop
+    return await _live_action(
+        lambda: convert_to_trailing_stop(
+            service,
+            plan_id,
+            order_type=request.order_type,
+            trail_amount=request.trail_amount,
+            trail_percent=request.trail_percent,
+            limit_offset=request.limit_offset,
+        )
+    )
+
+
+@router.post("/live/trades/{plan_id}/trim")
+async def live_partial_trim(plan_id: str, request: PartialTrimRequest, service=Depends(live_service)):
+    from services.plan_live_actions import partial_trim
+    return await _live_action(lambda: partial_trim(service, plan_id, request.fraction))
+
+
+@router.post("/live/holdings/{conid}/adopt")
+async def live_adopt_holding(conid: int, request: AdoptHoldingRequest, service=Depends(live_service)):
+    from services.plan_live_actions import adopt_holding
+    return await _live_action(
+        lambda: adopt_holding(
+            service,
+            conid,
+            stop=request.stop,
+            targets=request.targets,
+            horizon=request.horizon,
+            playbook=request.playbook,
+        )
     )

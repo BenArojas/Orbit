@@ -5,6 +5,9 @@ import { fmtMoney, fmtSignedMoney, liveError, type LiveEvent, type LiveOrbitTrad
 import { StopRail } from "./StopRail";
 import { WidenInline } from "./WidenInline";
 import { TargetFork } from "./TargetFork";
+import { PyramidAddControl } from "../plans/PyramidAddControl";
+import { PartialTrimControls } from "./PartialTrimControls";
+import { StopPresetsBar } from "./StopPresetsBar";
 import { useStopMutations } from "./useStopMutations";
 import { useExitMutations } from "./useExitMutations";
 
@@ -58,6 +61,11 @@ function TradePnlSummary({ trade, isOption }: { trade: LiveOrbitTrade; isOption:
       <span>{trade.status === "closed" ? "Result" : "Right now"}</span>
       <div className={`live-pnl-big live-mono ${pnlNum >= 0 ? "live-up" : "live-down"}`}>
         {fmtSignedMoney(trade.total_pnl)}
+        {trade.r_multiple != null && (
+          <span className="live-r-badge">
+            {" "}({trade.r_multiple >= 0 ? "+" : ""}{trade.r_multiple.toFixed(2)}R)
+          </span>
+        )}
       </div>
       <p className="live-mono">
         {trade.open_quantity} {isOption ? "contracts" : "shares"} open
@@ -133,8 +141,11 @@ export function OrbitTradeCard({ trade, widenOpen, widenPrefill, setWiden }: {
       <div>
         <TradePnlSummary trade={trade} isOption={isOption} />
         <StopRail trade={trade} onTighten={(stop) => tighten.mutate(stop)} onOpenWiden={(prefill) => setWiden(true, prefill)} />
+        <StopPresetsBar trade={trade} onTighten={(stop) => tighten.mutate(stop)} tightenPending={tighten.isPending} />
         <TradeActionBar trade={trade} isOption={isOption} widenOpen={widenOpen} setWiden={setWiden}
           tighten={tighten} lockStop={lockStop} cancelArmed={cancelArmed} exitTrade={exitTrade} />
+        <PartialTrimControls trade={trade} />
+        <PyramidAddControl trade={trade} />
         {!trade.can_modify_stop && trade.stop_modify_reason && <p>{trade.stop_modify_reason}</p>}
         {widenOpen && trade.can_modify_stop && (
           <WidenInline trade={trade} initialStop={widenPrefill} close={() => setWiden(false)} />

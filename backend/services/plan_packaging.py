@@ -38,8 +38,11 @@ def _spread_sizing(draft: PlanDraft):
     }
 
 
-def chart_stock_sizing(entry, stop, risk_budget, tick):
-    if stop >= entry:
+def chart_stock_sizing(entry, stop, risk_budget, tick, *, direction: str = "long"):
+    if direction == "short":
+        if stop <= entry:
+            raise ValueError("The stop must be above the entry for a short plan.")
+    elif stop >= entry:
         raise ValueError("The stop must be below the entry.")
     _validate_tick([entry, stop], tick)
     return _stock_sizing(entry, stop, risk_budget)
@@ -53,7 +56,7 @@ def _validate_tick(prices, tick):
 
 
 def _stock_sizing(entry, stop, risk_budget):
-    return _position_sizing(entry, entry - stop, risk_budget, "Price-to-stop risk; gaps, slippage and fees may increase the loss")
+    return _position_sizing(entry, abs(entry - stop), risk_budget, "Price-to-stop risk; gaps, slippage and fees may increase the loss")
 
 
 def _position_sizing(unit_cost, unit_risk, risk_budget, description):
@@ -68,7 +71,8 @@ def session_bounds(now):
 
 def _entry_template(draft, expires):
     tif = "GTD" if expires else "DAY"
-    tpl = {"action": "BUY", "order_type": "STP LMT" if draft.trigger else "LMT", "limit": str(draft.entry),
+    entry_action = "SELL" if draft.direction == "short" else "BUY"
+    tpl = {"action": entry_action, "order_type": "STP LMT" if draft.trigger else "LMT", "limit": str(draft.entry),
            "trigger": str(draft.trigger) if draft.trigger else None, "tif": tif,
            "expires_at": expires.isoformat() if expires else None}
     if draft.execution_style != "standard":
@@ -78,23 +82,24 @@ def _entry_template(draft, expires):
 
 def _lot_legs(base, i, amount, target, entry, draft):
     parent = f"lot{i}_entry"
+    exit_action = "BUY" if draft.direction == "short" else "SELL"
     legs = [{**entry, "role": parent, "order_ref": base + ":" + parent, "quantity": amount, "transmit": False}]
     for role, order_type, price in (("target", "LMT", target), ("stop", "STP", draft.stop)):
         name = f"lot{i}_{role}"
-        legs.append({"role": name, "order_ref": base + ":" + name, "action": "SELL", "order_type": order_type,
+        legs.append({"role": name, "order_ref": base + ":" + name, "action": exit_action, "order_type": order_type,
                      "quantity": amount, "price": str(price), "parent_role": parent, "tif": "GTC",
                      "transmit": role == "stop" and draft.horizon != "intraday"})
     return legs
 
 
-def _time_exit_leg(base, i, amount, parent, now):
+def _time_exit_leg(base, i, amount, parent, now, *, exit_action: str = "SELL"):
     bounds = session_bounds(now)
     if bounds is None:
         raise ValueError("No regular session for an intraday package")
     # Early closes use five minutes before that session's actual close.
     exit_at = bounds[1] - timedelta(minutes=5)
     name = f"lot{i}_time"
-    return {"role": name, "order_ref": base + ":" + name, "action": "SELL", "order_type": "MKT",
+    return {"role": name, "order_ref": base + ":" + name, "action": exit_action, "order_type": "MKT",
             "quantity": amount, "parent_role": parent, "tif": "GTC", "transmit": True,
             "time_condition": exit_at.astimezone(ET).strftime("%Y%m%d %H:%M:%S US/Eastern")}
 
@@ -123,5 +128,6 @@ def package(plan, size, *, now):
         parent = f"lot{i}_entry"
         legs.extend(_lot_legs(base, i, amount, target, entry, draft))
         if draft.horizon == "intraday":
-            legs.append(_time_exit_leg(base, i, amount, parent, now))
+            exit_action = "BUY" if draft.direction == "short" else "SELL"
+            legs.append(_time_exit_leg(base, i, amount, parent, now, exit_action=exit_action))
     return legs

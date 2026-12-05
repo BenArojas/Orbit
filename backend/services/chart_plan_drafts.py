@@ -19,7 +19,7 @@ class ChartPlanDrafts:
     async def size(self, request: ChartDraftSize) -> dict:
         metadata = await self.adapter.contract_metadata(request.conid)
         verify_engine_contract(metadata, request)
-        return chart_stock_sizing(request.entry, request.stop, request.riskBudget, number(metadata.get("min_tick")))
+        return chart_stock_sizing(request.entry, request.stop, request.riskBudget, number(metadata.get("min_tick")), direction=request.direction)
 
     async def save(self, draft_id: str, request: ChartDraftSave) -> dict:
         fields = request.fields
@@ -37,6 +37,7 @@ class ChartPlanDrafts:
                 risk_budget=fields.riskBudget, targets=[value for value in fields.targets if value],
                 trigger=fields.trigger or None, horizon=fields.horizon, watching=fields.watching,
                 playbook=fields.playbook, entry_expires_at=fields.entryExpiresAt,
+                direction=fields.direction, execution_style=fields.executionStyle,
             )
             metadata = await self.adapter.contract_metadata(draft.conid)
             verify_engine_contract(metadata, draft)

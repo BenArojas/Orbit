@@ -34,5 +34,15 @@ export function useHoldingActions(onProtected: () => void) {
     },
   });
 
-  return { closeHolding, protectHolding, cancelWorking };
+  const adoptHolding = useMutation({
+    mutationFn: ({ conid, stop, target }: { conid: number; stop: string; target: string }) =>
+      liveApi.adoptHolding(conid, { stop, targets: [target], horizon: "swing" }),
+    onSuccess: async () => {
+      toast.success("Holding adopted into Orbit with a protective stop.");
+      onProtected();
+      await client.invalidateQueries({ queryKey: LIVE_KEY });
+    },
+  });
+
+  return { closeHolding, protectHolding, adoptHolding, cancelWorking };
 }

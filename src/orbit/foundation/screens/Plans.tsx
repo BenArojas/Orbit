@@ -42,7 +42,7 @@ function StockPlanScreen({ stock, draft, plan, close }: {
   return <div className="workspace-content plans-workspace ideas-workspace">
     <ChartPlanWorkspace instrument={stock} initialDraft={draft} existingPlan={plan} startOpen
       onClose={close} onSaved={close}
-      chart={(draftPanel, draftAction) => <Suspense fallback={<p role="status">Loading chart…</p>}><IdeasChart name={stock} draftPanel={draftPanel} draftAction={draftAction} /></Suspense>} />
+      chart={(draftPanel, draftAction, planLevels) => <Suspense fallback={<p role="status">Loading chart…</p>}><IdeasChart name={stock} draftPanel={draftPanel} draftAction={draftAction} planLevels={planLevels} /></Suspense>} />
   </div>;
 }
 

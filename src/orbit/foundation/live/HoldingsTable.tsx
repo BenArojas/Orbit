@@ -2,6 +2,7 @@ import { Fragment, type Dispatch, type SetStateAction } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { RiskReducingButton } from "../safety";
 import { fmtMoney, fmtSignedMoney, type LiveHolding } from "./api";
+import { HoldingProtectRow } from "./HoldingProtectRow";
 import { pctLabel } from "./holdingsDisplay";
 
 export interface HoldingActionProps {
@@ -12,42 +13,7 @@ export interface HoldingActionProps {
   setProtectStop: Dispatch<SetStateAction<string>>;
   closeHolding: { isPending: boolean; mutate: (conid: number) => void };
   protectHolding: { isPending: boolean; mutate: (args: { conid: number; stop: string }) => void };
-}
-
-function ProtectStopRow({ h, protectStop, setProtectStop, onCancel, protectHolding }: {
-  h: LiveHolding;
-  protectStop: string;
-  setProtectStop: Dispatch<SetStateAction<string>>;
-  onCancel: () => void;
-  protectHolding: { isPending: boolean; mutate: (args: { conid: number; stop: string }) => void };
-}) {
-  return <tr className="holding-protect-row" data-agent-hidden="">
-    <td colSpan={10}>
-      <div className="holding-protect-bar">
-        <div className="holding-protect-meta">
-          <strong>Protect {h.symbol}</strong>
-          <span>{h.quantity} shares · current {fmtMoney(h.market_price)} · GTC stop order</span>
-        </div>
-        <div className="live-protect-form">
-          <input
-            aria-label={`Protective stop for ${h.symbol}`}
-            inputMode="decimal"
-            placeholder="Stop $"
-            value={protectStop}
-            onChange={(e) => setProtectStop(e.target.value)}
-          />
-          <Button
-            className="holding-protect-submit"
-            disabled={!protectStop || protectHolding.isPending}
-            onClick={() => protectHolding.mutate({ conid: h.conid, stop: protectStop })}
-          >
-            Place GTC stop
-          </Button>
-          <Button onClick={onCancel}>Cancel</Button>
-        </div>
-      </div>
-    </td>
-  </tr>;
+  adoptHolding?: { isPending: boolean; mutate: (args: { conid: number; stop: string; target: string }) => void };
 }
 
 function HoldingActionsCell({ h, connected, protectingConid, setProtectingConid, setProtectStop, closeHolding }: {
@@ -113,12 +79,13 @@ function HoldingRow({ h, ...actions }: { h: LiveHolding } & HoldingActionProps) 
       <HoldingActionsCell h={h} {...actions} />
     </tr>
     {open && (
-      <ProtectStopRow
+      <HoldingProtectRow
         h={h}
         protectStop={actions.protectStop}
         setProtectStop={actions.setProtectStop}
         onCancel={() => actions.setProtectingConid(null)}
         protectHolding={actions.protectHolding}
+        adoptHolding={actions.adoptHolding}
       />
     )}
   </Fragment>;

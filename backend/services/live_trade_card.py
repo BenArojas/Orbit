@@ -29,6 +29,12 @@ def event_summary(symbol, event):
         return f"Armed entry canceled by guardrail ({', '.join(p.get('guardrail_reasons', []))})"
     if kind == "entry_canceled":
         return f"Armed entry canceled on {symbol}"
+    if kind == "partial_trim":
+        return f"Trimmed {p.get('trimmed_quantity')} {symbol}; {p.get('surviving_quantity')} shares left"
+    if kind == "stop_trailing_enabled":
+        return f"Converted stop to {p.get('order_type')}"
+    if kind == "holding_adopted":
+        return f"Adopted {p.get('quantity')} {symbol} into Orbit (stop ${p.get('stop')})"
     return f"{symbol}: {kind}"
 
 
@@ -129,6 +135,7 @@ def _card_identity(v):
         "symbol": v["symbol"],
         "conid": draft.conid,
         "instrument": draft.instrument,
+        "direction": draft.direction,
         "horizon": draft.horizon,
         "playbook": draft.playbook,
         "right": metadata.get("right") if metadata else None,
@@ -149,11 +156,31 @@ def _protection_warning(draft, ctx):
     return f"Stop protection mismatch: {protected_qty} of {open_qty} open shares covered by active stops."
 
 
+def _r_ratio(amount: Decimal | None, planned_risk: Decimal) -> float | None:
+    if amount is None or planned_risk <= 0:
+        return None
+    return round(float(amount / planned_risk), 2)
+
+
+def _open_risk_at_stop(draft, ctx, avg_entry, current_stop) -> Decimal:
+    open_qty = ctx["open_qty"]
+    if open_qty <= 0 or avg_entry is None:
+        return Decimal(0)
+    if draft.instrument == "option":
+        return avg_entry * open_qty * ctx["multiplier"]
+    if current_stop is None:
+        return Decimal(0)
+    per_share = (current_stop - avg_entry) if draft.direction == "short" else (avg_entry - current_stop)
+    return max(Decimal(0), per_share * open_qty * ctx["multiplier"])
+
+
 def _card_position(v):
     ctx, draft, metadata = v["ctx"], v["draft"], v["metadata"]
     avg_entry, current_px = v["avg_entry"], v["current_px"]
     realized_pnl, unrealized_pnl, total_pnl = v["realized_pnl"], v["unrealized_pnl"], v["total_pnl"]
     current_stop = v["current_stop"]
+    risk_r = draft.risk_budget
+    open_risk = _open_risk_at_stop(draft, ctx, avg_entry, current_stop)
     return {
         "status": v["status"],
         "planned_quantity": str(v["planned_qty"]),
@@ -167,6 +194,10 @@ def _card_position(v):
         "realized_pnl": f"{realized_pnl:.2f}",
         "unrealized_pnl": f"{unrealized_pnl:.2f}" if unrealized_pnl is not None else None,
         "total_pnl": f"{total_pnl:.2f}" if total_pnl is not None else None,
+        "r_multiple": _r_ratio(total_pnl, risk_r),
+        "unrealized_r": _r_ratio(unrealized_pnl, risk_r),
+        "realized_r": _r_ratio(realized_pnl, risk_r),
+        "open_risk_at_stop": f"{open_risk:.2f}",
         "current_stop": f"{current_stop:.2f}" if current_stop is not None else None,
         "min_tick": str(metadata.get("min_tick")) if metadata and metadata.get("min_tick") else "0.01",
         "stop_order_ids": [o.order_id for o in ctx["open_stops"]],
@@ -184,6 +215,12 @@ def _card_controls(v):
         "can_stop_to_entry": v["can_stop_to_entry"],
         "can_widen": bool(ctx["can_modify_stop"] and not v["lock_reasons"]),
         "can_exit": bool(v["connected"] and ctx["open_qty"] > 0),
+        "can_partial_trim": bool(v["connected"] and draft.instrument == "stock" and ctx["open_qty"] >= 2),
+        "can_pyramid_add": bool(
+            v["connected"] and draft.instrument == "stock" and ctx["open_qty"] > 0
+            and v["avg_entry"] is not None and v["current_stop"] is not None
+            and (v["current_stop"] <= v["avg_entry"] if draft.direction == "short" else v["current_stop"] >= v["avg_entry"])
+        ),
         "can_cancel_armed": bool(v["connected"] and bool(ctx["open_entries"]) and ctx["bought"] == 0),
         "worst_case": f"{worst_case:.2f}" if worst_case is not None else None,
         "worst_case_note": v["worst_case_note"],

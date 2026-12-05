@@ -1,0 +1,91 @@
+import { render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { describe, expect, it, vi } from "vitest";
+import { AccountStrip } from "./AccountStrip";
+import { HoldingProtectRow } from "./HoldingProtectRow";
+import { PartialTrimControls } from "./PartialTrimControls";
+import type { LiveHolding, LiveOrbitTrade } from "./api";
+
+function wrap(ui: React.ReactNode) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
+describe("Track 3 Live trade management UI", () => {
+  it("shows Total Open Risk at Stops in AccountStrip", () => {
+    render(
+      <AccountStrip
+        acct={{
+          account_value: "50000.00",
+          invested: "20000.00",
+          cash: "30000.00",
+          buying_power: "60000.00",
+          day_pnl: "250.00",
+          total_open_risk_at_stops: "700.00",
+          total_open_risk_pct: 1.4,
+          freshness: "fresh",
+        }}
+      />,
+    );
+    expect(screen.getByText("Open risk at stops")).toBeTruthy();
+    expect(screen.getByText("$700.00 (1.40%)")).toBeTruthy();
+  });
+
+  it("renders quick stop presets and Adopt into Orbit on HoldingProtectRow", () => {
+    const holding: LiveHolding = {
+      conid: 265598,
+      symbol: "AAPL",
+      label: "AAPL",
+      sec_type: "STK",
+      is_option: false,
+      is_orbit: false,
+      quantity: 50,
+      avg_cost: "180.00",
+      market_price: "190.00",
+      market_value: "9500.00",
+      unrealized_pnl: "500.00",
+      unrealized_pct: 5.56,
+      daily_pnl: "100.00",
+      vs_spy_3m: 4.2,
+      expiry: null,
+      dte: null,
+      right: null,
+      strike: null,
+      multiplier: "1",
+      at_risk_value: null,
+      protection_status: "no_stop",
+      stop_price: null,
+      protect_presets: [
+        { id: "atr_1x", label: "-1 Normal Swing", pro_label: "-1 ATR", price: "186.50", eligible: true },
+        { id: "pct_5", label: "-5% buffer", pro_label: "-5%", price: "180.50", eligible: true },
+      ],
+    };
+    render(
+      <table>
+        <tbody>
+          <HoldingProtectRow
+            h={holding}
+            protectStop="185.00"
+            setProtectStop={vi.fn()}
+            onCancel={vi.fn()}
+            protectHolding={{ isPending: false, mutate: vi.fn() }}
+            adoptHolding={{ isPending: false, mutate: vi.fn() }}
+          />
+        </tbody>
+      </table>,
+    );
+    expect(screen.getByText("-1 Normal Swing ($186.50)")).toBeTruthy();
+    expect(screen.getByText("Adopt into Orbit")).toBeTruthy();
+  });
+
+  it("renders Trim 25% and Trim 50% when can_partial_trim is true", () => {
+    const trade = {
+      plan_id: "p1",
+      symbol: "AAPL",
+      can_partial_trim: true,
+    } as LiveOrbitTrade;
+    wrap(<PartialTrimControls trade={trade} />);
+    expect(screen.getByText("Trim 25%")).toBeTruthy();
+    expect(screen.getByText("Trim 50%")).toBeTruthy();
+  });
+});

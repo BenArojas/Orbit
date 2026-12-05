@@ -1,10 +1,14 @@
-import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Plus, X } from "lucide-react";
 import type { ChartPlanDraft, ChartPlanDraftFields, ChartPlanInstrument } from "@/types/chartPlanDraft";
+import type { ChartPlanLevelDraft } from "@/types/chartPlanOverlay";
 import { Picker } from "../components/Picker";
-import type { Plan } from "./api";
+import { useFoundationPreferences } from "../preferences";
+import type { ExecutionStyle, Plan } from "./api";
 import { playbookNames } from "../ideas/api";
+import { ExecutionStylePicker } from "./ExecutionStylePicker";
+import { RiskPresetsBar } from "./RiskPresetsBar";
 import { useChartPlanDraft, validDraftPrice } from "./useChartPlanDraft";
 
 function PriceField({ label, value, update, valid = true, action, autoFocus }: {
@@ -74,25 +78,44 @@ function DraftTargets({ fields, update }: Parameters<typeof DraftOptions>[0]) {
       requestAnimationFrame(() => targets.current?.querySelector("button")?.focus());
     }}><X aria-hidden="true" size={14} /></Button>;
 
+  const isShort = fields.direction === "short";
+  const t1 = Number(fields.targets[0]);
+  const t2 = Number(fields.targets[1]);
+  const t1Valid = !entry || (isShort ? t1 < entry : t1 > entry);
+  const t2Valid = isShort ? (t2 < Math.min(entry || Infinity, t1 || Infinity)) : (t2 > Math.max(entry, t1 || 0));
   return <div className="chart-draft-targets" ref={targets}>
     <PriceField label={secondTarget ? "Target 1 ($)" : "Target ($)"} value={fields.targets[0] ?? ""}
-      valid={!entry || Number(fields.targets[0]) > entry} action={secondTarget ? undefined : add}
+      valid={t1Valid} action={secondTarget ? undefined : add}
       update={(value) => update({ targets: setTarget(fields, 0, value) })} />
     {secondTarget && <PriceField label="Target 2 ($)" value={fields.targets[1] ?? ""}
-      valid={Number(fields.targets[1]) > Math.max(entry, Number(fields.targets[0]) || 0)}
-      action={remove} autoFocus={added.current}
+      valid={t2Valid} action={remove} autoFocus={added.current}
       update={(value) => update({ targets: setTarget(fields, 1, value) })} />}
   </div>;
 }
 
 function DraftPrices({ fields, update }: Parameters<typeof DraftOptions>[0]) {
+  const enableShort = useFoundationPreferences((s) => s.enableShortSelling);
+  const direction = fields.direction ?? "long";
   const entry = Number(fields.entry);
+  const stopValid = !entry || (direction === "short" ? Number(fields.stop) > entry : Number(fields.stop) < entry);
   return <div className="chart-draft-fields">
+    {enableShort && (
+      <Picker
+        label="Direction"
+        value={direction}
+        onChange={(next) => update({ direction: next })}
+        groups={[{ items: [{ value: "long", label: "Long (Buy)" }, { value: "short", label: "Short (Sell)" }] }]}
+      />
+    )}
     <PriceField label="Entry limit ($)" value={fields.entry} update={(value) => update({ entry: value })} />
-    <PriceField label="Protective stop ($)" value={fields.stop}
-      valid={!entry || Number(fields.stop) < entry} update={(stop) => update({ stop })} />
+    <PriceField label="Protective stop ($)" value={fields.stop} valid={stopValid} update={(stop) => update({ stop })} />
     <DraftTargets fields={fields} update={update} />
     <PriceField label="Risk budget ($)" value={fields.riskBudget} update={(riskBudget) => update({ riskBudget })} />
+    <RiskPresetsBar onSelect={(riskBudget) => update({ riskBudget })} />
+    <ExecutionStylePicker
+      value={(fields.executionStyle ?? "standard") as ExecutionStyle}
+      onChange={(executionStyle) => update({ executionStyle })}
+    />
   </div>;
 }
 
@@ -108,14 +131,36 @@ function DraftSizing({ sizing }: { sizing: ReturnType<typeof useChartPlanDraft>[
   </div>;
 }
 
-export function ChartPlanDraftEditor({ instrument, initialDraft, existingPlan, close, onSaved }: {
+export function ChartPlanDraftEditor({ instrument, initialDraft, existingPlan, close, onSaved, onLevelsChange }: {
   instrument: ChartPlanInstrument;
   initialDraft?: ChartPlanDraft;
   existingPlan?: Plan;
   close: () => void;
   onSaved?: () => void;
+  onLevelsChange?: (levels: ChartPlanLevelDraft) => void;
 }) {
   const { fields, update, save, sizing, reason } = useChartPlanDraft(instrument, initialDraft, existingPlan, onSaved);
+  const fieldsRef = useRef(fields);
+  fieldsRef.current = fields;
+  const targetsKey = fields.targets.join(",");
+  useEffect(() => {
+    if (!onLevelsChange) return;
+    const toNum = (v: string) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; };
+    onLevelsChange({
+      direction: fields.direction ?? "long",
+      entry: toNum(fields.entry),
+      stop: toNum(fields.stop),
+      targets: targetsKey.split(",").map((t) => Number(t)).filter((n) => Number.isFinite(n) && n > 0),
+      riskBudget: toNum(fields.riskBudget),
+      shares: sizing.size?.quantity ?? null,
+      onChangeLevel: (kind, price, index = 0) => {
+        const formatted = price.toFixed(2);
+        if (kind === "entry") update({ entry: formatted });
+        else if (kind === "stop") update({ stop: formatted });
+        else update({ targets: setTarget(fieldsRef.current, index, formatted) });
+      },
+    });
+  }, [fields.direction, fields.entry, fields.stop, targetsKey, fields.riskBudget, sizing.size?.quantity, onLevelsChange, update]);
   const verified = save.data?.status === "verified";
   function submit(event: FormEvent) {
     event.preventDefault();

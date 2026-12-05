@@ -13,10 +13,14 @@ import { useDrawingsStore } from "@/store/drawings";
 import { useDeleteDrawing, useDrawings } from "@/hooks/useDrawings";
 import { useSettingsStore } from "@/store/settings";
 import { ChartUnavailable } from "./ChartUnavailable";
+import type { ChartPlanLevelDraft } from "@/types/chartPlanOverlay";
+import { useFoundationPreferences } from "../preferences";
+import { ChartPlanLevelsLayer } from "./ChartPlanLevelsLayer";
 import { ChartPriceAlert } from "./ChartPriceAlert";
+import { MicrostructureCard } from "./MicrostructureCard";
 import { errorText, ideasApi, ideasChartKey, valueText, type Candidate, type ChartEvidence } from "./api";
-
 import { useLiveChart } from "./useLiveChart";
+import { useSessionOverlays } from "./useSessionOverlays";
 
 const EMPTY_LIVE_BARS: readonly ChartStreamBar[] = [];
 const feedLabels = { connecting: "Connecting…", updating: "Updating", closed: "Market closed", unavailable: "Updates unavailable" };
@@ -87,9 +91,10 @@ function IndicatorCoverage({ data, active }: { data: ChartEvidence; active: read
   </ul>;
 }
 
-function PriceChart({ data, name, active, toggle, timeframe, draftPanel, historyMessage, liveBars, empty }: {
+function PriceChart({ data, name, active, toggle, timeframe, draftPanel, planLevels, showOverlays, historyMessage, liveBars, empty }: {
   data?: ChartEvidence; name: Candidate; active: readonly ChartIndicatorId[]; toggle: (id: ChartIndicatorId) => void; timeframe: string;
-  empty?: ReactNode; draftPanel?: ReactNode; historyMessage: string | null; liveBars: readonly ChartStreamBar[];
+  empty?: ReactNode; draftPanel?: ReactNode; planLevels?: ChartPlanLevelDraft; showOverlays: boolean;
+  historyMessage: string | null; liveBars: readonly ChartStreamBar[];
 }) {
   const host = useRef<HTMLDivElement>(null);
   const detachDrawings = useRef<(() => void) | null>(null);
@@ -100,6 +105,7 @@ function PriceChart({ data, name, active, toggle, timeframe, draftPanel, history
   const remove = useDeleteDrawing(name.conid);
   useEffect(() => { useDrawingsStore.getState().resetDrawingsForConidChange(); }, [name.conid]);
   const { chart, visible, hoverTime } = useIdeasPriceChart({ host, detachDrawings, data, theme, active, liveBars });
+  useSessionOverlays(chart?.api ?? null, chart?.candles ?? null, data?.overlays, showOverlays);
   const hasCandles = !!data && (data.candles.length > 0 || liveBars.length > 0);
   return <>
     {hasCandles && <>
@@ -113,6 +119,7 @@ function PriceChart({ data, name, active, toggle, timeframe, draftPanel, history
       {hasCandles && data ? <>
         <div className="ideas-chart-resize"><div className="ideas-chart-host" ref={host} aria-label={`${name.symbol} price chart`} />
           {chart && <DrawingsLayer chart={chart.api} series={chart.candles} containerRef={host} conid={name.conid} candles={data.candles} beforeChartRemove={detachDrawings} hidePriceLabels persistAnchorEdits />}</div>
+        <ChartPlanLevelsLayer series={chart?.candles ?? null} containerRef={host} plan={planLevels} atr14={data.overlays?.atr_14 ?? null} />
         <div className="chart-footnote"><output className="sr-only" aria-label="Visible chart range">Visible bars: {visible}</output><span>Drawings: {drawings.data?.length ?? "unavailable"} · {timeframe} · {liveBars.some((bar) => !bar.complete) ? "includes forming candle" : "completed bars"}</span><span role="status">{historyMessage}</span></div>
         {writes[writes.length - 1] === "error" && <p role="alert">Drawing was not saved. Reconnect and try again.</p>}
         {!!drawings.data?.length && <details><summary>Drawing levels</summary><ul>{drawings.data.map((drawing) => <li key={drawing.id}>{drawing.kind.replace(/_/g, " ")}: {drawing.anchors.map((anchor) => valueText(anchor.price)).join(" → ")}</li>)}</ul></details>}
@@ -134,7 +141,7 @@ function chartHistoryMessage(data: ChartEvidence | undefined, timeframe: ChartTi
     : "History unavailable for this timeframe. Connect Gateway or choose another timeframe.";
 }
 
-function useChartHistory(conid: number, timeframe: ChartTimeframe) {
+function useChartHistory(conid: number, timeframe: ChartTimeframe, includeExtended: boolean) {
   const client = useQueryClient();
   const { sidecar, status } = usePaperBrokerStatus();
   const connected = status.data?.connected;
@@ -142,12 +149,12 @@ function useChartHistory(conid: number, timeframe: ChartTimeframe) {
     : connected === undefined ? "checking" : connected ? "connected" : "disconnected";
   const historical = !supportsChartStream(timeframe);
   const priorConnection = useRef(connection);
-  const queryKey = ideasChartKey(conid, timeframe);
+  const queryKey = ideasChartKey(conid, timeframe, includeExtended);
   const [lastLoaded, setLastLoaded] = useState<{ conid: number; data: ChartEvidence }>();
   const query = useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
-      const latest = await ideasApi.chart(conid, timeframe, signal);
+      const latest = await ideasApi.chart(conid, timeframe, signal, includeExtended);
       if (!latest.candles.length && client.getQueryData<ChartEvidence>(queryKey)?.candles.length) {
         throw new Error("Latest chart history unavailable.");
       }
@@ -158,9 +165,9 @@ function useChartHistory(conid: number, timeframe: ChartTimeframe) {
     refetchInterval: historical && connected !== false ? 300_000 : false,
   });
   useEffect(() => {
-    if (connection === "connected" && (priorConnection.current === "disconnected" || priorConnection.current === "unavailable")) void client.invalidateQueries({ queryKey: ideasChartKey(conid, timeframe) });
+    if (connection === "connected" && (priorConnection.current === "disconnected" || priorConnection.current === "unavailable")) void client.invalidateQueries({ queryKey: ideasChartKey(conid, timeframe, includeExtended) });
     priorConnection.current = connection;
-  }, [client, conid, connection, timeframe]);
+  }, [client, conid, connection, timeframe, includeExtended]);
   const current = query.data;
   useEffect(() => {
     if (current?.candles.length) setLastLoaded({ conid, data: current });
@@ -169,12 +176,17 @@ function useChartHistory(conid: number, timeframe: ChartTimeframe) {
   return { query, displayed, connection };
 }
 
-export default function IdeasChart({ name, draftPanel, draftAction }: { name: Candidate; draftPanel?: ReactNode; draftAction?: ReactNode }) {
+export default function IdeasChart({ name, draftPanel, draftAction, planLevels }: {
+  name: Candidate; draftPanel?: ReactNode; draftAction?: ReactNode; planLevels?: ChartPlanLevelDraft;
+}) {
   const [timeframe, setTimeframe] = useState<ChartTimeframe>("1d");
   const [active, setActive] = useState<readonly ChartIndicatorId[]>(chartIndicatorIds);
+  const [showOverlays, setShowOverlays] = useState(true);
+  const showExtendedHours = useFoundationPreferences((s) => s.showExtendedHours);
+  const setPrefs = useFoundationPreferences((s) => s.set);
   const toggle = (id: ChartIndicatorId) => setActive((current) =>
     current.includes(id) ? current.filter((selected) => selected !== id) : [...current, id]);
-  const history = useChartHistory(name.conid, timeframe);
+  const history = useChartHistory(name.conid, timeframe, showExtendedHours);
   const { query } = history;
   const live = useLiveChart(name.conid, timeframe);
   const data = live.bars.length && query.data ? query.data : history.displayed;
@@ -184,14 +196,20 @@ export default function IdeasChart({ name, draftPanel, draftAction }: { name: Ca
   const retry = !query.isFetching && (live.state === "unavailable" || query.isError || (!query.data?.candles.length && !liveBars.length))
     ? () => { if (live.state === "unavailable") live.retry(); void query.refetch(); } : undefined;
   return <ChartWorkspace name={name} timeframe={timeframe} setTimeframe={setTimeframe} active={active} toggle={toggle}
-    draftPanel={draftPanel} draftAction={draftAction} data={data} liveBars={liveBars} feed={live.state} history={history}
-    historyMessage={historyMessage} retry={retry} />;
+    showOverlays={showOverlays} setShowOverlays={setShowOverlays}
+    showExtendedHours={showExtendedHours} onToggleExtended={() => setPrefs({ showExtendedHours: !showExtendedHours })}
+    draftPanel={draftPanel} draftAction={draftAction} planLevels={planLevels} data={data} liveBars={liveBars}
+    feed={live.state} history={history} historyMessage={historyMessage} retry={retry} />;
 }
 
-function ChartWorkspace({ name, timeframe, setTimeframe, active, toggle, draftPanel, draftAction, data, liveBars,
+function ChartWorkspace({ name, timeframe, setTimeframe, active, toggle, showOverlays, setShowOverlays,
+  showExtendedHours, onToggleExtended, draftPanel, draftAction, planLevels, data, liveBars,
   feed, history: { query, connection }, historyMessage, retry }: {
   name: Candidate; timeframe: ChartTimeframe; setTimeframe: (next: ChartTimeframe) => void;
-  active: readonly ChartIndicatorId[]; toggle: (id: ChartIndicatorId) => void; draftPanel?: ReactNode; draftAction?: ReactNode;
+  active: readonly ChartIndicatorId[]; toggle: (id: ChartIndicatorId) => void;
+  showOverlays: boolean; setShowOverlays: (next: boolean) => void;
+  showExtendedHours: boolean; onToggleExtended: () => void;
+  draftPanel?: ReactNode; draftAction?: ReactNode; planLevels?: ChartPlanLevelDraft;
   data?: ChartEvidence; liveBars: readonly ChartStreamBar[]; feed: ChartFeedState;
   history: ReturnType<typeof useChartHistory>; historyMessage: string | null; retry?: () => void;
 }) {
@@ -209,14 +227,24 @@ function ChartWorkspace({ name, timeframe, setTimeframe, active, toggle, draftPa
     </div>
     {(!offline || hasCandles) && <div className="ideas-row chart-controls">
       <Picker label="Timeframe" accessibleLabel="Chart timeframe" value={timeframe} groups={chartTimeframeGroups} onChange={setTimeframe} />
+      <Button type="button" aria-pressed={showOverlays} onClick={() => setShowOverlays(!showOverlays)}>
+        Key levels &amp; VWAP
+      </Button>
+      <Button type="button" aria-pressed={showExtendedHours} onClick={onToggleExtended}
+        title="Display-only extended hours candles. Orders remain regular hours (RTH) only.">
+        Extended hrs {showExtendedHours ? "On" : "Off"}
+      </Button>
       {chartReady && <ChartPriceAlert key={name.conid} stock={name}
         initialPrice={liveBars[liveBars.length - 1]?.candle.close ?? data?.candles[data.candles.length - 1]?.close} />}
       {chartReady && draftAction}
     </div>}
   </div>
-    <PriceChart name={name} data={data} active={active} toggle={toggle} timeframe={data?.timeframe ?? timeframe} draftPanel={draftPanel}
+    {showExtendedHours && <p className="chart-rth-notice" role="status">Extended hours display only — all orders remain regular trading hours (RTH) only.</p>}
+    <PriceChart name={name} data={data} active={active} toggle={toggle} timeframe={data?.timeframe ?? timeframe}
+      draftPanel={draftPanel} planLevels={planLevels} showOverlays={showOverlays}
       historyMessage={offline ? null : historyMessage} liveBars={liveBars}
       empty={<ChartUnavailable symbol={name.symbol} reason={emptyReason} onRetry={retry} />} />
+    <MicrostructureCard conid={name.conid} symbol={name.symbol} />
     {hasCandles && !offline && query.data && <>
       <IndicatorCoverage data={query.data} active={active} />
       {issues.map((issue) => <p key={issue} role="status">{issue}</p>)}</>}

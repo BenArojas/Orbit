@@ -217,13 +217,16 @@ class TwsEngineOrders:
             raise TwsPlaceOrderGuardError("account_mismatch")
         if trade.order.orderRef != expected_order_ref:
             raise TwsPlaceOrderGuardError("order_ref_mismatch")
-        if trade.order.orderType != "STP" or trade.order.action != "SELL":
+        if trade.order.orderType not in {"STP", "TRAIL", "TRAIL LIMIT"} or trade.order.action not in {"SELL", "BUY"}:
             raise TwsPlaceOrderGuardError("unsupported_stop_order")
         # Phase 2 paper evidence: parent-linked bracket stops accept same-ID modification
         # when explicit OCA fields are omitted; standalone explicit-OCA orders return error 10326.
         if not getattr(trade.order, "parentId", 0) and getattr(trade.order, "ocaGroup", ""):
             raise TwsPlaceOrderGuardError("oca_group_modify_unsupported")
+        trade.order.orderType = "STP"
         trade.order.auxPrice = float(new_stop)
+        trade.order.trailingPercent = None
+        trade.order.lmtPriceOffset = None
         if getattr(trade.order, "parentId", 0):
             trade.order.ocaGroup = ""
             trade.order.ocaType = 0
@@ -236,10 +239,79 @@ class TwsEngineOrders:
             "stop_price": float(new_stop),
             "status": result.orderStatus.status or "modify_requested",
         }
-    async def exit_engine_position(
-        self, *, conid: int, metadata: dict, quantity: float, order_ref: str, cancel_order_ids: list[int],
+
+    def modify_engine_stop_quantity(
+        self, order_id: int, *, expected_order_ref: str, new_quantity: float,
     ) -> dict:
-        """Risk-reducing market exit for an Orbit trade: cancel only its own working orders, then SELL MKT."""
+        """Resize a surviving parent-linked protective stop in place after a partial trim."""
+        account = self._a._ensure_order_mutation_allowed(reducing=True)
+        trade = self._a._open_trade_by_order_id(order_id)
+        if trade is None:
+            raise TwsPlaceOrderGuardError("order_not_found")
+        if trade.order.account and trade.order.account != account:
+            raise TwsPlaceOrderGuardError("account_mismatch")
+        if trade.order.orderRef != expected_order_ref:
+            raise TwsPlaceOrderGuardError("order_ref_mismatch")
+        if trade.order.orderType not in {"STP", "TRAIL", "TRAIL LIMIT"}:
+            raise TwsPlaceOrderGuardError("unsupported_stop_order")
+        trade.order.totalQuantity = float(new_quantity)
+        if getattr(trade.order, "parentId", 0):
+            trade.order.ocaGroup = ""
+            trade.order.ocaType = 0
+        trade.order.account = account
+        trade.advancedError = ""
+        result = self._a._ib.placeOrder(trade.contract, trade.order)
+        return {
+            "order_id": order_id,
+            "order_ref": expected_order_ref,
+            "quantity": float(new_quantity),
+            "status": result.orderStatus.status or "modify_requested",
+        }
+
+    def modify_engine_stop_trailing(
+        self,
+        order_id: int,
+        *,
+        expected_order_ref: str,
+        order_type: str,
+        trail_amount: float | None,
+        trail_percent: float | None,
+        limit_offset: float | None,
+    ) -> dict:
+        """Convert an existing protective stop in place to IBKR server-side TRAIL or TRAIL LIMIT."""
+        account = self._a._ensure_order_mutation_allowed(reducing=True)
+        trade = self._a._open_trade_by_order_id(order_id)
+        if trade is None:
+            raise TwsPlaceOrderGuardError("order_not_found")
+        if trade.order.account and trade.order.account != account:
+            raise TwsPlaceOrderGuardError("account_mismatch")
+        if trade.order.orderRef != expected_order_ref:
+            raise TwsPlaceOrderGuardError("order_ref_mismatch")
+        trade.order.orderType = order_type
+        if trail_amount is not None:
+            trade.order.auxPrice = float(trail_amount)
+            trade.order.trailingPercent = None
+        else:
+            trade.order.trailingPercent = float(trail_percent)
+        if order_type == "TRAIL LIMIT" and limit_offset is not None:
+            trade.order.lmtPriceOffset = float(limit_offset)
+        if getattr(trade.order, "parentId", 0):
+            trade.order.ocaGroup = ""
+            trade.order.ocaType = 0
+        trade.order.account = account
+        trade.advancedError = ""
+        result = self._a._ib.placeOrder(trade.contract, trade.order)
+        return {
+            "order_id": order_id,
+            "order_ref": expected_order_ref,
+            "order_type": order_type,
+            "status": result.orderStatus.status or "modify_requested",
+        }
+
+    async def exit_engine_position(
+        self, *, conid: int, metadata: dict, quantity: float, order_ref: str, cancel_order_ids: list[int], action: str = "SELL",
+    ) -> dict:
+        """Risk-reducing market exit for an Orbit trade: cancel only its own working orders, then submit MKT."""
         account = self._a._ensure_order_mutation_allowed(reducing=True)
         canceled = self._cancel_own_orders(account, cancel_order_ids)
         sec_type = metadata.get("secType") or "STK"
@@ -247,7 +319,7 @@ class TwsEngineOrders:
         order = Order(
             account=account,
             orderId=self._a._ib.client.getReqId(),
-            action="SELL",
+            action=action,
             orderType="MKT",
             totalQuantity=float(quantity),
             tif="DAY",
