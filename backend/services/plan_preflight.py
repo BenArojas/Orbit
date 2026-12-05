@@ -105,7 +105,7 @@ async def _fresh_read(name, operation, *args, **kwargs):
         return await operation(*args, **kwargs)
 
 
-async def _entry_reads(adapter, conid, metadata, *, experiment: bool):
+async def _entry_reads(adapter, conid, metadata, *, experiment: bool = True):
     quote = lambda: _fresh_read("get_quote", adapter.get_quote, conid, contract_info=metadata)
     account = lambda: _fresh_read("entry_account_snapshot", adapter.entry_account_snapshot)
     if not experiment:
@@ -117,6 +117,22 @@ async def _entry_reads(adapter, conid, metadata, *, experiment: bool):
     return tuple(results)
 
 
+async def prewarm_plan(engine, plan_id: str, revision: int) -> dict:
+    """Read-only prefetch triggered during the 400 ms Arm hold to warm quote + margin."""
+    plan = await engine.plan(plan_id, revision)
+    draft = PlanDraft.model_validate(plan["draft"])
+    verify_trading_identity(engine.adapter)
+    metadata = await engine.adapter.contract_metadata(draft.conid)
+    quote_res, acct_res = await asyncio.gather(
+        engine.adapter.get_quote(draft.conid, contract_info=metadata),
+        engine.adapter.entry_account_snapshot(),
+        return_exceptions=True,
+    )
+    quote_warm = not isinstance(quote_res, BaseException) and bool(getattr(quote_res, "entry_data_eligible", False))
+    account_warm = not isinstance(acct_res, BaseException) and acct_res.get("summary_freshness") == "fresh"
+    return {"plan_id": plan_id, "conid": draft.conid, "quote_warm": quote_warm, "account_warm": account_warm}
+
+
 async def evaluate_plan(engine, plan_id, revision, *, register_orders: bool):
     plan = await engine.plan(plan_id, revision)
     draft = PlanDraft.model_validate(plan["draft"])
@@ -125,10 +141,8 @@ async def evaluate_plan(engine, plan_id, revision, *, register_orders: bool):
         metadata = await engine.adapter.contract_metadata(draft.conid)
     verify_engine_contract(metadata, draft)
     size = sizing(draft, number(metadata.get("min_tick")))
-    policy = await engine.settings()
-    ledger = await engine.reconcile()
-    experiment = register_orders and latency_enabled() and os.environ.get("ORBIT_LATENCY_PARALLEL_READS") == "1"
-    quote, account = await _entry_reads(engine.adapter, draft.conid, metadata, experiment=experiment)
+    policy, ledger = await asyncio.gather(engine.settings(), engine.reconcile())
+    quote, account = await _entry_reads(engine.adapter, draft.conid, metadata, experiment=True)
     now = engine.now()
     quality = quote_quality(quote.received_at, quote.market_data_type, quote.bid, quote.ask, now=now)
     reasons = []

@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 Money = Annotated[Decimal, Field(gt=0, allow_inf_nan=False, max_digits=18, decimal_places=8)]
+ExecutionStyle = Literal["standard", "adaptive_normal", "adaptive_urgent", "midprice"]
 
 
 class PlanDraft(BaseModel):
@@ -20,6 +21,7 @@ class PlanDraft(BaseModel):
     entry_expires_at: AwareDatetime | None = None
     playbook: Literal["lpb", "bo", "bor", "ath", "orb"] | None = None
     watching: bool = False
+    execution_style: ExecutionStyle = "standard"
 
     @model_validator(mode="after")
     def price_order(self):
@@ -30,6 +32,8 @@ class PlanDraft(BaseModel):
                 raise ValueError("Stock targets must be increasing and above the entry limit")
         elif self.trigger is not None or self.stop is not None or self.targets:
             raise ValueError("Long options are premium-risked limit entries without brackets or automatic targets")
+        if self.instrument == "option" and self.execution_style == "midprice":
+            raise ValueError("MidPrice orders are supported for stocks/ETFs only, not options")
         if self.trigger is not None and not (self.stop < self.trigger <= self.entry):
             raise ValueError("Breakout trigger must be above the stop and at or below the limit")
         return self
@@ -174,3 +178,8 @@ class PlaybookSettings(BaseModel):
     bor: RetestRules = Field(default_factory=RetestRules)
     ath: ATHRules = Field(default_factory=ATHRules)
     orb: OpeningRangeRules = Field(default_factory=OpeningRangeRules)
+
+
+class BatchAnalysisRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    conids: list[int] = Field(min_length=1, max_length=50)

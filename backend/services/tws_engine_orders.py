@@ -27,6 +27,7 @@ class TwsEngineOrders:
                 or legs[0].get("order_type") != "LMT"
                 or legs[0].get("parent_role") is not None
                 or legs[0].get("time_condition") is not None
+                or legs[0].get("execution_style") == "midprice"
             ):
                 raise TwsPlaceOrderGuardError("option_brackets_unsupported")
         return sec_type
@@ -46,13 +47,17 @@ class TwsEngineOrders:
                 multiplier=str(metadata.get("multiplier") or "100"),
             )
         else:
-            return Contract(
-                conId=conid,
-                symbol=str(metadata.get("symbol") or ""),
-                secType="STK",
-                exchange="SMART",
-                currency="USD",
-            )
+            primary = str(metadata.get("listingExchange") or "")
+            kwargs = {
+                "conId": conid,
+                "symbol": str(metadata.get("symbol") or ""),
+                "secType": "STK",
+                "exchange": "SMART",
+                "currency": "USD",
+            }
+            if primary and primary != "SMART":
+                kwargs["primaryExchange"] = primary
+            return Contract(**kwargs)
 
     @staticmethod
     def _engine_leg_order(account, order_id, order_id_by_role, eastern, leg):
@@ -84,6 +89,13 @@ class TwsEngineOrders:
             order.parentId = order_id_by_role[leg["parent_role"]]
         if leg.get("time_condition"):
             order.conditions = [TimeCondition(isMore=True, time=leg["time_condition"])]
+        style = leg.get("execution_style") or "standard"
+        if style in ("adaptive_normal", "adaptive_urgent"):
+            from ib_async import TagValue
+            order.algoStrategy = "Adaptive"
+            order.algoParams = [TagValue("adaptivePriority", "Urgent" if style == "adaptive_urgent" else "Normal")]
+        elif style == "midprice" and order.orderType == "LMT" and leg.get("sec_type", "STK") == "STK":
+            order.orderType = "MIDPRICE"
 
         return order
 

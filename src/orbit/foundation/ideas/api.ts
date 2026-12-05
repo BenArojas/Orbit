@@ -38,9 +38,15 @@ export interface CompareEvidence {
 }
 export const ideasChartKey = (conid: number, timeframe: ChartTimeframe) => ["ideas", "chart", conid, timeframe] as const;
 
+export interface BatchAnalysisResponse {
+  items: Record<string, Analysis>;
+  errors: Record<string, string>;
+}
+
 export const ideasApi = {
   candidates: () => sidecarRequest<CandidatePool>("GET", "/engine/candidates"),
   analysis: (conid: number) => sidecarRequest<Analysis>("GET", `/engine/analysis/${conid}`),
+  analysisBatch: (conids: number[]) => sidecarRequest<BatchAnalysisResponse>("POST", "/engine/analysis/batch", { conids }),
   playbooks: () => sidecarRequest<Playbooks>("GET", "/engine/playbooks"),
   savePlaybooks: (settings: Playbooks) => sidecarRequest<Playbooks>("PUT", "/engine/playbooks", settings),
   chart: (conid: number, timeframe: ChartTimeframe, signal?: AbortSignal) =>

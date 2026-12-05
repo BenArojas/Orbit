@@ -63,7 +63,9 @@ POST /engine/plans
 POST /engine/risk-preview
 POST /engine/risk-revisions
 POST /engine/plans/{plan_id}/revisions
+POST /engine/plans/{plan_id}/prewarm
 POST /engine/plans/{plan_id}/preview
+POST /engine/analysis/batch
 POST /engine/plans/{plan_id}/submit
 POST /engine/plans/{plan_id}/cancel-entry
 POST /engine/guardrails/check-armed

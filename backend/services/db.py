@@ -44,7 +44,7 @@ from typing import Any
 _ET = ZoneInfo("America/New_York")
 
 from config import SQLITE_DB_PATH
-from services.db_migrations import broker_positions, broker_records, chart_plan_drafts, local_watchlists, migrate_database, plan_engine
+from services.db_migrations import broker_positions, broker_records, chart_plan_drafts, history_and_contract_cache, local_watchlists, migrate_database, plan_engine
 from services.plan_store import PlanStore
 from services.broker_position_store import BrokerPositionStore
 from services.review_store import ReviewStore
@@ -57,6 +57,7 @@ from services.db_watchlists import DbWatchlists
 from services.db_broker_records import DbBrokerRecords
 from services.db_instruments import DbInstruments
 from services.db_chart_records import DbChartRecords
+from services.db_history_store import DbHistoryStore
 from services.setup_evidence import US_EXTENDED, US_RTH, evidence_is_current, setup_timestamps
 
 log = logging.getLogger("parallax.db")
@@ -90,6 +91,7 @@ class DatabaseService(
     DbBrokerRecords,
     DbInstruments,
     DbChartRecords,
+    DbHistoryStore,
 ):
     """
     Async-friendly SQLite service.
@@ -118,6 +120,7 @@ class DatabaseService(
         # serialises read-vs-write at the file level, and the existing
         # _fetchone / _fetchall paths are short-lived reads.
         self._write_lock = asyncio.Lock()
+        self._write_seq = 0
         self.migration_backup_path: str | None = None
 
     # ── Lifecycle ────────────────────────────────────────────
@@ -134,7 +137,7 @@ class DatabaseService(
         conn = self._connect()
         try:
             backup = migrate_database(
-                conn, self.db_path, (self._baseline_schema, local_watchlists, broker_records, plan_engine, broker_positions, chart_plan_drafts)
+                conn, self.db_path, (self._baseline_schema, local_watchlists, broker_records, plan_engine, broker_positions, chart_plan_drafts, history_and_contract_cache)
             )
             self.migration_backup_path = str(backup) if backup else None
             conn.execute("PRAGMA journal_mode=WAL")
@@ -233,7 +236,9 @@ class DatabaseService(
         negligible.
         """
         async with self._write_lock:
-            return await asyncio.to_thread(fn)
+            result = await asyncio.to_thread(fn)
+            self._write_seq += 1
+            return result
 
     async def _run_read(self, fn):
         """Serialise a synchronous SQLite read through the same lock as

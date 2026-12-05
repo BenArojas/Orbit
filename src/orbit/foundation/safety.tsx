@@ -20,9 +20,14 @@ export function useTradeShortcuts(onAction: (action: string) => void) {
   }, [onAction]);
 }
 
-export function RiskAddingButton({ label, revision, onAction }: {
-  label: string; revision: string; onAction: () => void;
-}) {
+export interface RiskAddingButtonProps {
+  label: string;
+  revision: string;
+  onAction: () => void;
+  onHoldStart?: () => void;
+}
+
+export function RiskAddingButton({ label, revision, onAction, onHoldStart }: RiskAddingButtonProps) {
   const [holding, setHolding] = useState(false);
   const currentRevision = useRef(revision);
   currentRevision.current = revision;
@@ -67,6 +72,7 @@ export function RiskAddingButton({ label, revision, onAction }: {
     };
     hold.current = { revision, started, timer: setTimeout(finish, 400) };
     setHolding(true);
+    onHoldStart?.();
   };
 
   return <Button className="risk-hold" data-holding={holding} data-agent-hidden=""

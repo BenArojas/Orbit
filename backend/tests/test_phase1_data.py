@@ -203,6 +203,8 @@ async def test_tws_data_import_and_broker_records_survive_restart_without_cp(tmp
         assert adapter._ib.history_requests[-1]["barSizeSetting"] == "1 week"
         assert adapter._ib.history_requests[-1]["useRTH"] is True
         # A window that starts after the earliest available data can only be partial.
+        adapter._history_cache.clear()
+        await db.execute("UPDATE contract_metadata_cache SET earliest_at = NULL WHERE conid = 1")
         adapter._ib.head_offset_days = 30
         partial = (await client.get("/data/history/1?period=5y&bar=1w")).json()
         assert partial["coverage"]["ath_status"] == "partial"

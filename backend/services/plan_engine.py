@@ -7,7 +7,7 @@ from services.plan_guardrails import enforce_armed_guardrails as _enforce_armed_
 from services.plan_ledger import reconcile_ledger
 from services.plan_order_status import order_status
 from services.plan_packaging import sizing as _sizing
-from services.plan_preflight import evaluate_plan, verify_engine_contract
+from services.plan_preflight import evaluate_plan, prewarm_plan, verify_engine_contract
 from services.plan_store import PlanConflict
 from services.plan_submission import submit_plan
 from services.plan_values import ET as _ET, number as _number
@@ -18,10 +18,17 @@ class PlanEngine:
     def __init__(self, db, adapter, *, now=None):
         self.db, self.adapter = db, adapter
         self.now = now or (lambda: datetime.now(timezone.utc))
+        self._settings_cache: tuple[int | None, GuardSettings] | None = None
 
     async def settings(self):
+        write_seq = getattr(self.db, "_write_seq", None)
+        if write_seq is not None and self._settings_cache and self._settings_cache[0] == write_seq:
+            return self._settings_cache[1]
         raw = await self.db.get_setting("orbit.engine.guardrails")
-        return GuardSettings.model_validate_json(raw) if raw else GuardSettings()
+        parsed = GuardSettings.model_validate_json(raw) if raw else GuardSettings()
+        if write_seq is not None:
+            self._settings_cache = (write_seq, parsed)
+        return parsed
 
     async def plan(self, plan_id, revision=None):
         plan = await self.db.engine_plan(plan_id)
@@ -66,7 +73,13 @@ class PlanEngine:
         return True if checker is None else bool(checker())
 
     async def reconcile(self):
+        cache = getattr(self.adapter, "_ledger_cache", None)
+        if cache is not None:
+            return await cache.get_or_reconcile(self)
         return await reconcile_ledger(self)
+
+    async def prewarm(self, plan_id: str, revision: int) -> dict:
+        return await prewarm_plan(self, plan_id, revision)
 
     async def _evaluate_plan(self, plan_id, revision, *, register_orders: bool):
         return await evaluate_plan(self, plan_id, revision, register_orders=register_orders)

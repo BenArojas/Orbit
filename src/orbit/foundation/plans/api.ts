@@ -50,11 +50,19 @@ export interface SubmissionResult {
   duplicate: boolean;
   order_state: OrderState;
 }
+export interface PrewarmResult {
+  plan_id: string;
+  conid: number;
+  quote_warm: boolean;
+  account_warm: boolean;
+}
 export const plansApi = {
   list: () => sidecarRequest<{ items: Plan[] }>("GET", "/engine/plans"),
   size: (draft: Draft) => sidecarRequest<Sized>("POST", "/engine/size", draft),
   create: (draft: Draft) => sidecarRequest<Plan>("POST", "/engine/plans", draft),
   revise: (plan: Plan, draft: Draft) => sidecarRequest<Plan>("POST", `/engine/plans/${plan.id}/revisions`, { based_on: plan.revision, accept: true, draft }),
+  prewarm: (plan: Pick<Plan, "id" | "revision">) =>
+    sidecarRequest<PrewarmResult>("POST", `/engine/plans/${plan.id}/prewarm`, { revision: plan.revision }),
   preview: (plan: Plan) => sidecarRequest<Preview>("POST", `/engine/plans/${plan.id}/preview`, { revision: plan.revision }),
   submit: (plan: Plan, idempotency_key: string) =>
     sidecarRequest<SubmissionResult>("POST", `/engine/plans/${plan.id}/submit`, {

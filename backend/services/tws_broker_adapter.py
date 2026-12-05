@@ -55,6 +55,10 @@ from services.tws_stream_hub import TwsStreamHub
 from services.tws_history_cache import TwsHistoryCache
 from services.tws_market_reads import TwsMarketReads
 from services.tws_engine_orders import TwsEngineOrders
+from services.tws_quote_pool import TwsQuotePool
+from services.tws_account_cache import TwsAccountCache
+from services.tws_request_coalescer import TwsRequestCoalescer
+from services.plan_ledger_cache import PlanLedgerCache
 
 log = logging.getLogger(__name__)
 
@@ -85,9 +89,14 @@ class TwsBrokerAdapter:
         self._storage_tasks: set[asyncio.Task] = set()
         self._storage_error: str | None = None
         self._contract_metadata_cache: dict[int, dict] = {}
+        self._option_params_cache: dict[int, list[dict]] = {}
         self._history_cache = TwsHistoryCache()
         self._reconciling = False
 
+        self._quote_pool = TwsQuotePool(self)
+        self._account_cache = TwsAccountCache(self)
+        self._coalescer = TwsRequestCoalescer()
+        self._ledger_cache = PlanLedgerCache()
         self._streams = TwsStreamHub(self)
         self._reads = TwsMarketReads(self)
         self._engine_orders = TwsEngineOrders(self)
@@ -106,6 +115,8 @@ class TwsBrokerAdapter:
 
     def _make_exec_details_handler(self):
         def _on_exec_details(trade: Trade, fill: Fill) -> None:
+            self._ledger_cache.invalidate()
+            self._account_cache.mark_stale()
             self._queue_fill_storage(fill)
             # connectAsync's sync replays today's executions through this same
             # event before _state flips to "connected" — suppress those, or
@@ -138,14 +149,25 @@ class TwsBrokerAdapter:
             self._clear_stream_registry()
             self._pnl_singles.clear()
             self._contract_metadata_cache.clear()
+            self._option_params_cache.clear()
             self._history_cache.clear()
+            self._quote_pool.reset()
+            self._account_cache.stop()
+            self._coalescer.reset()
+            self._ledger_cache.invalidate()
+
+        def _on_pacing_error(_req_id: int, code: int, *_args: object) -> None:
+            if code == 162:
+                self._coalescer.record_pacing_warning()
 
         self._stream_connected_handler = _on_connected
         self._stream_disconnected_handler = _on_disconnected
+        self._pacing_error_handler = _on_pacing_error
         self._recon_changed_handler = self._make_recon_changed_handler()
         self._exec_details_handler = self._make_exec_details_handler()
         self._ib.connectedEvent += self._stream_connected_handler
         self._ib.disconnectedEvent += self._stream_disconnected_handler
+        self._ib.errorEvent += self._pacing_error_handler
         self._ib.orderStatusEvent += self._recon_changed_handler
         self._ib.execDetailsEvent += self._recon_changed_handler
         self._ib.execDetailsEvent += self._exec_details_handler
@@ -166,11 +188,17 @@ class TwsBrokerAdapter:
         self._reconciling = True
         try:
             await self._ib.connectAsync(host, port, clientId=client_id, timeout=10)
-            positions = await self._ib.reqPositionsAsync()
+            positions, _ = await asyncio.gather(
+                self._ib.reqPositionsAsync(),
+                self._ib.reqAllOpenOrdersAsync(),
+            )
             observed_at = utc_timestamp()
-            await self._ib.reqAllOpenOrdersAsync()
             self._connected_port = port
             self._state = "connected"
+            await self._quote_pool.probe_entitlement()
+            account = self.connected_account_id()
+            if account:
+                await self._account_cache.start(account)
             if self._storage is not None:
                 fills = await self._ib.reqExecutionsAsync()
                 for fill in fills:
@@ -213,6 +241,10 @@ class TwsBrokerAdapter:
     async def disconnect(self) -> None:
         if self._state == "not_initialized":
             return
+        self._account_cache.stop()
+        self._quote_pool.reset()
+        self._coalescer.reset()
+        self._ledger_cache.invalidate()
         if self._ib.isConnected():
             self._ib.disconnect()
         self._state = "disconnected"
@@ -519,6 +551,7 @@ class TwsBrokerAdapter:
         self._queue_storage(self._storage.record_broker_execution(execution.execId, payload))
 
     def _on_commission(self, trade, fill, report) -> None:
+        self._ledger_cache.invalidate()
         if self._storage is None or not report.execId:
             return
         commission = _quote_val(report.commission)
@@ -533,7 +566,8 @@ class TwsBrokerAdapter:
             await asyncio.gather(*list(self._storage_tasks), return_exceptions=True)
 
     async def entry_account_snapshot(self) -> dict:
-        return await TwsMarketReads(self).entry_account_snapshot()
+        reads = getattr(self, "_reads", None) or TwsMarketReads(self)
+        return await reads.entry_account_snapshot()
 
 
     async def data_account(self) -> dict:

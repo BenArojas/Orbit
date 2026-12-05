@@ -8,8 +8,51 @@ import { setupCoverage, setupEvidence, setupPlaybookOrder, setupResults } from "
 import { createConcurrencyLimiter } from "./requestQueue";
 
 const batchSize = 10;
-const limitAnalysis = createConcurrencyLimiter(3);
+const limitAnalysis = createConcurrencyLimiter(6);
 type OpenCandidate = (name: Candidate, compare?: boolean) => void;
+
+type PendingEntry = { conid: number; resolve: (value: Analysis) => void; reject: (err: unknown) => void };
+let pendingBatch: PendingEntry[] = [];
+let batchTimer: ReturnType<typeof setTimeout> | null = null;
+
+async function flushAnalysisBatch() {
+  const entries = pendingBatch;
+  pendingBatch = [];
+  batchTimer = null;
+  const conids = Array.from(new Set(entries.map((e) => e.conid)));
+  if (conids.length === 1) {
+    try {
+      const result = await limitAnalysis(() => ideasApi.analysis(conids[0]));
+      entries.forEach((e) => e.resolve(result));
+    } catch (err) {
+      entries.forEach((e) => e.reject(err));
+    }
+    return;
+  }
+  try {
+    const response = await ideasApi.analysisBatch(conids);
+    for (const entry of entries) {
+      const item = response.items[String(entry.conid)];
+      if (item) entry.resolve(item);
+      else entry.reject(new Error(response.errors[String(entry.conid)] ?? "Analysis unavailable"));
+    }
+  } catch {
+    await Promise.all(entries.map(async (entry) => {
+      try {
+        entry.resolve(await limitAnalysis(() => ideasApi.analysis(entry.conid)));
+      } catch (err) {
+        entry.reject(err);
+      }
+    }));
+  }
+}
+
+function enqueueBatchAnalysis(conid: number): Promise<Analysis> {
+  return new Promise((resolve, reject) => {
+    pendingBatch.push({ conid, resolve, reject });
+    if (batchTimer === null) batchTimer = setTimeout(() => { void flushAnalysisBatch(); }, 10);
+  });
+}
 
 function useSetupScan(pool: CandidatePool, limit: number, market: IdeasMarket) {
   const connected = market.connection === "connected";
@@ -21,7 +64,7 @@ function useSetupScan(pool: CandidatePool, limit: number, market: IdeasMarket) {
   const enabled = connected && !!posture && !market.assessment.isError && active.length > 0;
   const candidates = pool.items.slice(0, limit);
   const queries = useQueries({ queries: candidates.map((item) => ({
-    queryKey: [...analysisKey, item.conid], queryFn: () => limitAnalysis(() => ideasApi.analysis(item.conid)),
+    queryKey: [...analysisKey, item.conid], queryFn: () => enqueueBatchAnalysis(item.conid),
     staleTime: 60_000, retry: false, enabled,
   })) });
   const scanned = candidates.map((candidate, index) => {

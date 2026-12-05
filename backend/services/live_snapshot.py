@@ -1,4 +1,5 @@
 """Phase 6 Live snapshot assembly: orbit trades, catch-up, holdings, and account summary."""
+import asyncio
 from datetime import datetime
 from decimal import Decimal
 
@@ -8,7 +9,7 @@ from services.live_holdings_view import (
     account_summary_base, apply_account_snapshot, holding_row, holding_values,
     unmatched_position_change, working_orders_view,
 )
-from services.live_market_reads import live_price, vs_spy_3m
+from services.live_market_reads import live_price, load_spy_completed_bars, vs_spy_3m
 from services.live_trade_card import (
     build_trade_card, can_lock_to_entry, event_summary, event_time,
     partial_fill_info, target1_fork_info, timeline_items, trade_pnl, worst_case_estimate,
@@ -145,30 +146,42 @@ async def _collect_orbit_trades(engine, db, adapter, plans, connected, connected
 
 
 async def _collect_holdings(engine, data, connected_fn, raw_positions, active_orbit_conids, protect_stop_by_conid, today_et):
+    non_zero = [pos for pos in raw_positions if pos.position != 0]
+    if not non_zero:
+        return [], [], Decimal(0), Decimal(0), False
+    vals_by_pos = [holding_values(pos) for pos in non_zero]
+    stock_positions = [pos for pos, vals in zip(non_zero, vals_by_pos) if not vals["is_option"]]
+    spy_id, spy_bars = (
+        await load_spy_completed_bars(engine, data, connected_fn)
+        if stock_positions else (None, None)
+    )
+    vs_spy_values = await asyncio.gather(*(
+        vs_spy_3m(engine, data, connected_fn, pos.conid, spy_id=spy_id, spy_bars=spy_bars)
+        for pos in stock_positions
+    ))
+    vs_spy_by_conid = {pos.conid: val for pos, val in zip(stock_positions, vs_spy_values)}
+
     holdings = []
     unmatched_position_changes = []
     invested_total = Decimal(0)
     day_pnl_total = Decimal(0)
     has_day_pnl = False
-    for pos in raw_positions:
-        if pos.position == 0:
-            continue
+    for pos, vals in zip(non_zero, vals_by_pos):
         is_orbit = pos.conid in active_orbit_conids
         if is_orbit:
             change = unmatched_position_change(pos, active_orbit_conids[pos.conid])
             if change is not None:
                 unmatched_position_changes.append(change)
-        vals = holding_values(pos)
         if vals["mkt_val"] is not None:
             invested_total += vals["mkt_val"]
         if pos.daily_pnl is not None:
             day_pnl_total += Decimal(str(pos.daily_pnl))
             has_day_pnl = True
-        vs_spy = await vs_spy_3m(engine, data, connected_fn, pos.conid) if not vals["is_option"] else None
         holdings.append(holding_row(
             pos, vals, is_orbit=is_orbit,
             stop_px=protect_stop_by_conid.get(pos.conid),
-            vs_spy=vs_spy, today_et=today_et,
+            vs_spy=vs_spy_by_conid.get(pos.conid) if not vals["is_option"] else None,
+            today_et=today_et,
         ))
     return holdings, unmatched_position_changes, invested_total, day_pnl_total, has_day_pnl
 

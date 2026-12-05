@@ -1,10 +1,9 @@
 """Deterministic plan sizing, session bounds, and broker package construction."""
 from datetime import timedelta
 
-import exchange_calendars as xcals
-
 from models.plan_engine import PlanDraft
 from services.plan_values import ET
+from services.session_clock_cache import cached_session_bounds
 
 
 def sizing(draft: PlanDraft, tick):
@@ -40,20 +39,17 @@ def _position_sizing(unit_cost, unit_risk, risk_budget, description):
 
 
 def session_bounds(now):
-    if now.tzinfo is None:
-        raise ValueError("An aware UTC clock is required")
-    calendar = xcals.get_calendar("XNYS")
-    day = now.astimezone(ET).date()
-    if not calendar.is_session(day):
-        return None
-    return (calendar.session_open(day).to_pydatetime(), calendar.session_close(day).to_pydatetime())
+    return cached_session_bounds(now)
 
 
 def _entry_template(draft, expires):
     tif = "GTD" if expires else "DAY"
-    return {"action": "BUY", "order_type": "STP LMT" if draft.trigger else "LMT", "limit": str(draft.entry),
-            "trigger": str(draft.trigger) if draft.trigger else None, "tif": tif,
-            "expires_at": expires.isoformat() if expires else None}
+    tpl = {"action": "BUY", "order_type": "STP LMT" if draft.trigger else "LMT", "limit": str(draft.entry),
+           "trigger": str(draft.trigger) if draft.trigger else None, "tif": tif,
+           "expires_at": expires.isoformat() if expires else None}
+    if draft.execution_style != "standard":
+        tpl["execution_style"] = draft.execution_style
+    return tpl
 
 
 def _lot_legs(base, i, amount, target, entry, draft):

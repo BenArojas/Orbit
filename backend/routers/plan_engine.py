@@ -12,7 +12,7 @@ import json
 from deps import get_db, get_tws_adapter, get_product_data, get_rs_leaders, get_market_assessment
 from models.chart_timeframe import ChartTimeframe
 from models.plan_engine import (
-    ForkChoiceRequest, GuardSettings, PlanCancelRequest, PlanDraft, PlanRevision, PlanSelection,
+    BatchAnalysisRequest, ForkChoiceRequest, GuardSettings, PlanCancelRequest, PlanDraft, PlanRevision, PlanSelection,
     PlanSubmission, PlaybookSettings, ProtectHoldingRequest, RiskProposal, RiskAcceptance,
     TightenStopRequest, WidenPreviewRequest, WidenStopRequest, WorkingOrderCancelRequest,
 )
@@ -162,6 +162,20 @@ async def revise(plan_id: str, revision: PlanRevision, service=Depends(engine)):
         raise HTTPException(409, str(exc)) from None
 
 
+@router.post("/plans/{plan_id}/prewarm")
+async def prewarm(plan_id: str, selection: PlanSelection, service=Depends(engine)):
+    try:
+        return await service.prewarm(plan_id, selection.revision)
+    except PlanConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    except KeyError:
+        raise HTTPException(404, "Plan not found") from None
+    except TwsPlaceOrderGuardError as exc:
+        raise HTTPException(409, detail={"code": exc.error_code, "message": "A verified paper connection is required."}) from None
+    except (IBKRError, RuntimeError, TimeoutError):
+        raise HTTPException(503, detail={"message": "Prewarm unavailable."}) from None
+
+
 @router.post("/plans/{plan_id}/preview")
 async def preview(plan_id: str, selection: PlanSelection, service=Depends(engine)):
     try:
@@ -276,20 +290,15 @@ async def save_playbooks(settings: PlaybookSettings, service=Depends(engine)):
     return settings
 
 
-@router.get("/analysis/{conid}")
-async def analysis(conid: int, data=Depends(get_product_data), rs=Depends(get_rs_leaders),
-                   assessment=Depends(get_market_assessment), db=Depends(get_db)):
-    now = datetime.now(timezone.utc)
-    daily_history, weekly_history, intraday_history, posture = await asyncio.gather(
+async def _evaluate_analysis(conid: int, data, rs, assessment, db, settings, posture, now):
+    daily_history, weekly_history, intraday_history = await asyncio.gather(
         history_or_empty(data, conid, "3y", "1d", include_earliest=True),
         history_or_empty(data, conid, "3y", "1w", include_earliest=False),
         history_or_empty(data, conid, "2d", "5min", include_earliest=False),
-        assessment.get_assessment())
+    )
     daily, weekly = completed_bars(daily_history, now), completed_bars(weekly_history, now, weekly=True)
     intraday = session_bars(intraday_history, now)
     indicators = indicator_evidence(daily, weekly, intraday)
-    raw = await db.get_setting("orbit.engine.playbooks")
-    settings = PlaybookSettings.model_validate_json(raw) if raw else PlaybookSettings()
     try:
         quote = await data.adapter.get_quote(conid)
     except (IBKRError, RuntimeError, TimeoutError):
@@ -303,6 +312,37 @@ async def analysis(conid: int, data=Depends(get_product_data), rs=Depends(get_rs
             "playbooks": playbook_evidence(daily, weekly, indicators, posture=posture.posture, rating=rating,
                                            ath_verified=daily_history.get("coverage", {}).get("ath_status") == "verified",
                                            params=settings.model_dump(), intraday=intraday, spread=spread)}
+
+
+@router.get("/analysis/{conid}")
+async def analysis(conid: int, data=Depends(get_product_data), rs=Depends(get_rs_leaders),
+                   assessment=Depends(get_market_assessment), db=Depends(get_db)):
+    now = datetime.now(timezone.utc)
+    raw, posture = await asyncio.gather(db.get_setting("orbit.engine.playbooks"), assessment.get_assessment())
+    settings = PlaybookSettings.model_validate_json(raw) if raw else PlaybookSettings()
+    return await _evaluate_analysis(conid, data, rs, assessment, db, settings, posture, now)
+
+
+@router.post("/analysis/batch")
+async def analysis_batch(request: BatchAnalysisRequest, data=Depends(get_product_data),
+                         rs=Depends(get_rs_leaders), assessment=Depends(get_market_assessment),
+                         db=Depends(get_db)):
+    now = datetime.now(timezone.utc)
+    raw, posture = await asyncio.gather(db.get_setting("orbit.engine.playbooks"), assessment.get_assessment())
+    settings = PlaybookSettings.model_validate_json(raw) if raw else PlaybookSettings()
+    unique = list(dict.fromkeys(request.conids))
+    results = await asyncio.gather(
+        *(_evaluate_analysis(cid, data, rs, assessment, db, settings, posture, now) for cid in unique),
+        return_exceptions=True,
+    )
+    items: dict[str, dict] = {}
+    errors: dict[str, str] = {}
+    for cid, item in zip(unique, results):
+        if isinstance(item, BaseException):
+            errors[str(cid)] = str(item)
+        else:
+            items[str(cid)] = item
+    return {"items": items, "errors": errors}
 
 
 @router.get("/compare/{conid}")

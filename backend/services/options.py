@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Literal
 
 from models.option_picker import OptionContract
@@ -46,8 +47,10 @@ class OptionService:
         expiration: str,
         strike: float,
     ) -> dict[str, OptionContract]:
-        call_rows = await self.ibkr.option_contract_info(underlying_conid, expiration, strike, "C")
-        put_rows = await self.ibkr.option_contract_info(underlying_conid, expiration, strike, "P")
+        call_rows, put_rows = await asyncio.gather(
+            self.ibkr.option_contract_info(underlying_conid, expiration, strike, "C"),
+            self.ibkr.option_contract_info(underlying_conid, expiration, strike, "P"),
+        )
         raw_contracts = [
             row
             for row in (

@@ -90,6 +90,33 @@ def chart_plan_drafts(conn: sqlite3.Connection) -> None:
     """)
 
 
+def history_and_contract_cache(conn: sqlite3.Connection) -> None:
+    execute_schema(conn, """
+        CREATE TABLE market_bars_daily (
+            conid INTEGER NOT NULL,
+            bar_date TEXT NOT NULL,
+            ts_ms INTEGER NOT NULL,
+            open REAL NOT NULL,
+            high REAL NOT NULL,
+            low REAL NOT NULL,
+            close REAL NOT NULL,
+            volume REAL NOT NULL,
+            PRIMARY KEY (conid, bar_date)
+        );
+        CREATE TABLE contract_metadata_cache (
+            conid INTEGER PRIMARY KEY,
+            symbol TEXT NOT NULL,
+            sec_type TEXT NOT NULL,
+            currency TEXT NOT NULL,
+            primary_exchange TEXT NOT NULL,
+            earliest_at INTEGER,
+            metadata_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_contract_cache_symbol ON contract_metadata_cache (symbol, sec_type, currency);
+    """)
+
+
 def _check(conn: sqlite3.Connection) -> None:
     if [row[0] for row in conn.execute("PRAGMA integrity_check")] != ["ok"]:
         raise sqlite3.DatabaseError("Migration integrity check failed")
