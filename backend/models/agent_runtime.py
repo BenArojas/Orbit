@@ -100,3 +100,62 @@ class CheckIn(BaseModel):
 
 class CheckInPage(BaseModel):
     items: list[CheckIn]
+
+
+class CritiqueRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plan_id: str | None = Field(default=None, min_length=1, max_length=64)
+    scenario_tree_id: str | None = Field(default=None, min_length=1, max_length=64)
+    connection: ProviderSelection | None = None
+
+    @model_validator(mode="after")
+    def check_target(self):
+        if bool(self.plan_id) == bool(self.scenario_tree_id):
+            raise ValueError("Provide either plan_id or scenario_tree_id")
+        return self
+
+
+class DebriefRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    include_ai: bool = True
+    connection: ProviderSelection | None = None
+
+
+class CoachingCheck(BaseModel):
+    severity: Literal["info", "warn", "risk"]
+    category: Literal["history", "earnings", "concentration", "discipline", "slippage", "unmatched", "overnight"]
+    title: str
+    detail: str
+
+
+class CritiqueResponse(BaseModel):
+    status: Literal["answered", "local_only", "unavailable"]
+    target_label: str
+    content: str
+    checks: list[CoachingCheck]
+    shared_positions: bool
+    used_memory: bool
+
+
+class DebriefMetrics(BaseModel):
+    session_date: str
+    closed_trades: int
+    open_trades: int
+    net_realized_usd: str
+    average_r: str | None
+    avg_slippage_cents: str | None
+    followed_plan_count: int
+    deviated_count: int
+    unmatched_count: int
+    overnight_open_plans: int
+    overnight_holdings_shared: int | None
+
+
+class DebriefResponse(BaseModel):
+    status: Literal["answered", "local_only", "unavailable"]
+    metrics: DebriefMetrics
+    content: str
+    checks: list[CoachingCheck]
+    shared_positions: bool
+    used_memory: bool

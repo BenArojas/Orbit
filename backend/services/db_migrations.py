@@ -170,6 +170,18 @@ def track4_discovery_and_catalysts(conn: sqlite3.Connection) -> None:
     """)
 
 
+def track5_review_journal(conn: sqlite3.Connection) -> None:
+    execute_schema(conn, """
+        CREATE TABLE trade_journal_entries (
+            plan_id TEXT PRIMARY KEY REFERENCES engine_plans(id) ON DELETE CASCADE,
+            tags_json TEXT NOT NULL DEFAULT '[]',
+            notes TEXT NOT NULL DEFAULT '',
+            market_posture TEXT CHECK(market_posture IN ('healthy', 'selective', 'defensive') OR market_posture IS NULL),
+            updated_at TEXT NOT NULL
+        );
+    """)
+
+
 def _check(conn: sqlite3.Connection) -> None:
     if [row[0] for row in conn.execute("PRAGMA integrity_check")] != ["ok"]:
         raise sqlite3.DatabaseError("Migration integrity check failed")

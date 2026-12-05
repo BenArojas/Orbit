@@ -42,7 +42,22 @@ def _match_fills(fills, refs, today):
     return grouped, unmatched, inconsistent
 
 
-def _apply_fill(fill, refs, filled_by_ref, multiplier, policies, now_fn, acc):
+def _apply_fill_cash(fill, is_bag_short_leg, quantity, price, multiplier, when, is_short, acc):
+    if is_bag_short_leg:
+        acc["cash"] += quantity * price * multiplier
+    elif fill["side"] == "BOT":
+        acc["bought"] += quantity
+        acc["cash"] -= quantity * price * multiplier
+        if is_short:
+            acc["last"] = when
+    else:
+        acc["sold"] += quantity
+        acc["cash"] += quantity * price * multiplier
+        if not is_short:
+            acc["last"] = when
+
+
+def _apply_fill(fill, refs, filled_by_ref, multiplier, policies, now_fn, acc, *, is_short=False):
     try:
         quantity, price = number(fill["quantity"]), number(fill["price"])
         when = datetime.fromisoformat(fill["executed_at"])
@@ -59,15 +74,7 @@ def _apply_fill(fill, refs, filled_by_ref, multiplier, policies, now_fn, acc):
                 raise ValueError("Execution does not match registered order")
         elif fill["side"] != "SLD":
             raise ValueError("Short combo leg execution must be SLD")
-        if is_bag_short_leg:
-            acc["cash"] += quantity * price * multiplier
-        elif fill["side"] == "BOT":
-            acc["bought"] += quantity
-            acc["cash"] -= quantity * price * multiplier
-        else:
-            acc["sold"] += quantity
-            acc["cash"] += quantity * price * multiplier
-            acc["last"] = when
+        _apply_fill_cash(fill, is_bag_short_leg, quantity, price, multiplier, when, is_short, acc)
         commission = fill.get("commission")
         if not commission or commission.get("currency") != "USD":
             acc["unknown"] = True
@@ -90,10 +97,11 @@ def _plan_fill_state(plan_id, fills, refs, draft, policies, now_fn, today):
     bag_refs_with_summary = {
         f.get("order_ref") for f in fills if f.get("sec_type") == "BAG" and f.get("order_ref")
     }
+    is_short = draft.direction == "short"
     for fill in sorted(fills, key=lambda f: (f.get("executed_at") or "", f["execution_id"])):
         if fill.get("order_ref") in bag_refs_with_summary and fill.get("sec_type") != "BAG":
             continue
-        _apply_fill(fill, refs, filled_by_ref, multiplier, policies, now_fn, acc)
+        _apply_fill(fill, refs, filled_by_ref, multiplier, policies, now_fn, acc, is_short=is_short)
     bought, sold, cash, fees = acc["bought"], acc["sold"], acc["cash"], acc["fees"]
     unknown, last = acc["unknown"], acc["last"]
     is_short = draft.direction == "short"

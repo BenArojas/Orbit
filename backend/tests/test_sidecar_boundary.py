@@ -53,6 +53,8 @@ PUT /agent/settings
 PUT /agent/key
 DELETE /agent/key
 POST /agent/turn
+POST /agent/critique
+POST /agent/debrief
 POST /agent/thesis/inspect
 POST /agent/thesis/propose
 POST /agent/thesis/accept
@@ -95,6 +97,7 @@ POST /engine/playbooks/presets
 PUT /engine/playbooks/presets/{preset_id}
 POST /engine/playbooks/presets/{preset_id}/activate
 DELETE /engine/playbooks/presets/{preset_id}
+PUT /engine/review/trades/{plan_id}/journal
 POST /broker/connect
 POST /broker/disconnect"""
 

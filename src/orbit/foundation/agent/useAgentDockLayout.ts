@@ -35,6 +35,7 @@ export function useAgentDockLayout() {
 
   return {
     open, overlay, pinned, trigger, close, restoreFocus,
+    openDock: () => setOpen(true),
     toggle: () => open ? close() : setOpen(true),
     togglePin: () => setPreferences({ agentPinned: !pinned }),
   };

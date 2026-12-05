@@ -72,6 +72,14 @@ export async function* sidecarStream<T>(path: string, signal: AbortSignal): Asyn
   yield* ndjson<T>(response.body);
 }
 
+export async function sidecarText(path: string, signal?: AbortSignal): Promise<string> {
+  ensureOnline();
+  const headers = isTauri() ? await sessionHeaders() : {};
+  const response = await fetch(`${API_BASE}${path}`, { headers, signal });
+  if (!response.ok) throw new ApiError(response.status, {});
+  return response.text();
+}
+
 export async function sidecarRequest<T>(
   method: string,
   path: string,

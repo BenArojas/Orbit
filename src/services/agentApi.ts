@@ -1,6 +1,8 @@
 import { sidecarRequest } from "@/lib/sidecarClient";
 import type {
-  AgentReply, AgentSettings, AgentStatus, CheckIn, ProviderId, ProviderSelection, SavedThesis, Screenshot, ScreenshotCheck, ThesisInput, ThesisProposal,
+  AgentReply, AgentSettings, AgentStatus, CheckIn, CritiqueRequest, CritiqueResponse,
+  DebriefRequest, DebriefResponse, ProviderId, ProviderSelection, SavedThesis,
+  Screenshot, ScreenshotCheck, ThesisInput, ThesisProposal,
 } from "@/types/agent";
 
 export const agentApi = {
@@ -10,6 +12,10 @@ export const agentApi = {
   removeKey: (provider: ProviderId) => sidecarRequest<void>("DELETE", `/agent/key?provider=${provider}`),
   turn: (message: string, connection: ProviderSelection, checkin_id?: string) =>
     sidecarRequest<AgentReply>("POST", "/agent/turn", { message, connection, checkin_id }),
+  critique: (body: CritiqueRequest) =>
+    sidecarRequest<CritiqueResponse>("POST", "/agent/critique", body),
+  debrief: (body: DebriefRequest) =>
+    sidecarRequest<DebriefResponse>("POST", "/agent/debrief", body),
   checkins: (signal?: AbortSignal) => sidecarRequest<{ items: CheckIn[] }>("GET", "/agent/check-ins", undefined, signal),
   inspect: (symbol: string, screenshot: Screenshot, connection: ProviderSelection) =>
     sidecarRequest<ScreenshotCheck>("POST", "/agent/thesis/inspect", { symbol, ...screenshot, connection }),

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useShellShortcuts } from "./useShellShortcuts";
 import { ShellHeader } from "./ShellHeader";
 import { Outlet } from "react-router-dom";
@@ -9,6 +9,7 @@ import { useSettingsStore } from "@/store/settings";
 import { usePaperBrokerStatus } from "@/hooks/usePaperBrokerConnection";
 import { CommandPalette } from "./CommandPalette";
 import { useAgentDockLayout } from "./agent/useAgentDockLayout";
+import type { CoachingTrigger } from "./agent/useAgentCoaching";
 import { AgentDock } from "./AgentDock";
 import { DailyRoutineDrawer } from "./routine/DailyRoutineDrawer";
 import "./agentBridge";
@@ -20,7 +21,12 @@ function ShellWorkspace() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [routineOpen, setRoutineOpen] = useState(false);
   const [agentTicker, setAgentTicker] = useState<string | null>(null);
+  const [coachingRequest, setCoachingRequest] = useState<{ id: number; trigger: CoachingTrigger } | null>(null);
   const agent = useAgentDockLayout();
+  const openAgentCoaching = useCallback((trigger: CoachingTrigger) => {
+    agent.openDock();
+    setCoachingRequest({ id: Date.now(), trigger });
+  }, [agent]);
   const theme = useSettingsStore((state) => state.themeMode);
   const setTheme = useSettingsStore((state) => state.setThemeMode);
   const loadSettings = useSettingsStore((state) => state.loadSettings);
@@ -41,8 +47,8 @@ function ShellWorkspace() {
       {isLive ? "Live account" : <>Paper workspace <span>Connect to IB Gateway or TWS in Settings for paper or live trading.</span></>}
     </div>
     <div className="foundation-body" data-agent-docked={agent.open && !agent.overlay}>
-      <main id="workspace" tabIndex={-1}><Outlet context={{ setAgentTicker }} /></main>
-      <AgentDock open={agent.open} overlay={agent.overlay} pinned={agent.pinned} ticker={agentTicker} onClose={agent.close} onTogglePin={agent.togglePin} onRestoreFocus={agent.restoreFocus} />
+      <main id="workspace" tabIndex={-1}><Outlet context={{ setAgentTicker, openAgentCoaching }} /></main>
+      <AgentDock open={agent.open} overlay={agent.overlay} pinned={agent.pinned} ticker={agentTicker} coachingRequest={coachingRequest} onClose={agent.close} onTogglePin={agent.togglePin} onRestoreFocus={agent.restoreFocus} />
     </div>
     <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
     <Toaster theme={theme} style={{

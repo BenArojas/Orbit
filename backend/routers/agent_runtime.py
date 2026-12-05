@@ -7,8 +7,12 @@ from fastmcp.exceptions import FastMCPError
 from pydantic import ValidationError
 
 from deps import get_db
-from models.agent_runtime import AgentReply, AgentSettings, AgentStatus, AgentTurn, CheckInPage, KeyInput, ProviderId
+from models.agent_runtime import (
+    AgentReply, AgentSettings, AgentStatus, AgentTurn, CheckInPage,
+    CritiqueRequest, CritiqueResponse, DebriefRequest, DebriefResponse, KeyInput, ProviderId,
+)
 from services.agent_checkins import list_checkins
+from services.agent_coaching import run_devils_advocate, run_eod_debrief
 from services.agent_keychain import KeychainUnavailable
 from services.agent_memory import memory_preview
 from services.agent_privacy import build_model_context, load_settings, save_settings
@@ -80,6 +84,25 @@ async def turn(value: AgentTurn, request: Request, db=Depends(get_db)) -> AgentR
         return await _turn(value, request.app.state, db)
     except (KeychainUnavailable, ProviderUnavailable, FastMCPError, TimeoutError, RuntimeError):
         return AgentReply(status="unavailable", content=UNAVAILABLE)
+
+
+@router.post("/critique", response_model=CritiqueResponse)
+async def critique(value: CritiqueRequest, request: Request, db=Depends(get_db)) -> CritiqueResponse:
+    result = await run_devils_advocate(
+        request.app.state, db,
+        plan_id=value.plan_id, scenario_tree_id=value.scenario_tree_id, connection=value.connection,
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail={"message": "Plan or scenario not found."})
+    return result
+
+
+@router.post("/debrief", response_model=DebriefResponse)
+async def debrief(value: DebriefRequest, request: Request, db=Depends(get_db)) -> DebriefResponse:
+    return await run_eod_debrief(
+        request.app.state, db,
+        session_date=value.date, include_ai=value.include_ai, connection=value.connection,
+    )
 
 
 async def _turn(value, state, db):

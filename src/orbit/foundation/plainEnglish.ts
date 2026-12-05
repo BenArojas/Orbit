@@ -11,7 +11,13 @@ export type TermKey =
   | "pmh"
   | "pml"
   | "r_multiple"
-  | "net_liq";
+  | "net_liq"
+  | "entry_slippage"
+  | "mae"
+  | "mfe"
+  | "profit_factor"
+  | "expectancy"
+  | "max_drawdown";
 
 export interface PlainTerm {
   plain: string;
@@ -84,6 +90,36 @@ export const PLAIN_TERMS: Record<TermKey, PlainTerm> = {
     plain: "Total account value",
     pro: "Net Liquidation",
     explanation: "Total value of cash and open positions in your account right now.",
+  },
+  entry_slippage: {
+    plain: "Fill vs. plan",
+    pro: "Entry Slippage",
+    explanation: "Difference between your actual fill price and planned entry. Positive means worse than planned; negative means price improvement.",
+  },
+  mae: {
+    plain: "Worst dip",
+    pro: "MAE (Max Adverse Excursion)",
+    explanation: "Deepest unrealized drawdown observed in cached bars between entry and exit.",
+  },
+  mfe: {
+    plain: "Best peak",
+    pro: "MFE (Max Favorable Excursion)",
+    explanation: "Highest unrealized profit observed in cached bars between entry and exit.",
+  },
+  profit_factor: {
+    plain: "Win-to-loss dollars",
+    pro: "Profit Factor",
+    explanation: "Total dollars made on winning trades divided by total dollars lost on losing trades. Above 1.0 is profitable.",
+  },
+  expectancy: {
+    plain: "Avg per trade",
+    pro: "Expectancy",
+    explanation: "Average realized profit or loss per closed trade, in dollars and risk units (R).",
+  },
+  max_drawdown: {
+    plain: "Deepest pullback",
+    pro: "Max Drawdown",
+    explanation: "Largest peak-to-trough drop in cumulative closed-trade results.",
   },
 };
 

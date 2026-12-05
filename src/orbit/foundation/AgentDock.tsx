@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { Button } from "@ui-sdk/react/button";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { Pin, X } from "lucide-react";
+import { AgentCoachingCard } from "./agent/AgentCoachingCard";
+import { useAgentCoaching, type CoachingTrigger } from "./agent/useAgentCoaching";
 import { useAgentRuntime } from "./agent/useAgentRuntime";
 import { useAgentDockConversation } from "./agent/useAgentDockConversation";
 import { providerDisplay } from "./agent/providerDisplay";
@@ -13,6 +15,7 @@ interface AgentDockProps {
   overlay: boolean;
   pinned: boolean;
   ticker: string | null;
+  coachingRequest?: { id: number; trigger: CoachingTrigger } | null;
   onClose: () => void;
   onTogglePin: () => void;
   onRestoreFocus: () => void;
@@ -105,41 +108,59 @@ function DockEmpty({ connected, pending, unavailable, onOpenSettings }: {
   return <p className="dock-empty">Connect a provider in <Link to="/settings" onClick={onOpenSettings}>Settings</Link> to chat.</p>;
 }
 
-export function AgentDock({ open, overlay, pinned, ticker, onClose, onTogglePin, onRestoreFocus }: AgentDockProps) {
+function DockComposer({ ticker, connected, sending, message, setMessage, input, onSubmit }: {
+  ticker: string | null; connected: boolean; sending: boolean;
+  message: string; setMessage: (v: string) => void;
+  input: React.RefObject<HTMLTextAreaElement | null>; onSubmit: () => void;
+}) {
+  return <form className="dock-composer" data-agent-hidden="" onSubmit={(event) => {
+    event.preventDefault();
+    if (event.nativeEvent.isTrusted && connected) onSubmit();
+  }}>
+    <label htmlFor="agent-message" className="sr-only">Message the agent</label>
+    <Textarea ref={input} id="agent-message" value={message} onValueChange={setMessage} maxLength={4000}
+      placeholder={ticker ? `Ask about ${ticker}…` : "Ask about a market idea…"} />
+    <div className="dock-composer-actions">
+      {ticker && <Button type="button" disabled={message.trimEnd().length + ticker.length + 1 > 4000}
+        onClick={() => { setMessage(`${message.trimEnd()}${message.trim() ? " " : ""}${ticker}`); input.current?.focus(); }}>Insert {ticker}</Button>}
+      <Button type="submit" disabled={!connected || sending || !message.trim()}>{sending ? "Sending…" : "Send"}</Button>
+    </div>
+  </form>;
+}
+
+export function AgentDock({ open, overlay, pinned, ticker, coachingRequest, onClose, onTogglePin, onRestoreFocus }: AgentDockProps) {
   const { data, isPending, isError } = useAgentRuntime();
   const [privacy, setPrivacy] = useState(false);
   const { message, setMessage, thread, send, sending } = useAgentDockConversation();
+  const coaching = useAgentCoaching(data?.settings.connection);
+  const lastHandledRef = useRef<number | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const connected = data?.credential === "configured";
   const provider = connected ? providerDisplay[data.settings.connection.provider].name : "No provider connected";
 
   useEffect(() => {
-    if (open && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight;
-  }, [open, overlay, thread]);
+    if (coachingRequest && coachingRequest.id !== lastHandledRef.current) {
+      lastHandledRef.current = coachingRequest.id;
+      coaching.run(coachingRequest.trigger);
+    }
+  }, [coachingRequest, coaching]);
+  useEffect(() => { if (open && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight; }, [open, overlay, thread, coaching.result]);
 
   return <DockFrame {...{ open, overlay, onClose, onRestoreFocus }}>
     <DockHeading {...{ ticker, pinned, overlay, onClose, onTogglePin }} />
+    <div className="dock-coaching-bar" data-agent-hidden="">
+      <Button type="button" disabled={coaching.pending} onClick={() => coaching.run({ kind: "debrief" })}>{coaching.pending ? "Checking…" : "EOD Debrief"}</Button>
+    </div>
     <div className="dock-conversation" ref={scroll} role="log" aria-label="Conversation" data-agent-hidden="">
-      {!thread.length && <DockEmpty connected={connected} pending={isPending} unavailable={isError || data?.credential === "unavailable"} onOpenSettings={overlay ? onClose : undefined} />}
+      <AgentCoachingCard result={coaching.result} pending={coaching.pending} error={coaching.error} onDismiss={coaching.clear} />
+      {!thread.length && !coaching.result && <DockEmpty connected={connected} pending={isPending} unavailable={isError || data?.credential === "unavailable"} onOpenSettings={overlay ? onClose : undefined} />}
       <ol>{thread.map(({ id, question, reply }) => <li key={id}>
         <p className="dock-message dock-question"><span className="sr-only">You: </span>{question}</p>
         {reply ? <p className="dock-message agent-answer"><span className="sr-only">Orbit Agent: </span>{reply.content}</p> : <p className="dock-pending">Thinking…</p>}
       </li>)}</ol>
     </div>
-    <form className="dock-composer" data-agent-hidden="" onSubmit={(event) => {
-      event.preventDefault();
-      if (event.nativeEvent.isTrusted && connected) send(data.settings.connection);
-    }}>
-      <label htmlFor="agent-message" className="sr-only">Message the agent</label>
-      <Textarea ref={input} id="agent-message" value={message} onValueChange={setMessage} maxLength={4000}
-        placeholder={ticker ? `Ask about ${ticker}…` : "Ask about a market idea…"} />
-      <div className="dock-composer-actions">
-        {ticker && <Button type="button" disabled={message.trimEnd().length + ticker.length + 1 > 4000}
-          onClick={() => { setMessage(`${message.trimEnd()}${message.trim() ? " " : ""}${ticker}`); input.current?.focus(); }}>Insert {ticker}</Button>}
-        <Button type="submit" disabled={!connected || sending || !message.trim()}>{sending ? "Sending…" : "Send"}</Button>
-      </div>
-    </form>
+    <DockComposer {...{ ticker, connected, sending, message, setMessage, input }} onSubmit={() => { if (data) send(data.settings.connection); }} />
     <DockPrivacy expanded={privacy} onToggle={() => setPrivacy(!privacy)} provider={provider} positions={!!data?.settings.share_positions} />
   </DockFrame>;
 }

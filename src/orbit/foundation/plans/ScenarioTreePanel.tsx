@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { markSubmitAuthorized } from "@/lib/latencyMarks";
+import { useAgentCoachingTrigger } from "../agent/useAgentCoaching";
 import { RiskAddingButton } from "../safety";
 import { planError, plansApi, type Plan } from "./api";
 import { usePlanSubmission } from "./usePlanSubmission";
@@ -56,6 +57,7 @@ function ScenarioTreeCard({
   tree: ScenarioTreeRecord; plansById: Map<string, Plan>; onDelete: () => void;
 }) {
   const [watching, setWatching] = useState(false);
+  const openCoaching = useAgentCoachingTrigger();
   const { live, error, refresh } = useScenarioTreeWatch(tree.id, watching);
   const fallbackNodes = tree.nodes.map((n) => ({
     node_id: n.id, parent_node_id: n.parent_node_id, plan_id: n.plan_id,
@@ -70,6 +72,9 @@ function ScenarioTreeCard({
         <Button type="button" onClick={() => setWatching((v) => !v)}>
           {watching ? "Stop watching tree" : "Watch scenario live"}
         </Button>
+        {openCoaching && (
+          <Button type="button" onClick={() => openCoaching({ kind: "critique", scenarioTreeId: tree.id })}>Devil's Advocate</Button>
+        )}
         <Button type="button" onClick={refresh}>Refresh</Button>
         <Button type="button" onClick={onDelete}>Delete</Button>
       </div>

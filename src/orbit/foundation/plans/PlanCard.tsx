@@ -4,24 +4,15 @@ import { playbookNames } from "../ideas/api";
 import { blockNames, planError, plansApi, type Plan } from "./api";
 import { OrderStatus } from "./OrderStatus";
 import { WatchPrice } from "./WatchPrice";
+import { useAgentCoachingTrigger } from "../agent/useAgentCoaching";
 import { RiskAddingButton } from "../safety";
 import { Sizing } from "./Sizing";
 import { usePlanSubmission } from "./usePlanSubmission";
 
-export function PlanCard({ plan, edit }: { plan: Plan; edit: () => void }) {
-  const { liveState, setLiveState, preview, submit, watch } = usePlanSubmission(plan);
+function PlanSummaryLines({ plan }: { plan: Plan }) {
   const { draft } = plan;
-  const orderState = liveState ?? plan.order_state;
-  const hasSubmitted = !!orderState && orderState.status !== "not_submitted";
-  const actionLabel = draft.instrument === "option_spread"
-    ? "Place vertical spread"
-    : draft.instrument === "option"
-      ? "Place long option"
-      : draft.trigger ? "Arm breakout" : "Place stock plan";
-  const holdRevision = `${plan.id}:${plan.revision}:${preview.data?.checked_at ?? ""}:${preview.data?.quote.received_at ?? ""}`;
   const kindLabel = draft.instrument === "option_spread" ? "Vertical Spread" : draft.instrument === "option" ? "Option" : "Stock";
-
-  return <article className="foundation-card plan-card" data-agent-hidden="">
+  return <>
     <h3>{draft.horizon === "intraday" ? "Intraday" : "Swing"} · {kindLabel} · contract {draft.conid}</h3>
     <p>Revision {plan.revision} · {draft.playbook ? playbookNames[draft.playbook] : "No playbook"}</p>
     <p>Budget ${draft.risk_budget} · limit ${draft.entry}{draft.trigger && ` · trigger $${draft.trigger}`}</p>
@@ -29,26 +20,37 @@ export function PlanCard({ plan, edit }: { plan: Plan; edit: () => void }) {
       : draft.instrument === "option_spread" && draft.spread
         ? <p>{draft.spread.underlying_symbol} {draft.spread.expiry} ${draft.spread.long_strike}/${draft.spread.short_strike} {draft.spread.spread_type === "bull_call" ? "Bull Call" : "Bear Put"} · Defined-risk BAG debit spread.</p>
         : <p>Full premium at risk. Manual exit only; no bracket, automatic stop, or automatic target.</p>}
+  </>;
+}
+
+export function PlanCard({ plan, edit }: { plan: Plan; edit: () => void }) {
+  const { liveState, setLiveState, preview, submit, watch } = usePlanSubmission(plan);
+  const openCoaching = useAgentCoachingTrigger();
+  const { draft } = plan;
+  const orderState = liveState ?? plan.order_state;
+  const hasSubmitted = !!orderState && orderState.status !== "not_submitted";
+  const actionLabel = draft.instrument === "option_spread"
+    ? "Place vertical spread"
+    : draft.instrument === "option" ? "Place long option" : draft.trigger ? "Arm breakout" : "Place stock plan";
+  const holdRevision = `${plan.id}:${plan.revision}:${preview.data?.checked_at ?? ""}:${preview.data?.quote.received_at ?? ""}`;
+
+  return <article className="foundation-card plan-card" data-agent-hidden="">
+    <PlanSummaryLines plan={plan} />
     <div className="plan-actions">
       <Button disabled={hasSubmitted} onClick={edit}>Edit plan</Button>
       <Button disabled={watch.isPending || hasSubmitted} onClick={() => watch.mutate()}>{draft.watching ? "Stop watching" : "Watch it"}</Button>
       <Button disabled={preview.isPending || hasSubmitted} onClick={() => preview.mutate()}>Check preflight</Button>
+      {openCoaching && (
+        <Button type="button" onClick={() => openCoaching({ kind: "critique", planId: plan.id })}>Devil's Advocate</Button>
+      )}
     </div>
     {watch.error && <p role="alert">{planError(watch.error)}</p>}
     {draft.watching && !hasSubmitted && (
-      <WatchPrice
-        plan={plan}
-        preview={preview.data}
-        holdRevision={holdRevision}
-        armPending={submit.isPending}
-        onArm={() => submit.mutate()}
-      />
+      <WatchPrice plan={plan} preview={preview.data} holdRevision={holdRevision} armPending={submit.isPending} onArm={() => submit.mutate()} />
     )}
     {preview.error && <p role="alert">{planError(preview.error)}</p>}
     {preview.data && !hasSubmitted && <PreflightConsole plan={plan} preview={preview} submit={submit} actionLabel={actionLabel} holdRevision={holdRevision} />}
-    {!preview.data && !hasSubmitted && (
-      <div className="plan-actions"><Button disabled>Check preflight before placing</Button></div>
-    )}
+    {!preview.data && !hasSubmitted && <div className="plan-actions"><Button disabled>Check preflight before placing</Button></div>}
     {orderState && <OrderStatus plan={plan} state={orderState} onUpdate={setLiveState} />}
   </article>;
 }

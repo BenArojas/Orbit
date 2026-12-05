@@ -30,3 +30,54 @@ export type ThesisProposal = {
     contract: string | null; reason: string | null }[];
 };
 export type SavedThesis = { items: Plan[] };
+
+export type CoachingCheck = {
+  severity: "info" | "warn" | "risk";
+  category: "history" | "earnings" | "concentration" | "discipline" | "slippage" | "unmatched" | "overnight";
+  title: string;
+  detail: string;
+};
+
+export type CritiqueRequest = {
+  plan_id?: string;
+  scenario_tree_id?: string;
+  connection?: ProviderSelection;
+};
+
+export type CritiqueResponse = {
+  status: "answered" | "local_only" | "unavailable";
+  target_label: string;
+  content: string;
+  checks: CoachingCheck[];
+  shared_positions: boolean;
+  used_memory: boolean;
+};
+
+export type DebriefRequest = {
+  date?: string;
+  include_ai?: boolean;
+  connection?: ProviderSelection;
+};
+
+export type DebriefMetrics = {
+  session_date: string;
+  closed_trades: number;
+  open_trades: number;
+  net_realized_usd: string;
+  average_r: string | null;
+  avg_slippage_cents: string | null;
+  followed_plan_count: number;
+  deviated_count: number;
+  unmatched_count: number;
+  overnight_open_plans: number;
+  overnight_holdings_shared: number | null;
+};
+
+export type DebriefResponse = {
+  status: "answered" | "local_only" | "unavailable";
+  metrics: DebriefMetrics;
+  content: string;
+  checks: CoachingCheck[];
+  shared_positions: boolean;
+  used_memory: boolean;
+};
