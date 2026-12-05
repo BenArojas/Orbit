@@ -7,6 +7,13 @@ export interface SetupResult {
   matches: SetupEvaluation[];
 }
 
+export interface NearMissResult {
+  candidate: Candidate;
+  evaluation: SetupEvaluation;
+  proximityPct: number | null;
+  missingSummary: string;
+}
+
 export interface SetupMetric {
   label: string;
   value: string;

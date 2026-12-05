@@ -118,7 +118,7 @@ def compare(stock, benchmark):
             "description": "Historical comparison, not a prediction"}
 
 
-def playbook_evidence(daily, weekly, indicators, *, posture, rating=None, ath_verified=False, params=None, intraday=(), spread=None):
+def playbook_evidence(daily, weekly, indicators, *, posture, rating=None, ath_verified=False, params=None, intraday=(), spread=None, catalyst=None):
     params = params or DEFAULT_PLAYBOOKS
     price = daily[-1]["c"] if daily else None
     prior = daily[-2] if len(daily) > 1 else None
@@ -180,16 +180,20 @@ def playbook_evidence(daily, weekly, indicators, *, posture, rating=None, ath_ve
                       test("retest_distance_percent", abs(price / level - 1) * 100 if level and price else None, p["near"], lambda x: x <= p["near"]),
                       rule("daily_close_holds_old_ath", price, level, price > level if price and level else None)]
         else:
+            from services.catalyst_service import evaluate_orb_catalyst
             opening = [b for b in intraday if 570 <= datetime.fromtimestamp(b["t"]/1000, timezone.utc).astimezone(ET).hour * 60 + datetime.fromtimestamp(b["t"]/1000, timezone.utc).astimezone(ET).minute < 570 + p["minutes"]]
             range_ready = len(opening) == p["minutes"] // 5
             opening_high = max((b["h"] for b in opening), default=None) if range_ready else None
             current = intraday[-1]["c"] if intraday else None
             vwap = value("session_vwap")
-            rules += [rule("news_or_earnings_gap", None, True, None),
+            gap_pct = ((opening[0]["o"] - price) / price * 100.0) if (opening and price) else None
+            orb_pass, orb_detail = evaluate_orb_catalyst(catalyst, gap_pct=gap_pct)
+            rules += [rule("news_or_earnings_gap", orb_detail if orb_pass is not None else None, True, orb_pass),
                       rule("opening_high_set", opening_high, p["minutes"], True if range_ready else None),
                       rule("close_above_opening_high", current, opening_high, current > opening_high if current and opening_high else None),
                       rule("above_session_vwap", current, vwap, current > vwap if current and vwap else None),
                       test("spread_cents", spread * 100 if spread is not None else None, p["spread"], lambda x: 0 <= x <= p["spread"])]
+        from domain.setup_proximity import enrich_playbook_proximity
         result = False if any(r["pass"] is False for r in rules) else None if any(r["pass"] is None for r in rules) else True
-        out.append({"id": key, "parameters": p, "match": result, "rules": rules})
+        out.append(enrich_playbook_proximity({"id": key, "parameters": p, "match": result, "rules": rules}))
     return out

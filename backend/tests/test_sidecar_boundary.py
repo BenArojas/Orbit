@@ -89,6 +89,12 @@ POST /data/options/copilot/propose
 POST /engine/scenarios
 POST /engine/scenarios/{tree_id}/branches
 DELETE /engine/scenarios/{tree_id}
+POST /scanner/run
+POST /engine/catalysts/batch
+POST /engine/playbooks/presets
+PUT /engine/playbooks/presets/{preset_id}
+POST /engine/playbooks/presets/{preset_id}/activate
+DELETE /engine/playbooks/presets/{preset_id}
 POST /broker/connect
 POST /broker/disconnect"""
 

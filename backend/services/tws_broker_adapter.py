@@ -59,6 +59,8 @@ from services.tws_quote_pool import TwsQuotePool
 from services.tws_account_cache import TwsAccountCache
 from services.tws_request_coalescer import TwsRequestCoalescer
 from services.plan_ledger_cache import PlanLedgerCache
+from services.tws_market_scanner import TwsMarketScanner
+from services.tws_catalysts import TwsCatalysts
 
 log = logging.getLogger(__name__)
 
@@ -100,6 +102,8 @@ class TwsBrokerAdapter:
         self._streams = TwsStreamHub(self)
         self._reads = TwsMarketReads(self)
         self._engine_orders = TwsEngineOrders(self)
+        self._market_scanner = TwsMarketScanner(self)
+        self._catalysts = TwsCatalysts(self)
 
     def _make_recon_changed_handler(self):
         def _on_recon_changed(*_args: object) -> None:
@@ -152,6 +156,7 @@ class TwsBrokerAdapter:
             self._option_params_cache.clear()
             self._history_cache.clear()
             self._quote_pool.reset()
+            self._market_scanner.cancel_all()
             self._account_cache.stop()
             self._coalescer.reset()
             self._ledger_cache.invalidate()
@@ -244,6 +249,7 @@ class TwsBrokerAdapter:
         self._account_cache.stop()
         self._quote_pool.reset()
         self._coalescer.reset()
+        self._market_scanner.cancel_all()
         self._ledger_cache.invalidate()
         if self._ib.isConnected():
             self._ib.disconnect()

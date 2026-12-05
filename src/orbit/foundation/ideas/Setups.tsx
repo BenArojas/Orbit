@@ -2,9 +2,10 @@ import { useId, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
 import type { IdeasMarket } from "./useIdeasMarket";
-import type { SetupEvaluation, SetupResult } from "@/types/ideaSetup";
+import type { NearMissResult, SetupEvaluation, SetupResult } from "@/types/ideaSetup";
+import { CatalystBadge } from "../components/CatalystBadge";
 import { analysisKey, errorText, ideasApi, playbookNames, valueText, type Analysis, type Candidate, type CandidatePool, type PlaybookId } from "./api";
-import { setupCoverage, setupEvidence, setupPlaybookOrder, setupResults } from "./setupResults";
+import { nearMissResults, setupCoverage, setupEvidence, setupPlaybookOrder, setupResults } from "./setupResults";
 import { createConcurrencyLimiter } from "./requestQueue";
 
 const batchSize = 10;
@@ -71,11 +72,13 @@ function useSetupScan(pool: CandidatePool, limit: number, market: IdeasMarket) {
     const query = queries[index];
     return { candidate, query, coverage: setupCoverage(query.data, active) };
   });
-  const rows = setupResults(candidates, queries.map((query) => query.data), active);
+  const analyses = queries.map((query) => query.data);
+  const rows = setupResults(candidates, analyses, active);
+  const nearMisses = nearMissResults(candidates, analyses, active);
   const missing = scanned.filter(({ query, coverage }) => coverage === "unavailable" && (!!query.data || query.isError));
   const incomplete = scanned.filter(({ query, coverage }) => coverage === "incomplete"
     || (coverage !== "unavailable" && query.data?.playbooks.some((playbook) => active.includes(playbook.id) && playbook.match === null)));
-  return { active, connected, enabled, incomplete, missing, off, posture, queries, rows, scanned, settings };
+  return { active, connected, enabled, incomplete, missing, nearMisses, off, posture, queries, rows, scanned, settings };
 }
 
 function scanMessage(scan: ReturnType<typeof useSetupScan>, connection: IdeasMarket["connection"], size: number, checked: number) {
@@ -117,6 +120,10 @@ export function Setups({ pool, open, market }: { pool: CandidatePool; open: Open
       <div className="setup-heading" aria-hidden="true"><span>Ticker</span><span>Matched playbook and reason</span><span>Actions</span></div>
       {scan.rows.map((row) => <SetupRow key={row.candidate.conid} row={row} open={open} />)}
     </div>}
+    {!!scan.nearMisses.length && <div className="setup-results near-miss-results" aria-label="Almost Ready (1 rule away)">
+      <h3>Almost Ready (1 rule away)</h3>
+      {scan.nearMisses.map((item) => <NearMissRow key={item.candidate.conid} item={item} open={open} />)}
+    </div>}
     {scan.enabled && <ScanDetails scan={scan} open={open} />}
     {scan.enabled && unscanned > 0 && <div className="setup-scan-message"><Button onClick={() => setLimit(limit + batchSize)}>Evaluate next {Math.min(batchSize, unscanned)} names</Button></div>}
   </section>;
@@ -129,7 +136,7 @@ function SetupRow({ row, open }: { row: SetupResult; open: OpenCandidate }) {
   const evidence = setupEvidence(first);
   return <article className="setup-row" aria-label={candidate.symbol}>
     <button className="setup-ticker" type="button" aria-label={`Open ${candidate.symbol} chart`} onClick={() => open(candidate)}>{candidate.symbol} <span aria-hidden="true">↗</span></button>
-    <div className="setup-reason"><strong>{playbookNames[first.id]}</strong><span>{evidence.reason}</span></div>
+    <div className="setup-reason"><strong>{playbookNames[first.id]}</strong><span>{evidence.reason}</span><CatalystBadge conid={candidate.conid} symbol={candidate.symbol} compact /></div>
     <div className="setup-actions">
       <button type="button" aria-label={`Compare ${candidate.symbol}`} onClick={() => open(candidate, true)}>Compare</button>
       <button type="button" className={more.length ? "setup-more" : undefined} aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>
@@ -148,6 +155,21 @@ function SetupRow({ row, open }: { row: SetupResult; open: OpenCandidate }) {
         </div>}
         <details><summary>Rule checks</summary>{[first, ...more].map((match) => <RuleChecks key={match.id} evaluation={match} />)}</details>
       </div></div>
+    </div>
+  </article>;
+}
+
+function NearMissRow({ item, open }: { item: NearMissResult; open: OpenCandidate }) {
+  return <article className="setup-row" aria-label={`${item.candidate.symbol} almost ready`}>
+    <button className="setup-ticker" type="button" aria-label={`Open ${item.candidate.symbol} chart`} onClick={() => open(item.candidate)}>{item.candidate.symbol} <span aria-hidden="true">↗</span></button>
+    <div className="setup-reason">
+      <strong>{playbookNames[item.evaluation.id]}{item.proximityPct !== null ? ` · ${item.proximityPct.toFixed(1)}% away` : ""}</strong>
+      <span>{item.missingSummary}</span>
+      <CatalystBadge conid={item.candidate.conid} symbol={item.candidate.symbol} compact />
+    </div>
+    <div className="setup-actions">
+      <button type="button" onClick={() => open(item.candidate, true)}>Compare</button>
+      <button type="button" onClick={() => open(item.candidate)}>Chart</button>
     </div>
   </article>;
 }

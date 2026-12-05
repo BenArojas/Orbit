@@ -202,6 +202,7 @@ class TriggerRuleResponse(BaseModel):
     conditions: list[TriggerConditionPayload]
     created_at: str
     updated_at: str
+    evaluation_mode: Literal["stream", "polling"] = "polling"
 
 
 class TriggerConditionValue(BaseModel):

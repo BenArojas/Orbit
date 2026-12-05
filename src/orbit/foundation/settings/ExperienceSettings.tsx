@@ -53,6 +53,12 @@ const PRO_FEATURES: readonly FeatureToggleSpec[] = [
     description: "Include premarket and after-hours bars on intraday charts. Orders always remain regular-hours only.",
     whenToUse: "Turn on to inspect overnight gaps and premarket highs/lows before the 9:30 AM ET open.",
   },
+  {
+    key: "showPortfolioRiskMatrix",
+    title: "Detailed correlation matrix & beta table",
+    description: "Show the full 60-day pairwise correlation matrix alongside the plain-English portfolio heat summary.",
+    whenToUse: "Turn on when managing 4+ concurrent swing positions and auditing overlapping risk.",
+  },
 ];
 
 export function ExperienceSettings() {
@@ -68,6 +74,7 @@ export function ExperienceSettings() {
       enablePyramidAdds: enableAll,
       showRawGreeks: enableAll,
       showExtendedHours: enableAll,
+      showPortfolioRiskMatrix: enableAll,
     });
   };
 

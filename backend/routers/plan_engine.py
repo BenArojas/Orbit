@@ -13,7 +13,8 @@ from deps import get_db, get_tws_adapter, get_product_data, get_rs_leaders, get_
 from models.chart_timeframe import ChartTimeframe
 from models.plan_engine import (
     AdoptHoldingRequest, BatchAnalysisRequest, ForkChoiceRequest, GuardSettings, PartialTrimRequest,
-    PlanCancelRequest, PlanDraft, PlanRevision, PlanSelection, PlanSubmission, PlaybookSettings,
+    PlanCancelRequest, PlanDraft, PlanRevision, PlanSelection, PlanSubmission, PlaybookPresetCreate,
+    PlaybookPresetResponse, PlaybookPresetUpdate, PlaybookSettings,
     ProtectHoldingRequest, RiskProposal, RiskAcceptance, TightenStopRequest, TrailingStopRequest,
     WidenPreviewRequest, WidenStopRequest, WorkingOrderCancelRequest,
 )
@@ -291,7 +292,56 @@ async def save_playbooks(settings: PlaybookSettings, service=Depends(engine)):
     return settings
 
 
-async def _evaluate_analysis(conid: int, data, rs, assessment, db, settings, posture, now):
+@router.get("/playbooks/presets", response_model=list[PlaybookPresetResponse])
+async def list_playbook_presets(db=Depends(get_db)):
+    return await db.list_playbook_presets()
+
+
+@router.post("/playbooks/presets", response_model=PlaybookPresetResponse, status_code=201)
+async def create_playbook_preset(body: PlaybookPresetCreate, db=Depends(get_db)):
+    try:
+        return await db.create_playbook_preset(
+            name=body.name,
+            description=body.description,
+            settings=body.settings.model_dump(),
+        )
+    except ValueError as exc:
+        raise HTTPException(409, detail={"message": str(exc)}) from None
+
+
+@router.put("/playbooks/presets/{preset_id}", response_model=PlaybookPresetResponse)
+async def update_playbook_preset(preset_id: str, body: PlaybookPresetUpdate, db=Depends(get_db)):
+    try:
+        updated = await db.update_playbook_preset(
+            preset_id,
+            name=body.name,
+            description=body.description,
+            settings=body.settings.model_dump() if body.settings is not None else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(409, detail={"message": str(exc)}) from None
+    if updated is None:
+        raise HTTPException(404, detail={"message": "Playbook preset not found"})
+    return updated
+
+
+@router.post("/playbooks/presets/{preset_id}/activate", response_model=PlaybookSettings)
+async def activate_playbook_preset(preset_id: str, db=Depends(get_db)):
+    preset = await db.get_playbook_preset(preset_id)
+    if preset is None:
+        raise HTTPException(404, detail={"message": "Playbook preset not found"})
+    settings = PlaybookSettings.model_validate(preset["settings"])
+    await db.set_setting("orbit.engine.playbooks", settings.model_dump_json())
+    return settings
+
+
+@router.delete("/playbooks/presets/{preset_id}", status_code=204)
+async def delete_playbook_preset(preset_id: str, db=Depends(get_db)):
+    if not await db.delete_playbook_preset(preset_id):
+        raise HTTPException(404, detail={"message": "Playbook preset not found"})
+
+
+async def _evaluate_analysis(conid: int, data, rs, assessment, db, settings, posture, now, catalyst_svc=None):
     daily_history, weekly_history, intraday_history = await asyncio.gather(
         history_or_empty(data, conid, "3y", "1d", include_earliest=True),
         history_or_empty(data, conid, "3y", "1w", include_earliest=False),
@@ -305,6 +355,12 @@ async def _evaluate_analysis(conid: int, data, rs, assessment, db, settings, pos
     except (IBKRError, RuntimeError, TimeoutError):
         quote = None
     spread = quote.ask - quote.bid if quote and quote.entry_data_eligible and quote.ask is not None and quote.bid is not None else None
+    catalyst = None
+    if catalyst_svc is not None:
+        try:
+            catalyst = await catalyst_svc.get_catalyst(conid)
+        except Exception:
+            catalyst = None
     snapshot = rs.get_snapshot()
     rating = next((item.published_percentile for item in snapshot.items if item.conid == conid), None) if snapshot.status == "available" else None
     return {"conid": conid, "source": "tws", "completed_bars_only": True, "indicators": indicators,
@@ -312,28 +368,31 @@ async def _evaluate_analysis(conid: int, data, rs, assessment, db, settings, pos
                          "ath": daily_history.get("coverage", {}).get("ath_status", "unknown")},
             "playbooks": playbook_evidence(daily, weekly, indicators, posture=posture.posture, rating=rating,
                                            ath_verified=daily_history.get("coverage", {}).get("ath_status") == "verified",
-                                           params=settings.model_dump(), intraday=intraday, spread=spread)}
+                                           params=settings.model_dump(), intraday=intraday, spread=spread,
+                                           catalyst=catalyst)}
 
 
 @router.get("/analysis/{conid}")
-async def analysis(conid: int, data=Depends(get_product_data), rs=Depends(get_rs_leaders),
+async def analysis(conid: int, request: Request, data=Depends(get_product_data), rs=Depends(get_rs_leaders),
                    assessment=Depends(get_market_assessment), db=Depends(get_db)):
     now = datetime.now(timezone.utc)
     raw, posture = await asyncio.gather(db.get_setting("orbit.engine.playbooks"), assessment.get_assessment())
     settings = PlaybookSettings.model_validate_json(raw) if raw else PlaybookSettings()
-    return await _evaluate_analysis(conid, data, rs, assessment, db, settings, posture, now)
+    catalyst_svc = getattr(request.app.state, "catalysts", None)
+    return await _evaluate_analysis(conid, data, rs, assessment, db, settings, posture, now, catalyst_svc=catalyst_svc)
 
 
 @router.post("/analysis/batch")
-async def analysis_batch(request: BatchAnalysisRequest, data=Depends(get_product_data),
+async def analysis_batch(request_body: BatchAnalysisRequest, request: Request, data=Depends(get_product_data),
                          rs=Depends(get_rs_leaders), assessment=Depends(get_market_assessment),
                          db=Depends(get_db)):
     now = datetime.now(timezone.utc)
     raw, posture = await asyncio.gather(db.get_setting("orbit.engine.playbooks"), assessment.get_assessment())
     settings = PlaybookSettings.model_validate_json(raw) if raw else PlaybookSettings()
-    unique = list(dict.fromkeys(request.conids))
+    catalyst_svc = getattr(request.app.state, "catalysts", None)
+    unique = list(dict.fromkeys(request_body.conids))
     results = await asyncio.gather(
-        *(_evaluate_analysis(cid, data, rs, assessment, db, settings, posture, now) for cid in unique),
+        *(_evaluate_analysis(cid, data, rs, assessment, db, settings, posture, now, catalyst_svc=catalyst_svc) for cid in unique),
         return_exceptions=True,
     )
     items: dict[str, dict] = {}

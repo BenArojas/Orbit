@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button } from "@ui-sdk/react/button";
+import { CatalystBadge } from "../components/CatalystBadge";
 import { RiskReducingButton } from "../safety";
 import { fmtMoney, fmtSignedMoney, liveError, type LiveEvent, type LiveOrbitTrade } from "./api";
 import { StopRail } from "./StopRail";
@@ -19,6 +20,7 @@ function TradeCardHeader({ trade, isOption }: { trade: LiveOrbitTrade; isOption:
         <span className="foundation-badge">{trade.horizon === "intraday" ? "Intraday" : "Swing"}</span>
         {isOption && <span className="live-opt-badge">Option</span>}
         {trade.time_exit && <span className="foundation-badge live-mono">Auto-exit {trade.time_exit}</span>}
+        <CatalystBadge conid={trade.conid} symbol={trade.symbol} compact />
       </div>
       <h2 style={{ marginTop: 8, marginBottom: 4 }}>
         {trade.symbol}{isOption ? ` · ${trade.right ?? ""} ${trade.strike ?? ""} · exp ${trade.expiry ?? "—"}` : ""} · rev {trade.revision}

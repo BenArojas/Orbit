@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
 import { analysisKey, errorText, ideasApi, playbookNames, type Playbooks as Settings, type PlaybookId, type Posture } from "./api";
+import { PlaybookPresetsBar } from "./PlaybookPresetsBar";
 
 const fields: Record<PlaybookId, [string, string, number, number, number][]> = {
   lpb: [["rs", "Minimum published RS percentile", 1, 99, 1], ["zone", "Distance from 8/9-week EMA band (%)", .01, 20, .01]],
@@ -26,12 +27,13 @@ function Editor({ saved }: { saved: Settings }) {
   return <form onSubmit={(event) => { event.preventDefault(); save.mutate(); }} data-agent-hidden>
     <div className="ideas-row"><h2>Your playbooks</h2><Button type="submit" disabled={save.isPending}>{save.isPending ? "Saving…" : "Save playbooks"}</Button></div>
     <p>The engine checks completed bars. Unknown data never counts as a pass. ATR stop references belong to the later Plans phase.</p>
+    <PlaybookPresetsBar currentDraft={draft} onApplied={(next) => { setDraft(next); setMessage("Preset applied."); }} />
     <div className="playbook-grid">{(Object.keys(playbookNames) as PlaybookId[]).map((id) => <fieldset className="foundation-card" key={id}>
       <legend>{playbookNames[id]}</legend>
       <div className="posture-options">{(["healthy", "selective", "defensive"] as Posture[]).map((posture) => <label key={posture}>
         <input type="checkbox" disabled={save.isPending} aria-label={`${playbookNames[id]} in ${posture}`} checked={draft[id].postures.includes(posture)} onChange={(e) => change(id, "postures", e.target.checked ? [...draft[id].postures, posture] : draft[id].postures.filter((p) => p !== posture))} />{posture}</label>)}</div>
       {fields[id].map(([key, label, min, max, step]) => <label key={key}>{label}<input type="number" disabled={save.isPending} aria-label={`${playbookNames[id]}: ${label}`} value={Number.isNaN(draft[id][key]) ? "" : draft[id][key] as number} min={min} max={max} step={step} required onChange={(e) => change(id, key, e.target.valueAsNumber)} /></label>)}
-      {id === "orb" && <p>News/earnings confirmation is unavailable. This playbook cannot fully qualify yet.</p>}
+      {id === "orb" && <p>Uses IBKR WSH/news, daily-cached earnings calendar, or verified &gt;=2% opening gaps for catalyst confirmation.</p>}
       {id === "ath" && <p>Requires verified all-time history. A window high is insufficient.</p>}
     </fieldset>)}</div>
     {save.error && <p role="alert">{errorText(save.error)}</p>}<p role="status">{message}</p>

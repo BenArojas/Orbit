@@ -6,6 +6,7 @@ import { useLiveSnapshot } from "../live/useLiveSnapshot";
 import { OrbitTradeCard } from "../live/OrbitTradeCard";
 import { CatchUpCard } from "../live/CatchUpCard";
 import { HoldingsPanel } from "../live/HoldingsPanel";
+import { PortfolioRiskCard } from "../live/PortfolioRiskCard";
 import { useLiveActions } from "../live/useLiveActions";
 import { useLiveShortcuts, type WidenState } from "../live/useLiveShortcuts";
 import { useCatchUpVisibility } from "../live/useCatchUpVisibility";
@@ -59,6 +60,7 @@ function LiveTrades({ snapshot, widenState, setWidenState }: {
         />
       ))
     )}
+    <PortfolioRiskCard enabled={snapshot.connected} />
     <HoldingsPanel snapshot={snapshot} />
   </>;
 }

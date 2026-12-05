@@ -94,3 +94,12 @@ async def get_sector_rotation(
 ):
     """1-month offensive vs defensive sector performance (Rotation gauge)."""
     return await _guarded(request, service.get_sector_rotation(), "sectors/rotation")
+
+
+@router.get("/rotation-strip")
+async def get_sector_rotation_strip(
+    request: Request,
+    service: SectorService = Depends(get_sectors),
+):
+    """11-sector rotation strip: 1W, 1M, 3M, and Intraday RS vs SPY."""
+    return await _guarded(request, service.get_sector_rotation_strip(), "sectors/rotation-strip")

@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
 import { Button } from "@ui-sdk/react/button";
@@ -10,6 +11,7 @@ import { MarketStrip } from "../ideas/MarketStrip";
 import { StockWatchlistControl } from "../ideas/StockWatchlistControl";
 import { StockWorkspaceHeader, type StockView } from "../ideas/StockWorkspaceHeader";
 import { Setups } from "../ideas/Setups";
+import { LiveScanner } from "../ideas/LiveScanner";
 import { CandidateLists } from "../ideas/CandidateLists";
 import { Alerts } from "../ideas/Alerts";
 import { Playbooks } from "../ideas/Playbooks";
@@ -21,12 +23,21 @@ import "../ideas/ideas.css";
 const IdeasChart = lazy(() => import("../ideas/IdeasChart"));
 const Compare = lazy(() => import("../ideas/Compare"));
 const useNotes = create<{ notes: string; setNotes: (notes: string) => void }>((set) => ({ notes: "", setNotes: (notes) => set({ notes }) }));
-const tabs = ["Setups", "Leaders", "Watchlists", "Alerts", "Thesis", "Playbooks"] as const;
+const tabs = ["Setups", "Scanner", "Leaders", "Watchlists", "Alerts", "Thesis", "Playbooks"] as const;
+type IdeasTab = typeof tabs[number];
 
 export default function Ideas() {
   const { notes, setNotes } = useNotes();
-  const [tab, setTab] = useState<typeof tabs[number]>("Setups");
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState<IdeasTab>("Setups");
   const [selected, setSelected] = useState<Candidate | null>(null);
+  useEffect(() => {
+    const requested = searchParams.get("tab");
+    if (requested && (tabs as readonly string[]).includes(requested)) {
+      setTab(requested as IdeasTab);
+      setSelected(null);
+    }
+  }, [searchParams]);
   useAgentWorkspaceTicker(selected?.symbol ?? null);
   const [mode, setMode] = useState<StockView>("chart");
   const showMarket = !selected && tab !== "Thesis" && tab !== "Watchlists" && tab !== "Alerts";
@@ -44,6 +55,7 @@ export default function Ideas() {
       : <><nav className="ideas-tabs" aria-label="Ideas views">{tabs.map((name) => <Button key={name} aria-current={tab === name ? "page" : undefined} onClick={() => setTab(name)}>{name}</Button>)}</nav>
       {(["Setups", "Leaders", "Watchlists"] as string[]).includes(tab) && !pool.data && <p role="status">{pool.error ? errorText(pool.error) : market.sidecarStatus === "error" ? "Orbit’s data service is unavailable." : "Loading candidate pool…"} {pool.error && <Button onClick={() => void pool.refetch()}>Retry candidate pool</Button>}</p>}
       {tab === "Setups" && pool.data && <Setups pool={pool.data} open={open} market={market} />}
+      {tab === "Scanner" && <LiveScanner open={open} connected={market.connection === "connected"} />}
       {tab === "Leaders" && pool.data && <Leaders pool={pool.data} open={open} onOpenWatchlists={() => setTab("Watchlists")} brokerConnected={market.connection === "connected"} />}
       {tab === "Watchlists" && pool.data && <CandidateLists pool={pool.data} open={open} />}
       {tab === "Alerts" && <Alerts open={open} connection={market.connection} />}{tab === "Playbooks" && <Playbooks />}

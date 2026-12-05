@@ -1,4 +1,4 @@
-import type { SetupEvaluation, SetupEvidence, SetupResult } from "@/types/ideaSetup";
+import type { NearMissResult, SetupEvaluation, SetupEvidence, SetupResult } from "@/types/ideaSetup";
 import { playbookNames, type Analysis, type Candidate, type PlaybookId } from "./api";
 
 export const setupPlaybookOrder = Object.keys(playbookNames) as PlaybookId[];
@@ -41,4 +41,37 @@ export function setupCoverage(analysis: Analysis | undefined, active: readonly P
   const hasPrices = analysis.coverage.daily > 0 || analysis.coverage.weekly > 0;
   if (!hasPrices) return "unavailable";
   return decisions.every((match) => match === false) ? "evaluated" : "incomplete";
+}
+
+export function nearMissResults(
+  candidates: readonly Candidate[],
+  analyses: readonly (Analysis | undefined)[],
+  active: readonly PlaybookId[],
+): NearMissResult[] {
+  const out: NearMissResult[] = [];
+  candidates.forEach((candidate, index) => {
+    const evaluations = analyses[index]?.playbooks ?? [];
+    const hasMatch = active.some((id) => evaluations.some((e) => e.id === id && e.match === true));
+    if (hasMatch) return;
+    const misses = active.flatMap((id) =>
+      evaluations.filter((e) => {
+        if (e.id !== id || e.match !== false) return false;
+        if (typeof e.near_miss === "boolean") return e.near_miss;
+        const failed = e.rules.filter((r) => r.pass === false);
+        const unknown = e.rules.filter((r) => r.pass === null);
+        return failed.length === 1 && unknown.length === 0;
+      }),
+    );
+    if (!misses.length) return;
+    misses.sort((a, b) => (a.proximity_pct ?? 999) - (b.proximity_pct ?? 999));
+    const best = misses[0];
+    const failedRule = best.rules.find((r) => r.pass === false)?.rule ?? "rule";
+    out.push({
+      candidate,
+      evaluation: best,
+      proximityPct: best.proximity_pct ?? null,
+      missingSummary: best.missing_summary ?? `1 rule away (${failedRule}).`,
+    });
+  });
+  return out.sort((a, b) => (a.proximityPct ?? 999) - (b.proximityPct ?? 999));
 }

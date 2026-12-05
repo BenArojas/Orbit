@@ -145,6 +145,31 @@ def scenario_trees(conn: sqlite3.Connection) -> None:
     """)
 
 
+def track4_discovery_and_catalysts(conn: sqlite3.Connection) -> None:
+    execute_schema(conn, """
+        CREATE TABLE catalyst_calendar_cache (
+            conid INTEGER PRIMARY KEY,
+            symbol TEXT NOT NULL,
+            earnings_date TEXT,
+            ex_dividend_date TEXT,
+            earnings_status TEXT NOT NULL,
+            dividend_status TEXT NOT NULL,
+            source TEXT NOT NULL,
+            fetched_date TEXT NOT NULL,
+            payload_json TEXT NOT NULL
+        );
+        CREATE INDEX idx_catalyst_cache_symbol ON catalyst_calendar_cache (symbol);
+        CREATE TABLE playbook_presets (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            description TEXT NOT NULL DEFAULT '',
+            settings_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+    """)
+
+
 def _check(conn: sqlite3.Connection) -> None:
     if [row[0] for row in conn.execute("PRAGMA integrity_check")] != ["ok"]:
         raise sqlite3.DatabaseError("Migration integrity check failed")

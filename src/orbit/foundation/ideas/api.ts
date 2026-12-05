@@ -15,10 +15,26 @@ export type Playbooks = Record<PlaybookId, { postures: Posture[]; [key: string]:
 export interface Candidate { conid: number; symbol: string; name: string | null; lists: string[]; leader: boolean }
 export interface CandidatePool { items: Candidate[]; watchlists: WatchlistInfo[]; rs: RSLeadersResponse }
 export interface Rule { rule: string; value: unknown; required: unknown; pass: boolean | null; coverage: string }
+export interface PlaybookPreset {
+  id: string;
+  name: string;
+  description: string;
+  settings: Playbooks;
+  created_at: string;
+  updated_at: string;
+}
 export interface Analysis {
   conid: number; source: string; coverage: { daily: number; weekly: number; rs: string; ath: string };
   indicators: Record<string, { value: number | null; needs_bars: number; has_bars: number }>;
-  playbooks: { id: PlaybookId; match: boolean | null; rules: Rule[] }[];
+  playbooks: {
+    id: PlaybookId;
+    match: boolean | null;
+    rules: Rule[];
+    near_miss?: boolean;
+    failed_rules?: string[];
+    proximity_pct?: number | null;
+    missing_summary?: string | null;
+  }[];
 }
 export interface ChartEvidence {
   source: string; timeframe: ChartTimeframe; candles: CandleData[];
@@ -53,6 +69,13 @@ export const ideasApi = {
   analysisBatch: (conids: number[]) => sidecarRequest<BatchAnalysisResponse>("POST", "/engine/analysis/batch", { conids }),
   playbooks: () => sidecarRequest<Playbooks>("GET", "/engine/playbooks"),
   savePlaybooks: (settings: Playbooks) => sidecarRequest<Playbooks>("PUT", "/engine/playbooks", settings),
+  playbookPresets: () => sidecarRequest<PlaybookPreset[]>("GET", "/engine/playbooks/presets"),
+  createPlaybookPreset: (payload: { name: string; description: string; settings: Playbooks }) =>
+    sidecarRequest<PlaybookPreset>("POST", "/engine/playbooks/presets", payload),
+  activatePlaybookPreset: (presetId: string) =>
+    sidecarRequest<Playbooks>("POST", `/engine/playbooks/presets/${presetId}/activate`),
+  deletePlaybookPreset: (presetId: string) =>
+    sidecarRequest<void>("DELETE", `/engine/playbooks/presets/${presetId}`),
   chart: (conid: number, timeframe: ChartTimeframe, signal?: AbortSignal, includeExtended = false) =>
     sidecarRequest<ChartEvidence>(
       "GET",

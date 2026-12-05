@@ -133,9 +133,10 @@ def _execution_note(draft: PlanDraft) -> str:
     return "Preflight snapshot only. Hold 0.4 s to submit this exact revision to your paper account; all guards re-check at send time."
 
 
-def _preview_payload(plan, size, legs, reasons, quality, quote, now, draft, what_if=None, shortability=None):
+def _preview_payload(plan, size, legs, reasons, quality, quote, now, draft, what_if=None, shortability=None, warnings=None):
     return {
         "plan": plan, "sizing": size, "legs": legs, "eligible": not reasons, "blocks": reasons,
+        "warnings": list(warnings or []),
         "quote": quality, "market_data_type": quote.market_data_type, "checked_at": now.isoformat(),
         "what_if": what_if, "shortability": shortability,
         "capabilities": {
@@ -272,6 +273,7 @@ async def evaluate_plan(engine, plan_id, revision, *, register_orders: bool):
         quality = quote_quality(quote.received_at, quote.market_data_type, quote.bid, quote.ask, now=now)
         order_meta = metadata
     reasons = await _collect_blocks(engine, draft, plan, policy, ledger, size, quality, quote, account, now)
+    warnings = await _earnings_guard_check(engine, draft, policy, now, reasons)
     shortability = None
     if draft.instrument == "stock" and draft.direction == "short":
         from services.tws_shortable import read_shortable_shares
@@ -287,8 +289,49 @@ async def evaluate_plan(engine, plan_id, revision, *, register_orders: bool):
     if register_orders:
         await engine.db.register_engine_orders(plan_id, revision, legs, account_hash)
     what_if = await _whatif_for(engine.adapter, draft, order_meta, legs, register_orders)
-    payload = _preview_payload(plan, size, legs, reasons, quality, quote, now, draft, what_if=what_if, shortability=shortability)
+    payload = _preview_payload(plan, size, legs, reasons, quality, quote, now, draft, what_if=what_if, shortability=shortability, warnings=warnings)
     return plan, draft, order_meta, size, legs, reasons, account_hash, payload
+
+
+async def _earnings_guard_check(engine, draft: PlanDraft, policy, now: datetime, reasons: list[str]) -> list[str]:
+    """Check fresh earnings date for swing plans and warn or block within earnings_guard_days."""
+    if draft.horizon != "swing" or policy.earnings_guard_mode == "off":
+        return []
+    getter = getattr(engine.db, "get_cached_catalyst", None)
+    if not callable(getter):
+        return []
+    target_conid = draft.spread.underlying_conid if draft.spread else (
+        draft.option_anchor.underlying_conid if draft.option_anchor else draft.conid
+    )
+    today_et = now.astimezone(ET).date()
+    record = await getter(target_conid)
+    stale = not record or str(record.get("fetched_date") or "")[:10] != today_et.isoformat()
+    if stale and getattr(engine, "catalyst_service", None) is not None:
+        try:
+            snap = await engine.catalyst_service.get_catalyst(target_conid)
+            record = {"earnings_date": snap.earnings_date, "earnings_status": snap.earnings_status, "fetched_date": today_et.isoformat()}
+            stale = False
+        except Exception:
+            pass
+    if stale or not record or record.get("earnings_status") == "unavailable":
+        if policy.earnings_guard_mode == "block":
+            reasons.append("earnings_data_unavailable")
+            return []
+        return ["earnings_data_unavailable"]
+    earn_date = record.get("earnings_date")
+    if not earn_date:
+        return []
+    try:
+        from datetime import date as _date
+        days = (_date.fromisoformat(str(earn_date)[:10]) - today_et).days
+    except ValueError:
+        return []
+    if 0 <= days <= policy.earnings_guard_days:
+        if policy.earnings_guard_mode == "block":
+            reasons.append("earnings_window")
+            return []
+        return ["earnings_window"]
+    return []
 
 
 async def _pyramid_eligible(engine, draft: PlanDraft) -> bool:

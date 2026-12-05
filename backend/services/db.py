@@ -44,7 +44,8 @@ from typing import Any
 _ET = ZoneInfo("America/New_York")
 
 from config import SQLITE_DB_PATH
-from services.db_migrations import broker_positions, broker_records, chart_plan_drafts, history_and_contract_cache, local_watchlists, migrate_database, plan_engine, scenario_trees
+from services.db_migrations import broker_positions, broker_records, chart_plan_drafts, history_and_contract_cache, local_watchlists, migrate_database, plan_engine, scenario_trees, track4_discovery_and_catalysts
+from services.db_catalysts import DbCatalysts
 from services.plan_store import PlanStore
 from services.scenario_store import ScenarioStore
 from services.broker_position_store import BrokerPositionStore
@@ -93,6 +94,7 @@ class DatabaseService(
     DbInstruments,
     DbChartRecords,
     DbHistoryStore,
+    DbCatalysts,
 ):
     """
     Async-friendly SQLite service.
@@ -138,7 +140,7 @@ class DatabaseService(
         conn = self._connect()
         try:
             backup = migrate_database(
-                conn, self.db_path, (self._baseline_schema, local_watchlists, broker_records, plan_engine, broker_positions, chart_plan_drafts, history_and_contract_cache, scenario_trees)
+                conn, self.db_path, (self._baseline_schema, local_watchlists, broker_records, plan_engine, broker_positions, chart_plan_drafts, history_and_contract_cache, scenario_trees, track4_discovery_and_catalysts)
             )
             self.migration_backup_path = str(backup) if backup else None
             conn.execute("PRAGMA journal_mode=WAL")

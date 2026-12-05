@@ -1,12 +1,12 @@
 import { useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@ui-sdk/react/button";
-import { BookOpen, MessageSquare, Moon, Search, Sun } from "lucide-react";
+import { BookOpen, CheckSquare, MessageSquare, Moon, Search, Sun } from "lucide-react";
 import type { ThemeMode } from "@/store/settings";
 import type { useAgentDockLayout } from "./agent/useAgentDockLayout";
 import { destinations } from "./destinations";
 import { sectionForPathname } from "./guide/guideSearch";
 
-export function ShellHeader({ theme, setTheme, openPalette, agent, isLive }: { theme: ThemeMode; setTheme: (mode: ThemeMode) => void; openPalette: () => void; agent: Pick<ReturnType<typeof useAgentDockLayout>, "open" | "toggle" | "trigger">; isLive: boolean }) {
+export function ShellHeader({ theme, setTheme, openPalette, agent, isLive, routineOpen, onToggleRoutine }: { theme: ThemeMode; setTheme: (mode: ThemeMode) => void; openPalette: () => void; agent: Pick<ReturnType<typeof useAgentDockLayout>, "open" | "toggle" | "trigger">; isLive: boolean; routineOpen?: boolean; onToggleRoutine?: () => void }) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   return <header className="foundation-top">
@@ -21,6 +21,11 @@ export function ShellHeader({ theme, setTheme, openPalette, agent, isLive }: { t
         <Button aria-label="Toggle theme" title="Toggle theme (⌘⇧D)" onClick={() => setTheme(theme === "light" ? "dark" : "light")}>
           {theme === "light" ? <Moon size={16} /> : <Sun size={16} />}
         </Button>
+        {onToggleRoutine && (
+          <Button className="routine-trigger" aria-label="Today's Routine" aria-expanded={Boolean(routineOpen)} onClick={onToggleRoutine}>
+            <CheckSquare size={16} aria-hidden="true" /><span>Routine</span>
+          </Button>
+        )}
         <Button className="guide-trigger" aria-label="Open Feature Guide" title="Feature Guide (?)"
           aria-current={pathname === "/guide" ? "page" : undefined}
           onClick={() => {

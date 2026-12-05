@@ -5,6 +5,7 @@ import { chartTimeframeGroups, isIntradayTimeframe, type ChartTimeframe } from "
 import type { StrengthBenchmark, StrengthReading } from "@/types/strengthCompare";
 import { errorText, type Candidate } from "./api";
 import HistoricalCompare from "./HistoricalCompare";
+import { SectorRotationStrip } from "./SectorRotationStrip";
 import { StrengthCompareChart } from "./StrengthCompareChart";
 import { compareStrength } from "./strengthComparison";
 import type { CompareScaleMode } from "./strengthNormalization";
@@ -134,6 +135,7 @@ export default function Compare({ name, candidates, onSelect }: CompareProps) {
         <Button aria-pressed={view === "returns"} onClick={() => setView("returns")}>Returns</Button>
       </div>
     </div>
+    <SectorRotationStrip />
     {view === "strength"
       ? <StrengthResults name={name} candidates={candidates} onSelect={onSelect} timeframe={timeframe} setTimeframe={setTimeframe}
           benchmark={benchmark} setBenchmark={setBenchmark} scaleMode={scaleMode} setScaleMode={setScaleMode} />

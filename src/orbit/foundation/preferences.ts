@@ -10,6 +10,7 @@ export interface FoundationPreferencesState {
   enablePyramidAdds: boolean;
   showRawGreeks: boolean;
   showExtendedHours: boolean;
+  showPortfolioRiskMatrix: boolean;
 }
 
 export type Preferences = FoundationPreferencesState & {
@@ -25,6 +26,7 @@ const DEFAULT_PREFS: FoundationPreferencesState = {
   enablePyramidAdds: false,
   showRawGreeks: false,
   showExtendedHours: false,
+  showPortfolioRiskMatrix: false,
 };
 
 export const useFoundationPreferences = create<Preferences>()(persist(
@@ -43,6 +45,7 @@ export const useFoundationPreferences = create<Preferences>()(persist(
       enablePyramidAdds: state.enablePyramidAdds,
       showRawGreeks: state.showRawGreeks,
       showExtendedHours: state.showExtendedHours,
+      showPortfolioRiskMatrix: state.showPortfolioRiskMatrix,
     }),
   },
 ));

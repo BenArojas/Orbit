@@ -3,8 +3,10 @@ import { Button } from "@ui-sdk/react/button";
 import { Plus, X } from "lucide-react";
 import type { ChartPlanDraft, ChartPlanDraftFields, ChartPlanInstrument } from "@/types/chartPlanDraft";
 import type { ChartPlanLevelDraft } from "@/types/chartPlanOverlay";
+import { CatalystBadge } from "../components/CatalystBadge";
 import { Picker } from "../components/Picker";
 import { useFoundationPreferences } from "../preferences";
+import { PlanCorrelationWarning } from "./PlanCorrelationWarning";
 import type { ExecutionStyle, Plan } from "./api";
 import { playbookNames } from "../ideas/api";
 import { ExecutionStylePicker } from "./ExecutionStylePicker";
@@ -171,7 +173,12 @@ export function ChartPlanDraftEditor({ instrument, initialDraft, existingPlan, c
   }
 
   return <form className="chart-draft-editor" aria-label="Draft a stock plan" onSubmit={submit} data-agent-hidden="">
-    <header><h2>{existingPlan ? "Edit plan" : "Draft a plan"}</h2><p>{instrument.symbol}{instrument.name ? ` · ${instrument.name}` : ""}</p></header>
+    <header>
+      <h2>{existingPlan ? "Edit plan" : "Draft a plan"}</h2>
+      <p>{instrument.symbol}{instrument.name ? ` · ${instrument.name}` : ""}</p>
+      <CatalystBadge conid={instrument.conid} symbol={instrument.symbol} />
+    </header>
+    <PlanCorrelationWarning conid={instrument.conid} />
     <fieldset disabled={save.isPending || verified}>
       <DraftPrices fields={fields} update={update} />
       <DraftSizing sizing={sizing} />

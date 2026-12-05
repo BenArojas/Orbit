@@ -1,4 +1,5 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
 import { planError, plansApi, type Plan } from "../plans/api";
@@ -67,9 +68,18 @@ export default function Plans() {
     mutationFn: plansApi.checkArmedGuardrails,
     onSuccess: () => void plans.refetch(),
   });
+  const [searchParams, setSearchParams] = useSearchParams();
   const [editing, setEditing] = useState<Plan | "new" | "option" | "copilot" | null>(null);
   const [workingDraft, setWorkingDraft] = useState<ChartPlanDraft | null>(null);
   const [stock, setStock] = useState<Candidate | null>(null);
+  useEffect(() => {
+    const cid = Number(searchParams.get("draftConid"));
+    const sym = searchParams.get("draftSymbol");
+    if (Number.isFinite(cid) && cid > 0 && sym) {
+      setStock({ conid: cid, symbol: sym.toUpperCase(), name: null, lists: [], leader: false });
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
   const revision = typeof editing === "object" && editing?.draft.instrument === "stock" ? editing : null;
   const pool = useQuery({ queryKey: ["ideas", "candidates"], queryFn: ideasApi.candidates, enabled: !!revision || editing === "new", retry: false });
   const candidates = pool.data?.items ?? [];

@@ -65,3 +65,8 @@ def get_scanner(request: Request) -> ScannerService:
 def get_tws_adapter(request: Request) -> TwsBrokerAdapter:
     """Get the TWS broker adapter singleton stashed on app.state during lifespan."""
     return request.app.state.tws_adapter
+
+
+def get_catalysts(request: Request):
+    """Get the catalyst service singleton stashed on app.state during lifespan."""
+    return request.app.state.catalysts

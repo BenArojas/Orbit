@@ -77,7 +77,7 @@ export interface Sized { sizing: Size; symbol: string | null; right: string | nu
 export interface RiskRequest { plans: { plan_id: string; revision: number }[]; risk_budget: string }
 export interface RiskPreview { items: (Sized & { plan: Plan; draft: Draft })[] }
 export interface Preview {
-  plan: Plan; sizing: Size; eligible: boolean; blocks: string[]; market_data_type: string;
+  plan: Plan; sizing: Size; eligible: boolean; blocks: string[]; warnings?: string[]; market_data_type: string;
   checked_at?: string;
   quote: { received_at: string | null; freshness: string };
   legs: { role: string; quantity: number; order_type: string; tif: string; time_condition?: string }[];

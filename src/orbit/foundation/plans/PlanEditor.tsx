@@ -1,8 +1,10 @@
 import { useCallback } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { GitFork } from "lucide-react";
+import { CatalystBadge } from "../components/CatalystBadge";
 import { Picker } from "../components/Picker";
 import { playbookNames, type PlaybookId } from "../ideas/api";
+import { PlanCorrelationWarning } from "./PlanCorrelationWarning";
 import { planError, type Plan } from "./api";
 import { OptionPicker } from "./OptionPicker";
 import { usePlanDraft } from "./usePlanDraft";
@@ -18,6 +20,7 @@ export function PlanEditor({ plan, close }: { plan?: Plan; close: () => void }) 
     onSubmit={(event) => { event.preventDefault(); if (sizingCurrent && !save.isPending) save.mutate(); }}>
     <header className="option-editor-heading"><h2><span className="plan-type-icon option"><GitFork aria-hidden="true" size={18} /></span>
       {plan ? "Edit option plan" : "Plan an option"}</h2><Button type="button" disabled={save.isPending} onClick={close}>Close editor</Button></header>
+    {draft.conid > 0 && <><CatalystBadge conid={draft.conid} symbol={contract?.symbol ?? undefined} /><PlanCorrelationWarning conid={draft.conid} /></>}
     <fieldset disabled={save.isPending} className="option-editor-grid">
       <section className="option-editor-section"><h3>Contract</h3>
         {!plan && <OptionPicker select={select} invalidate={() => select(0)} />}

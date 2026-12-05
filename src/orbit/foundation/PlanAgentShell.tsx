@@ -10,6 +10,7 @@ import { usePaperBrokerStatus } from "@/hooks/usePaperBrokerConnection";
 import { CommandPalette } from "./CommandPalette";
 import { useAgentDockLayout } from "./agent/useAgentDockLayout";
 import { AgentDock } from "./AgentDock";
+import { DailyRoutineDrawer } from "./routine/DailyRoutineDrawer";
 import "./agentBridge";
 import "./foundation.css";
 
@@ -17,6 +18,7 @@ export { destinations } from "./destinations";
 
 function ShellWorkspace() {
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [routineOpen, setRoutineOpen] = useState(false);
   const [agentTicker, setAgentTicker] = useState<string | null>(null);
   const agent = useAgentDockLayout();
   const theme = useSettingsStore((state) => state.themeMode);
@@ -33,7 +35,8 @@ function ShellWorkspace() {
   useShellShortcuts(theme, setTheme, setPaletteOpen);
   return <div className="plan-agent-shell" data-theme={theme}>
     <a className="skip-link" href="#workspace">Skip to workspace</a>
-    <ShellHeader theme={theme} setTheme={setTheme} openPalette={() => setPaletteOpen(true)} agent={agent} isLive={isLive} />
+    <ShellHeader theme={theme} setTheme={setTheme} openPalette={() => setPaletteOpen(true)} agent={agent} isLive={isLive} routineOpen={routineOpen} onToggleRoutine={() => setRoutineOpen((open) => !open)} />
+    <DailyRoutineDrawer open={routineOpen} onClose={() => setRoutineOpen(false)} />
     <div className="foundation-notice" data-mode={isLive ? "live" : "paper"}>
       {isLive ? "Live account" : <>Paper workspace <span>Connect to IB Gateway or TWS in Settings for paper or live trading.</span></>}
     </div>

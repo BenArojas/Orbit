@@ -34,13 +34,33 @@ async def _setup_plan_scope(ibkr: TwsDataService) -> tuple[str, str]:
     return scope["account_id"], scope["account_mode"]
 
 
+def _annotate_rule(rule: dict) -> dict:
+    from services.stream_alert_engine import is_stream_eligible_rule
+    mode = "stream" if is_stream_eligible_rule({**rule, "enabled": True}) else "polling"
+    return {**rule, "evaluation_mode": mode}
+
+
+async def _refresh_stream_alerts(scanner: ScannerService | None) -> None:
+    stream = getattr(scanner, "stream_alerts", None)
+    if stream is not None:
+        try:
+            await stream.refresh_rules()
+        except Exception:
+            pass
+
+
 @router.get("/rules", response_model=list[TriggerRuleResponse])
 async def list_rules(db: DatabaseService = Depends(get_db)):
-    return await db.get_trigger_rules(enabled_only=False)
+    rules = await db.get_trigger_rules(enabled_only=False)
+    return [_annotate_rule(r) for r in rules]
 
 
 @router.post("/rules", response_model=TriggerRuleResponse, status_code=201)
-async def create_rule(rule: TriggerRuleCreate, db: DatabaseService = Depends(get_db)):
+async def create_rule(
+    rule: TriggerRuleCreate,
+    db: DatabaseService = Depends(get_db),
+    scanner: ScannerService = Depends(get_scanner),
+):
     rule_id = await db.create_trigger_rule(
         name=rule.name,
         watchlist_name=rule.watchlist_name,
@@ -56,12 +76,17 @@ async def create_rule(rule: TriggerRuleCreate, db: DatabaseService = Depends(get
     created = await db.get_trigger_rule(rule_id)
     if not created:
         raise HTTPException(500, "Failed to create rule")
-    return created
+    await _refresh_stream_alerts(scanner)
+    return _annotate_rule(created)
 
 
 @router.patch("/rules/{rule_id}", response_model=TriggerRuleResponse)
-async def update_rule(rule_id: int, updates: TriggerRuleUpdate,
-                     db: DatabaseService = Depends(get_db)):
+async def update_rule(
+    rule_id: int,
+    updates: TriggerRuleUpdate,
+    db: DatabaseService = Depends(get_db),
+    scanner: ScannerService = Depends(get_scanner),
+):
     fields = updates.model_dump(exclude_unset=True)
     if fields.get("conditions"):
         fields["conditions"] = [
@@ -76,17 +101,23 @@ async def update_rule(rule_id: int, updates: TriggerRuleUpdate,
         raise HTTPException(409, str(exc)) from exc
     if not updated:
         raise HTTPException(404, f"Rule {rule_id} not found")
-    return await db.get_trigger_rule(rule_id)
+    await _refresh_stream_alerts(scanner)
+    return _annotate_rule(await db.get_trigger_rule(rule_id))
 
 
 @router.delete("/rules/{rule_id}", status_code=204)
-async def delete_rule(rule_id: int, db: DatabaseService = Depends(get_db)):
+async def delete_rule(
+    rule_id: int,
+    db: DatabaseService = Depends(get_db),
+    scanner: ScannerService = Depends(get_scanner),
+):
     try:
         deleted = await db.delete_trigger_rule(rule_id)
     except PermissionError as exc:
         raise HTTPException(409, str(exc)) from exc
     if not deleted:
         raise HTTPException(404, f"Rule {rule_id} not found")
+    await _refresh_stream_alerts(scanner)
 
 
 @router.get("/setup-plans", response_model=list[SetupPlanSummary])

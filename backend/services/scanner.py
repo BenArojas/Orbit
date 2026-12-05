@@ -121,6 +121,7 @@ class ScannerService(ScannerAlertDelivery):
         # Optional async callback — set externally to avoid circular imports.
         # New signature: async (hit_id, rule, target, condition_values).
         self.on_trigger_fired: Callable[..., Awaitable[None]] | None = None
+        self.stream_alerts: Any | None = None
 
     # ── Lifecycle ────────────────────────────────────────────
 
@@ -154,6 +155,7 @@ class ScannerService(ScannerAlertDelivery):
             "last_run_at": self._last_run_at,
             "last_hit_count": self._last_hit_count,
             "waiting_for_auth": self._ibkr_wait_started and not self.ibkr.state.authenticated,
+            "stream_alerts": self.stream_alerts.status() if self.stream_alerts is not None else None,
         }
 
     # ── Main loop ────────────────────────────────────────────
@@ -229,7 +231,11 @@ class ScannerService(ScannerAlertDelivery):
             return
 
         now = time.time()
-        due = [r for r in all_rules if self._rule_state.get(r["id"], 0.0) <= now]
+        stream_ids = self.stream_alerts.active_rule_ids() if self.stream_alerts is not None else set()
+        due = [
+            r for r in all_rules
+            if r["id"] not in stream_ids and self._rule_state.get(r["id"], 0.0) <= now
+        ]
         hit_count = 0
         for rule in due:
             try:

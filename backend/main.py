@@ -119,6 +119,14 @@ async def lifespan(app: FastAPI):
         })
 
     scanner.on_trigger_fired = _on_trigger_fired
+    from services.catalyst_service import CatalystService
+    from services.stream_alert_engine import StreamAlertEngine
+
+    app.state.catalysts = CatalystService(tws_adapter, db)
+    stream_alerts = StreamAlertEngine(tws_adapter, db, scanner)
+    scanner.stream_alerts = stream_alerts
+    app.state.stream_alerts = stream_alerts
+    stream_alerts.start()
     scanner.start()
 
     app.state.agent_keys = {provider: KeyStore(provider) for provider in DEFAULT_MODELS}
@@ -140,6 +148,7 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     log.info("Orbit backend shutting down...")
+    await stream_alerts.stop()
     await scanner.stop()
     await tws_adapter.disconnect()
     await tws_adapter.flush_storage()
@@ -356,6 +365,13 @@ app.include_router(drawings_router)
 
 from routers.options import router as options_router
 app.include_router(options_router)
+
+from routers.market_scanner import router as market_scanner_router
+from routers.catalysts import router as catalysts_router
+from routers.portfolio_risk import router as portfolio_risk_router
+app.include_router(market_scanner_router)
+app.include_router(catalysts_router)
+app.include_router(portfolio_risk_router)
 
 from routers.agent import router as agent_router
 app.include_router(agent_router)

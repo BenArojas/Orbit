@@ -75,6 +75,11 @@ function PreflightConsole({ plan, preview, submit, actionLabel, holdRevision }: 
       {preview.data.blocks.length
         ? <ul>{preview.data.blocks.map((block) => <li key={block}>{blockNames[block] ?? block}</li>)}</ul>
         : <p>Preflight checks passed. Hold 0.4 s to submit revision {plan.revision} to your paper account; guards re-check at send time.</p>}
+      {!!preview.data.warnings?.length && (
+        <ul role="status" aria-label="Preflight warnings">
+          {preview.data.warnings.map((w) => <li key={w}>Warning: {blockNames[w] ?? w}</li>)}
+        </ul>
+      )}
       <details><summary>{draft.instrument === "option" ? "Single-leg long option order" : "Parent-linked stock order graph"}</summary><ul>{preview.data.legs.map((leg) =>
         <li key={leg.role}>{leg.role}: {leg.quantity} · {leg.order_type} · {leg.tif}{leg.time_condition && ` · ${leg.time_condition}`}</li>)}</ul></details>
       <div className="plan-actions">

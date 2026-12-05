@@ -86,6 +86,7 @@ class SectorService:
     _CACHE_KEY_RRG = "sectors:rrg"
     _CACHE_KEY_BREADTH = "sectors:breadth"
     _CACHE_KEY_ROTATION = "sectors:rotation"
+    _CACHE_KEY_ROTATION_STRIP = "sectors:rotation_strip"
 
     async def get_sector_performance(self, force_refresh: bool = False) -> list[dict]:
         """
@@ -415,6 +416,56 @@ class SectorService:
             "etf_states": etf_states,
         }
 
+    async def get_sector_rotation_strip(self, force_refresh: bool = False) -> list[dict]:
+        """11-sector rotation strip: 1W, 1M, 3M, and Intraday RS vs SPY."""
+        if not force_refresh and SECTORS_CACHE_TTL_SEC > 0:
+            hit = await _cache.get(self._CACHE_KEY_ROTATION_STRIP)
+            if hit is not None:
+                return hit
+        result = await self._compute_sector_rotation_strip()
+        if SECTORS_CACHE_TTL_SEC > 0:
+            await _cache.set(self._CACHE_KEY_ROTATION_STRIP, result, ttl=SECTORS_CACHE_TTL_SEC)
+        return result
+
+    async def _compute_sector_rotation_strip(self) -> list[dict]:
+        conids = await self._resolve_conids()
+        spy_conid = conids.get(SECTOR_BENCHMARK)
+        if not spy_conid:
+            return []
+        pairs = [(etf["symbol"], etf["name"], conids.get(etf["symbol"])) for etf in SECTOR_ETFS]
+        valid = [(sym, name, cid) for sym, name, cid in pairs if cid is not None]
+        hist_results = await asyncio.gather(
+            self.ibkr.history(spy_conid, period="4m", bar="1d"),
+            *(self.ibkr.history(cid, period="4m", bar="1d") for _, _, cid in valid),
+            return_exceptions=True,
+        )
+        spy_bars = hist_results[0].get("data", []) if not isinstance(hist_results[0], Exception) else []
+        spy_closes = [float(b["c"]) for b in spy_bars if "c" in b]
+        spy_ret = _window_returns(spy_closes)
+        spy_intra = _intraday_change_pct(self.ibkr, spy_conid, spy_closes)
+
+        rows: list[dict] = []
+        for (sym, name, cid), raw in zip(valid, hist_results[1:]):
+            bars = raw.get("data", []) if not isinstance(raw, Exception) else []
+            closes = [float(b["c"]) for b in bars if "c" in b]
+            sec_ret = _window_returns(closes)
+            sec_intra = _intraday_change_pct(self.ibkr, cid, closes)
+            rows.append({
+                "symbol": sym,
+                "name": name,
+                "conid": cid,
+                "rs_1w": _rs_diff(sec_ret["1w"], spy_ret["1w"]),
+                "rs_1m": _rs_diff(sec_ret["1m"], spy_ret["1m"]),
+                "rs_3m": _rs_diff(sec_ret["3m"], spy_ret["3m"]),
+                "rs_intraday": _rs_diff(sec_intra, spy_intra),
+                "ret_1w": sec_ret["1w"],
+                "ret_1m": sec_ret["1m"],
+                "ret_3m": sec_ret["3m"],
+                "ret_intraday": sec_intra,
+            })
+        rows.sort(key=lambda r: r["rs_1m"] if r["rs_1m"] is not None else -999.0, reverse=True)
+        return rows
+
     async def get_sector_rotation(self, force_refresh: bool = False) -> dict:
         """
         Offensive vs Defensive sector performance over ~1 month (21 trading days).
@@ -562,3 +613,33 @@ def _get_quadrant(rs_ratio: float, rs_momentum: float) -> str:
         return "lagging"
     else:  # ratio < 100, momentum >= 100
         return "improving"
+
+
+def _window_returns(closes: list[float]) -> dict[str, float | None]:
+    def _ret(lookback: int) -> float | None:
+        if len(closes) <= lookback:
+            return None
+        base = closes[-1 - lookback]
+        if base == 0:
+            return None
+        return round(((closes[-1] - base) / base) * 100.0, 2)
+
+    return {"1w": _ret(5), "1m": _ret(21), "3m": _ret(63)}
+
+
+def _intraday_change_pct(ibkr: TwsDataService, conid: int, closes: list[float]) -> float | None:
+    pool = getattr(getattr(ibkr, "adapter", None), "_quote_pool", None)
+    snap = pool.get_warm(conid, max_age_sec=60.0) if pool is not None else None
+    if snap is not None and snap.last is not None:
+        anchor = snap.close or (closes[-1] if closes else None)
+        if anchor and anchor != 0:
+            return round(((float(snap.last) - float(anchor)) / float(anchor)) * 100.0, 2)
+    if len(closes) >= 2 and closes[-2] != 0:
+        return round(((closes[-1] - closes[-2]) / closes[-2]) * 100.0, 2)
+    return None
+
+
+def _rs_diff(sector_ret: float | None, spy_ret: float | None) -> float | None:
+    if sector_ret is None or spy_ret is None:
+        return None
+    return round(sector_ret - spy_ret, 2)

@@ -126,6 +126,8 @@ class GuardSettings(BaseModel):
     max_spread: Money = Decimal("0.03")
     chase: Money = Decimal("0.05")
     cooldown_minutes: int = Field(default=15, ge=0, le=1440)
+    earnings_guard_days: int = Field(default=3, ge=0, le=30)
+    earnings_guard_mode: Literal["warn", "block", "off"] = "warn"
 
 
 class PlanSelection(BaseModel):
@@ -285,3 +287,26 @@ class AdoptHoldingRequest(BaseModel):
     targets: list[Money] = Field(min_length=1, max_length=2)
     horizon: Literal["intraday", "swing"] = "swing"
     playbook: Literal["lpb", "bo", "bor", "ath", "orb"] | None = None
+
+
+class PlaybookPresetCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=2, max_length=60)
+    description: str = Field(default="", max_length=200)
+    settings: PlaybookSettings
+
+
+class PlaybookPresetUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, min_length=2, max_length=60)
+    description: str | None = Field(default=None, max_length=200)
+    settings: PlaybookSettings | None = None
+
+
+class PlaybookPresetResponse(BaseModel):
+    id: str
+    name: str
+    description: str
+    settings: PlaybookSettings
+    created_at: str
+    updated_at: str
