@@ -11,7 +11,12 @@ from services.plan_values import ET, number
 def fill_match_failure(fill, ref):
     if not ref:
         return "unknown_order_reference"
-    if fill.get("conid") != json.loads(ref["payload"])["conid"]:
+    payload = json.loads(ref["payload"])
+    if payload.get("sec_type") == "BAG":
+        allowed = set(payload.get("combo_conids") or [payload["conid"]])
+        if fill.get("sec_type") != "BAG" and fill.get("conid") not in allowed:
+            return "contract_mismatch"
+    elif fill.get("conid") != payload["conid"]:
         return "contract_mismatch"
     if hashlib.sha256(str(fill.get("account", "")).encode()).hexdigest() != ref["account_hash"]:
         return "account_mismatch"
@@ -44,11 +49,19 @@ def _apply_fill(fill, refs, filled_by_ref, multiplier, policies, now_fn, acc):
         if when.tzinfo is None or when > now_fn() + timedelta(seconds=5) or quantity <= 0 or quantity % 1 or price <= 0 or fill["side"] not in {"BOT", "SLD"} or fill.get("currency") != "USD":
             raise ValueError("Invalid execution")
         leg = json.loads(refs[fill["order_ref"]]["payload"])
-        total = filled_by_ref.get(fill["order_ref"], Decimal(0)) + quantity
-        filled_by_ref[fill["order_ref"]] = total
-        if total > leg["quantity"] or fill["side"] != ("BOT" if leg["action"] == "BUY" else "SLD"):
-            raise ValueError("Execution does not match registered order")
-        if fill["side"] == "BOT":
+        is_bag = leg.get("sec_type") == "BAG"
+        short_conid = (leg.get("combo_conids") or [None, None])[1] if is_bag else None
+        is_bag_short_leg = is_bag and fill.get("sec_type") != "BAG" and fill.get("conid") == short_conid
+        if not is_bag_short_leg:
+            total = filled_by_ref.get(fill["order_ref"], Decimal(0)) + quantity
+            filled_by_ref[fill["order_ref"]] = total
+            if total > leg["quantity"] or fill["side"] != ("BOT" if leg["action"] == "BUY" else "SLD"):
+                raise ValueError("Execution does not match registered order")
+        elif fill["side"] != "SLD":
+            raise ValueError("Short combo leg execution must be SLD")
+        if is_bag_short_leg:
+            acc["cash"] += quantity * price * multiplier
+        elif fill["side"] == "BOT":
             acc["bought"] += quantity
             acc["cash"] -= quantity * price * multiplier
         else:
@@ -69,11 +82,16 @@ def _apply_fill(fill, refs, filled_by_ref, multiplier, policies, now_fn, acc):
 
 
 def _plan_fill_state(plan_id, fills, refs, draft, policies, now_fn, today):
-    multiplier = 100 if draft.instrument == "option" else 1
+    multiplier = 100 if draft.instrument in ("option", "option_spread") else 1
     filled_by_ref = {}
     acc = {"bought": Decimal(0), "sold": Decimal(0), "cash": Decimal(0), "fees": Decimal(0),
            "unknown": False, "executions": [], "last": None, "cooldown": None}
+    bag_refs_with_summary = {
+        f.get("order_ref") for f in fills if f.get("sec_type") == "BAG" and f.get("order_ref")
+    }
     for fill in sorted(fills, key=lambda f: (f.get("executed_at") or "", f["execution_id"])):
+        if fill.get("order_ref") in bag_refs_with_summary and fill.get("sec_type") != "BAG":
+            continue
         _apply_fill(fill, refs, filled_by_ref, multiplier, policies, now_fn, acc)
     bought, sold, cash, fees = acc["bought"], acc["sold"], acc["cash"], acc["fees"]
     unknown, last = acc["unknown"], acc["last"]

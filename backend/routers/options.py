@@ -8,8 +8,14 @@ from models.option_picker import (
     OptionExpirationsResponse,
     SingleOptionStrikeResponse,
 )
+from models.options_copilot import (
+    MiniOptionChainResponse,
+    OptionIntentRequest,
+    OptionIntentResponse,
+)
 from services.tws_data import TwsDataService
 from services.options import OptionLookupError, OptionService
+from services.options_copilot import OptionsCopilotService
 
 router = APIRouter(prefix="/data/options", tags=["options"])
 
@@ -66,3 +72,29 @@ async def option_contract(
 ) -> SingleOptionStrikeResponse:
     pair = await _service(ibkr).contract_pair(underlying_conid, expiration, strike)
     return SingleOptionStrikeResponse(strike=strike, data=pair)
+
+
+@router.get("/mini-chain/{underlying_conid}", response_model=MiniOptionChainResponse)
+async def option_mini_chain(
+    underlying_conid: int,
+    expiration: str = Query(..., min_length=1),
+    strikes_around_atm: int = Query(default=5, ge=1, le=10),
+    ibkr: TwsDataService = Depends(require_product_data),
+) -> MiniOptionChainResponse:
+    try:
+        return await OptionsCopilotService(ibkr).mini_chain(
+            underlying_conid, expiration, strikes_around_atm=strikes_around_atm
+        )
+    except OptionLookupError as exc:
+        raise _lookup_error(exc) from exc
+
+
+@router.post("/copilot/propose", response_model=OptionIntentResponse)
+async def propose_option_intent(
+    request: OptionIntentRequest,
+    ibkr: TwsDataService = Depends(require_product_data),
+) -> OptionIntentResponse:
+    try:
+        return await OptionsCopilotService(ibkr).propose(request)
+    except OptionLookupError as exc:
+        raise _lookup_error(exc) from exc

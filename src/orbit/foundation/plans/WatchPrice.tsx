@@ -25,6 +25,16 @@ export function WatchPrice({ plan }: { plan: Plan }) {
         <p>{names[snapshot.status]}{snapshot.distance != null && ` · distance $${snapshot.distance} (reference minus ask)`}</p>
         <p>Last check: {snapshot.checked_at} · {snapshot.market_data_type === "delayed" ? "Delayed" : snapshot.market_data_type} · {snapshot.quote.freshness} when checked</p>
         <p>Near means within ${snapshot.near_threshold} below ${snapshot.reference}, using your chase allowance. {snapshot.regular_hours ? "Regular session." : "Outside regular hours; entry is locked."}</p>
+        {snapshot.option_live && <div className="option-live-reprice">
+          <p>
+            Underlying: {snapshot.option_live.underlying_price != null ? `$${snapshot.option_live.underlying_price.toFixed(2)}` : "n/a"} ·
+            State: <strong>{snapshot.option_live.trigger_state}</strong> ·
+            Re-priced limit: ${snapshot.option_live.suggested_limit} ({snapshot.option_live.contracts_for_budget} contracts, max loss ${snapshot.option_live.max_loss})
+            {snapshot.option_live.estimated_payoff_at_target && ` · Est. target profit ~$${snapshot.option_live.estimated_payoff_at_target}`}
+          </p>
+          {snapshot.option_live.liquidity_warning && <p role="status">{snapshot.option_live.liquidity_warning}</p>}
+          {snapshot.option_live.stop_alert && <p role="alert">Underlying crossed your stop alert level.</p>}
+        </div>}
       </> : <p>{state === "unavailable" ? "Price unavailable. Waiting for the Gateway stream." : "Connecting to the watch price stream…"}</p>}
     </div>
     <p>{state === "snapshot" ? "Manual snapshot." : "Streams while this screen is visible."} Display only, never a trigger or permission to place. No away notifications.</p>

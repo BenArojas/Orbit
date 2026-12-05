@@ -82,6 +82,10 @@ POST /engine/live/flatten-orbit
 POST /engine/live/holdings/{conid}/close
 POST /engine/live/holdings/{conid}/protect
 POST /engine/live/working-orders/{order_id}/cancel
+POST /data/options/copilot/propose
+POST /engine/scenarios
+POST /engine/scenarios/{tree_id}/branches
+DELETE /engine/scenarios/{tree_id}
 POST /broker/connect
 POST /broker/disconnect"""
 

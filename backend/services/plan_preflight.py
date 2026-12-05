@@ -12,12 +12,48 @@ from services.plan_values import ET, number
 from services.tws_account_scope import verify_trading_identity
 
 
-def verify_engine_contract(metadata, draft):
+def _verify_option_leg(metadata: dict, label: str) -> None:
+    if metadata.get("secType") != "OPT" or metadata.get("currency") != "USD":
+        raise ValueError(f"Only verified USD 100-share option contracts are supported ({label})")
+    if number(metadata.get("multiplier")) != 100 or metadata.get("right") not in {"C", "P"}:
+        raise ValueError(f"Only standard 100-share calls/puts are supported ({label})")
+
+
+def _verify_spread_legs(metadata: dict, short_metadata: dict, draft: PlanDraft) -> None:
+    sp = draft.spread
+    _verify_option_leg(metadata, "long leg")
+    _verify_option_leg(short_metadata, "short leg")
+    long_exp = str(metadata.get("expiry") or "")[:8]
+    short_exp = str(short_metadata.get("expiry") or "")[:8]
+    if (
+        metadata.get("symbol") != short_metadata.get("symbol")
+        or metadata.get("right") != sp.right
+        or short_metadata.get("right") != sp.right
+        or long_exp != sp.expiry
+        or short_exp != sp.expiry
+    ):
+        raise ValueError("Vertical spread legs must match draft right, symbol, and expiration")
+    if (
+        number(metadata.get("strike")) != sp.long_strike
+        or number(short_metadata.get("strike")) != sp.short_strike
+    ):
+        raise ValueError("Vertical spread broker strikes do not match draft strikes")
+    tc_long, tc_short = metadata.get("trading_class"), short_metadata.get("trading_class")
+    if tc_long and tc_short and tc_long != tc_short:
+        raise ValueError("Vertical spread legs must share the same option trading class")
+
+
+def verify_engine_contract(metadata, draft, *, short_metadata: dict | None = None):
+    if draft.instrument == "option_spread":
+        if draft.spread is None or short_metadata is None:
+            raise ValueError("Vertical spread requires verified metadata for both option legs")
+        _verify_spread_legs(metadata, short_metadata, draft)
+        return
     expected = "OPT" if draft.instrument == "option" else "STK"
     if metadata.get("secType") != expected or metadata.get("currency") != "USD":
-        raise ValueError("Only verified USD stock and long single-leg option contracts are supported")
-    if expected == "OPT" and (number(metadata.get("multiplier")) != 100 or metadata.get("right") not in {"C", "P"}):
-        raise ValueError("Only standard 100-share long calls/puts are supported")
+        raise ValueError("Only verified USD stock and long option contracts are supported")
+    if expected == "OPT":
+        _verify_option_leg(metadata, "option")
 
 
 def _market_blocks(adapter, draft, policy, quality, quote):
@@ -83,20 +119,26 @@ def _buying_power_blocks(account, size, now):
     return reasons
 
 
-def _preview_payload(plan, size, legs, reasons, quality, quote, now, draft):
+def _execution_note(draft: PlanDraft) -> str:
+    if draft.instrument == "option_spread":
+        return "Defined-risk vertical debit spread (atomic BAG LMT). Max loss is capped at net debit before fees; close manually."
+    if draft.instrument == "option":
+        return "Long single-leg option entry only. Full premium at risk; no bracket, automatic stop, or automatic target. Close manually."
+    return "Preflight snapshot only. Hold 0.4 s to submit this exact revision to your paper account; all guards re-check at send time."
+
+
+def _preview_payload(plan, size, legs, reasons, quality, quote, now, draft, what_if=None):
     return {
         "plan": plan, "sizing": size, "legs": legs, "eligible": not reasons, "blocks": reasons,
         "quote": quality, "market_data_type": quote.market_data_type, "checked_at": now.isoformat(),
+        "what_if": what_if,
         "capabilities": {
             "order_submission": True, "paper_only": True, "option_brackets": False,
+            "vertical_debit_spreads": True,
             "stop_changes": "parent-linked brackets only; explicit OCA edits disabled",
             "single_parent_partial_fill_verified": False,
         },
-        "execution_note": (
-            "Long single-leg option entry only. Full premium at risk; no bracket, automatic stop, or automatic target. Close manually."
-            if draft.instrument == "option"
-            else "Preflight snapshot only. Hold 0.4 s to submit this exact revision to your paper account; all guards re-check at send time."
-        ),
+        "execution_note": _execution_note(draft),
     }
 
 
@@ -133,34 +175,119 @@ async def prewarm_plan(engine, plan_id: str, revision: int) -> dict:
     return {"plan_id": plan_id, "conid": draft.conid, "quote_warm": quote_warm, "account_warm": account_warm}
 
 
+def _spread_order_metadata(long_meta: dict, draft: PlanDraft) -> dict:
+    sp = draft.spread
+    return {
+        **long_meta,
+        "secType": "BAG",
+        "symbol": long_meta.get("symbol") or sp.underlying_symbol,
+        "currency": "USD",
+        "combo_legs": [
+            {"conid": sp.long_conid, "ratio": 1, "action": "BUY", "exchange": "SMART"},
+            {"conid": sp.short_conid, "ratio": 1, "action": "SELL", "exchange": "SMART"},
+        ],
+    }
+
+
+def _combo_quote_and_quality(long_q, short_q, now):
+    from models.tws_execution_assistant import QuoteSnapshot
+    q1 = quote_quality(long_q.received_at, long_q.market_data_type, long_q.bid, long_q.ask, now=now)
+    q2 = quote_quality(short_q.received_at, short_q.market_data_type, short_q.bid, short_q.ask, now=now)
+    net_bid = float(number(long_q.bid) - number(short_q.ask)) if (long_q.bid is not None and short_q.ask is not None) else None
+    net_ask = float(number(long_q.ask) - number(short_q.bid)) if (long_q.ask is not None and short_q.bid is not None) else None
+    valid_book = net_ask is not None and net_ask > 0 and net_bid is not None and net_bid <= net_ask
+    eligible = bool(q1["entry_data_eligible"] and q2["entry_data_eligible"] and valid_book)
+    quality = {**q1, "entry_data_eligible": eligible}
+    combo_q = QuoteSnapshot(
+        bid=net_bid,
+        ask=net_ask,
+        market_data_type=long_q.market_data_type if eligible else "unavailable",
+        received_at=long_q.received_at if eligible else None,
+    )
+    return combo_q, quality
+
+
+async def _load_plan_metadata(adapter, draft: PlanDraft):
+    with time_read("contract_metadata"):
+        metadata = await adapter.contract_metadata(draft.conid)
+        short_meta = (
+            await adapter.contract_metadata(draft.spread.short_conid)
+            if draft.instrument == "option_spread" and draft.spread is not None
+            else None
+        )
+    verify_engine_contract(metadata, draft, short_metadata=short_meta)
+    return metadata, short_meta
+
+
+async def _whatif_for(adapter, draft: PlanDraft, order_meta: dict, legs: list[dict], register_orders: bool):
+    if not register_orders or not legs:
+        return None
+    preview_fn = getattr(adapter, "preview_what_if", None)
+    if not callable(preview_fn):
+        return None
+    res = await preview_fn(conid=draft.conid, metadata=order_meta, legs=legs)
+    return res.model_dump(mode="json") if hasattr(res, "model_dump") else res
+
+
+async def _load_entry_quotes(adapter, draft: PlanDraft, metadata: dict, short_meta: dict | None):
+    if draft.instrument == "option_spread" and draft.spread is not None and short_meta is not None:
+        long_q, short_q, account = await asyncio.gather(
+            _fresh_read("get_quote", adapter.get_quote, draft.conid, contract_info=metadata),
+            _fresh_read("get_quote_short", adapter.get_quote, draft.spread.short_conid, contract_info=short_meta),
+            _fresh_read("entry_account_snapshot", adapter.entry_account_snapshot),
+        )
+        return long_q, short_q, account
+    quote, account = await _entry_reads(adapter, draft.conid, metadata, experiment=True)
+    return quote, None, account
+
+
+def _tag_legs_for_ledger(legs: list[dict], draft: PlanDraft) -> None:
+    for leg in legs:
+        leg["conid"] = draft.conid
+        if draft.instrument == "option_spread" and draft.spread is not None:
+            leg["sec_type"] = "BAG"
+            leg["combo_conids"] = [draft.spread.long_conid, draft.spread.short_conid]
+
+
 async def evaluate_plan(engine, plan_id, revision, *, register_orders: bool):
     plan = await engine.plan(plan_id, revision)
     draft = PlanDraft.model_validate(plan["draft"])
     verify_trading_identity(engine.adapter)
-    with time_read("contract_metadata"):
-        metadata = await engine.adapter.contract_metadata(draft.conid)
-    verify_engine_contract(metadata, draft)
-    size = sizing(draft, number(metadata.get("min_tick")))
+    metadata, short_meta = await _load_plan_metadata(engine.adapter, draft)
+    tick = number("0.01") if draft.instrument == "option_spread" else number(metadata.get("min_tick"))
+    size = sizing(draft, tick)
     policy, ledger = await asyncio.gather(engine.settings(), engine.reconcile())
-    quote, account = await _entry_reads(engine.adapter, draft.conid, metadata, experiment=True)
+    quote, short_q, account = await _load_entry_quotes(engine.adapter, draft, metadata, short_meta)
     now = engine.now()
-    quality = quote_quality(quote.received_at, quote.market_data_type, quote.bid, quote.ask, now=now)
-    reasons = []
-    reasons += _market_blocks(engine.adapter, draft, policy, quality, quote)
-    reasons += _risk_ledger_blocks(draft, policy, ledger, size, now)
-    bounds = session_bounds(now)
-    reasons += _session_blocks(draft, plan, bounds, now)
-    reasons += _buying_power_blocks(account, size, now)
-    positions = engine.adapter.get_reconciliation().positions
-    if any(p.conid == draft.conid and p.position != 0 for p in positions):
-        reasons.append("existing_position_no_averaging")
+    if short_q is not None and draft.spread is not None:
+        quote, quality = _combo_quote_and_quality(quote, short_q, now)
+        order_meta = _spread_order_metadata(metadata, draft)
+    else:
+        quality = quote_quality(quote.received_at, quote.market_data_type, quote.bid, quote.ask, now=now)
+        order_meta = metadata
+    reasons = _collect_blocks(engine, draft, plan, policy, ledger, size, quality, quote, account, now)
     account_id = verify_trading_identity(engine.adapter)
     await engine.plan(plan_id, revision)
+    bounds = session_bounds(now)
     legs = package(plan, size, now=now) if bounds or draft.horizon == "swing" else []
-    for leg in legs:
-        leg["conid"] = draft.conid
+    _tag_legs_for_ledger(legs, draft)
     account_hash = hashlib.sha256(account_id.encode()).hexdigest()
     if register_orders:
         await engine.db.register_engine_orders(plan_id, revision, legs, account_hash)
-    payload = _preview_payload(plan, size, legs, reasons, quality, quote, now, draft)
-    return plan, draft, metadata, size, legs, reasons, account_hash, payload
+    what_if = await _whatif_for(engine.adapter, draft, order_meta, legs, register_orders)
+    payload = _preview_payload(plan, size, legs, reasons, quality, quote, now, draft, what_if=what_if)
+    return plan, draft, order_meta, size, legs, reasons, account_hash, payload
+
+
+def _collect_blocks(engine, draft, plan, policy, ledger, size, quality, quote, account, now):
+    bounds = session_bounds(now)
+    reasons = []
+    reasons += _market_blocks(engine.adapter, draft, policy, quality, quote)
+    reasons += _risk_ledger_blocks(draft, policy, ledger, size, now)
+    reasons += _session_blocks(draft, plan, bounds, now)
+    reasons += _buying_power_blocks(account, size, now)
+    positions = engine.adapter.get_reconciliation().positions
+    blocked_conids = {draft.conid, draft.spread.short_conid} if draft.spread is not None else {draft.conid}
+    if any(p.conid in blocked_conids and p.position != 0 for p in positions):
+        reasons.append("existing_position_no_averaging")
+    return reasons

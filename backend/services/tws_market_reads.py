@@ -35,16 +35,8 @@ class TwsMarketReads:
 
     @staticmethod
     def _quote_contract(conid, contract_info):
-        # IBKR requires exchange identity for market data (Warning 321).
-        # Supplying SMART/STK/USD is enough for equities — IBKR routes SMART
-        # to the correct primary exchange for the given conid.
-        info = contract_info or {}
-        sec_type = info.get("secType", "STK")
-        return Contract(
-            conId=conid, secType=sec_type,
-            exchange="SMART" if sec_type in ("STK", "OPT") else info.get("exchange", ""),
-            currency=info.get("currency", "USD"),
-        )
+        from services.tws_index_contracts import build_quote_contract
+        return build_quote_contract(conid, contract_info)
 
     async def _fetch_snapshot_ticker(self, conid, contract):
         # Delayed-frozen first so closed-market snapshots are available
@@ -418,30 +410,27 @@ class TwsMarketReads:
         metadata = await self._a.contract_metadata(underlying_conid)
 
         async def _fetch():
+            from services.tws_index_contracts import filter_option_chains
             chains = await self._a._await_data(self._a._ib.reqSecDefOptParamsAsync(
                 metadata["symbol"], "", metadata["secType"], underlying_conid
             ))
-            return [
-                {"exchange": chain.exchange, "trading_class": chain.tradingClass,
-                 "multiplier": chain.multiplier, "expirations": sorted(chain.expirations),
-                 "strikes": sorted(chain.strikes)}
-                for chain in chains if chain.exchange == "SMART" and chain.multiplier == "100"
-            ]
+            return filter_option_chains(chains, metadata)
 
         result = await self._a._coalescer.run(("opt_params", underlying_conid), _fetch)
         self._a._option_params_cache[underlying_conid] = result
         return result
     async def option_contracts(
-        self, underlying_conid: int, expiration: str, strike: float, right: str
+        self, underlying_conid: int, expiration: str, strike: float, right: str,
+        trading_class: str | None = None,
     ) -> list[dict]:
+        from services.tws_index_contracts import select_option_chain
         metadata = await self._a.contract_metadata(underlying_conid)
         chains = await self._a.option_parameters(underlying_conid)
-        candidates = [c for c in chains if expiration in c["expirations"] and strike in c["strikes"]]
-        if len(candidates) != 1:
+        chain = select_option_chain(chains, metadata, expiration, strike, trading_class=trading_class)
+        if chain is None:
             raise IBKRRequestError(422, "Option chain unavailable or ambiguous")
-        chain = candidates[0]
         details = await self._a._await_data(self._a._ib.reqContractDetailsAsync(Contract(
-            symbol=metadata["symbol"], secType="OPT", exchange="SMART", currency="USD",
+            symbol=metadata["symbol"], secType="OPT", exchange=chain["exchange"] or "SMART", currency="USD",
             lastTradeDateOrContractMonth=expiration, strike=strike, right=right,
             multiplier=chain["multiplier"], tradingClass=chain["trading_class"],
         )))
@@ -475,6 +464,7 @@ class TwsMarketReads:
             "sector_etf_source": "ibkr" if sector_etf else None,
             "sector_mapping_status": "mapped" if sector_etf else "unknown",
             "multiplier": contract.multiplier or None,
+            "trading_class": getattr(contract, "tradingClass", None) or None,
             "strike": contract.strike if contract.secType in ("OPT", "FOP") else None,
             "right": contract.right or None,
             "expiry": contract.lastTradeDateOrContractMonth or None,

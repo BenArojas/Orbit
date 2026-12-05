@@ -14,12 +14,16 @@ class TwsEngineOrders:
 
     @staticmethod
     def _validate_engine_package(metadata, legs):
+        from services.tws_bag_orders import validate_bag_spread_package
         if not legs:
             raise TwsPlaceOrderGuardError("empty_order_package")
 
         sec_type = metadata.get("secType")
-        if sec_type not in {"STK", "OPT"} or metadata.get("currency") != "USD":
+        if sec_type not in {"STK", "OPT", "BAG"} or metadata.get("currency") != "USD":
             raise TwsPlaceOrderGuardError("unsupported_instrument")
+        if sec_type == "BAG":
+            validate_bag_spread_package(metadata, legs)
+            return sec_type
         if sec_type == "OPT":
             if (
                 len(legs) != 1
@@ -34,6 +38,9 @@ class TwsEngineOrders:
 
     @staticmethod
     def _engine_contract(conid, metadata, sec_type):
+        if sec_type == "BAG":
+            from services.tws_bag_orders import build_bag_contract
+            return build_bag_contract(metadata)
         if sec_type == "OPT":
             return Contract(
                 conId=conid,
@@ -46,18 +53,37 @@ class TwsEngineOrders:
                 right=str(metadata.get("right") or ""),
                 multiplier=str(metadata.get("multiplier") or "100"),
             )
-        else:
-            primary = str(metadata.get("listingExchange") or "")
-            kwargs = {
-                "conId": conid,
-                "symbol": str(metadata.get("symbol") or ""),
-                "secType": "STK",
-                "exchange": "SMART",
-                "currency": "USD",
-            }
-            if primary and primary != "SMART":
-                kwargs["primaryExchange"] = primary
-            return Contract(**kwargs)
+        primary = str(metadata.get("listingExchange") or "")
+        kwargs = {
+            "conId": conid,
+            "symbol": str(metadata.get("symbol") or ""),
+            "secType": "STK",
+            "exchange": "SMART",
+            "currency": "USD",
+        }
+        if primary and primary != "SMART":
+            kwargs["primaryExchange"] = primary
+        return Contract(**kwargs)
+
+    def build_whatif_entry(self, *, conid: int, metadata: dict, legs: list[dict], account: str):
+        from services.plan_values import is_entry_role
+        sec_type = self._validate_engine_package(metadata, legs)
+        contract = self._engine_contract(conid, metadata, sec_type)
+        entry_legs = [l for l in legs if is_entry_role(str(l.get("role") or ""))] or [legs[0]]
+        total_qty = sum(float(l["quantity"]) for l in entry_legs)
+        leg = {**entry_legs[0], "quantity": total_qty, "transmit": True}
+        order_id = self._a._ib.client.getReqId()
+        if sec_type == "BAG":
+            from constants.index_contracts import get_index_spec
+            from services.tws_bag_orders import build_bag_limit_order
+            spec = get_index_spec(str(metadata.get("symbol") or ""))
+            if spec and spec.exchange:
+                contract.exchange = spec.exchange
+                for cl in contract.comboLegs or []:
+                    cl.exchange = spec.exchange
+            return contract, build_bag_limit_order(account, order_id, leg)
+        eastern = ZoneInfo("America/New_York")
+        return contract, self._engine_leg_order(account, order_id, {leg["role"]: order_id}, eastern, leg)
 
     @staticmethod
     def _engine_leg_order(account, order_id, order_id_by_role, eastern, leg):

@@ -2,10 +2,36 @@ import { ApiError, sidecarRequest, sidecarStream } from "@/lib/sidecarClient";
 import type { WatchStatus, WatchUpdate } from "@/types/planWatch";
 import type { PlaybookId } from "../ideas/api";
 
+import type { WhatIfPreview } from "@/types/optionsCopilot";
+
+export interface OptionSpreadSpec {
+  spread_type: "bull_call" | "bear_put";
+  long_conid: number;
+  short_conid: number;
+  long_strike: string;
+  short_strike: string;
+  expiry: string;
+  right: "C" | "P";
+  underlying_conid: number;
+  underlying_symbol: string;
+}
+
+export interface OptionAnchorSpec {
+  underlying_conid: number;
+  underlying_symbol: string;
+  direction: "up" | "down";
+  trigger_price: string;
+  target_price: string;
+  stop_price: string | null;
+  trigger_condition: "above" | "below";
+}
+
 export interface Draft {
-  conid: number; instrument: "stock" | "option"; entry: string; trigger: string | null;
+  conid: number; instrument: "stock" | "option" | "option_spread"; entry: string; trigger: string | null;
   stop: string | null; targets: string[]; risk_budget: string; horizon: "intraday" | "swing";
   entry_expires_at: string | null; playbook: PlaybookId | null; watching: boolean;
+  spread?: OptionSpreadSpec | null;
+  option_anchor?: OptionAnchorSpec | null;
 }
 export interface OpenOrderRef {
   order_id: number; order_ref: string; status: string; side: string; quantity: number; order_type: string;
@@ -31,7 +57,10 @@ export interface OrderState {
   message: string | null;
 }
 export interface Plan { id: string; revision: number; draft: Draft; created_at: string; order_state?: OrderState }
-export interface Size { quantity: number; unit_risk: string; planned_risk: string; notional: string; risk_description: string }
+export interface Size {
+  quantity: number; unit_risk: string; planned_risk: string; notional: string; risk_description: string;
+  max_profit?: string; spread_width?: string; breakeven?: string;
+}
 export interface Sized { sizing: Size; symbol: string | null; right: string | null; expiry: string | null; strike: number | null }
 export interface RiskRequest { plans: { plan_id: string; revision: number }[]; risk_budget: string }
 export interface RiskPreview { items: (Sized & { plan: Plan; draft: Draft })[] }
@@ -42,6 +71,7 @@ export interface Preview {
   legs: { role: string; quantity: number; order_type: string; tif: string; time_condition?: string }[];
   order_state?: OrderState;
   execution_note?: string;
+  what_if?: WhatIfPreview | null;
 }
 export interface SubmissionResult {
   plan: Plan;
@@ -85,6 +115,8 @@ export const plansApi = {
     sidecarStream<WatchUpdate>(`/engine/plans/${plan.id}/watch-stream?revision=${plan.revision}`, signal),
   stockConid: (symbol: string, signal?: AbortSignal) =>
     sidecarRequest<{ conid: number }>("GET", `/market/conid/${encodeURIComponent(symbol)}?sec_type=STK`, undefined, signal),
+  underlyingConid: (symbol: string, signal?: AbortSignal) =>
+    sidecarRequest<{ conid: number }>("GET", `/market/conid/${encodeURIComponent(symbol)}`, undefined, signal),
 };
 export function planError(error: unknown) {
   if (error instanceof ApiError) {

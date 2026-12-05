@@ -35,29 +35,54 @@ def _status(draft, quote, chase, now, revision: int) -> dict:
             "regular_hours": bool(bounds and bounds[0] <= now < bounds[1]), "order_submission": False}
 
 
+async def _attach_option_live(engine, draft: PlanDraft, metadata: dict, snap: dict) -> dict:
+    if draft.instrument in ("option", "option_spread") and (draft.option_anchor is not None or draft.spread is not None):
+        from services.option_repricing import snapshot_option_live
+        snap["option_live"] = await snapshot_option_live(engine, draft, metadata)
+    return snap
+
+
+async def _watch_entry_quote(engine, draft: PlanDraft, metadata: dict):
+    quote = await engine.adapter.get_quote(draft.conid, contract_info=metadata)
+    if draft.instrument != "option_spread" or draft.spread is None:
+        return quote
+    from services.plan_preflight import _combo_quote_and_quality
+    short_meta = await engine.adapter.contract_metadata(draft.spread.short_conid)
+    short_q = await engine.adapter.get_quote(draft.spread.short_conid, contract_info=short_meta)
+    combo_q, _ = _combo_quote_and_quality(quote, short_q, engine.now())
+    return combo_q
+
+
 async def watch_status(engine, plan_id: str) -> dict:
     plan, draft = await watch_plan(engine, plan_id)
     metadata = await engine.adapter.contract_metadata(draft.conid)
-    quote = await engine.adapter.get_quote(draft.conid, contract_info=metadata)
+    quote = await _watch_entry_quote(engine, draft, metadata)
     chase = (await engine.settings()).chase
     await watch_plan(engine, plan_id, plan["revision"])
-    return _status(draft, quote, chase, engine.now(), plan["revision"])
+    snap = _status(draft, quote, chase, engine.now(), plan["revision"])
+    return await _attach_option_live(engine, draft, metadata, snap)
 
 
 async def watch_updates(engine, plan_id: str, revision: int) -> AsyncIterator[dict]:
     _, draft = await watch_plan(engine, plan_id, revision)
     metadata = await engine.adapter.contract_metadata(draft.conid)
     measured = latency_enabled()
-    async with aclosing(engine.adapter.watch_quotes(draft.conid, contract_info=metadata)) as ticks:
+    watch_conid = draft.option_anchor.underlying_conid if draft.option_anchor is not None else draft.conid
+    watch_meta = await engine.adapter.contract_metadata(watch_conid) if watch_conid != draft.conid else metadata
+    async with aclosing(engine.adapter.watch_quotes(watch_conid, contract_info=watch_meta)) as ticks:
         async for tick in ticks:
             chase = (await engine.settings()).chase
             await watch_plan(engine, plan_id, revision)
             quote = QuoteSnapshot()
-            if tick is not None:
+            if tick is not None and watch_conid == draft.conid:
                 event = tick.event
                 quote = QuoteSnapshot(received_at=event.received_at, market_data_type=event.entitlement,
                                       bid=event.bid, ask=event.ask)
-            update = {"snapshot": _status(draft, quote, chase, engine.now(), revision)}
+            elif watch_conid != draft.conid or draft.instrument == "option_spread":
+                quote = await _watch_entry_quote(engine, draft, metadata)
+            snap = _status(draft, quote, chase, engine.now(), revision)
+            snap = await _attach_option_live(engine, draft, metadata, snap)
+            update = {"snapshot": snap}
             if measured and tick is not None:
                 update["timing"] = {"sequence": tick.sequence, "callback_ms": tick.callback_ns / 1e6}
             yield update

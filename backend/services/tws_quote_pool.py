@@ -118,14 +118,8 @@ class TwsQuotePool:
 
     @staticmethod
     def _contract_for(conid: int, contract_info: dict | None) -> Contract:
-        info = contract_info or {}
-        sec_type = info.get("secType", "STK")
-        exchange = "SMART" if sec_type in ("STK", "OPT") else info.get("exchange", "")
-        primary = info.get("listingExchange") or ""
-        kwargs = {"conId": conid, "secType": sec_type, "exchange": exchange, "currency": info.get("currency", "USD")}
-        if sec_type == "STK" and primary and primary != "SMART":
-            kwargs["primaryExchange"] = primary
-        return Contract(**kwargs)
+        from services.tws_index_contracts import build_quote_contract
+        return build_quote_contract(conid, contract_info)
 
     def _evict_if_needed(self) -> None:
         while len(self._entries) >= self._max_lines:

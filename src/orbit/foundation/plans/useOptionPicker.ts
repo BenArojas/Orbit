@@ -10,7 +10,7 @@ export function useOptionPicker() {
   const [strike, setStrike] = useState("");
   const [right, setRight] = useState<"call" | "put">("call");
   const underlying = useQuery({ queryKey: ["option-underlying", lookup],
-    queryFn: ({ signal }) => plansApi.stockConid(lookup, signal),
+    queryFn: ({ signal }) => plansApi.underlyingConid(lookup, signal),
     enabled: !!lookup, retry: false });
   const cid = underlying.isError ? undefined : underlying.data?.conid;
   const expirations = useQuery({ queryKey: ["option-expirations", cid],

@@ -601,6 +601,14 @@ class TwsBrokerAdapter:
         resolver = getattr(self._reads, "resolve_us_stock", None)
         return await resolver(symbol) if callable(resolver) else None
 
+    async def resolve_us_index(self, symbol: str) -> dict | None:
+        from services.tws_index_contracts import resolve_us_index
+        return await resolve_us_index(self, symbol)
+
+    async def preview_what_if(self, *, conid: int, metadata: dict, legs: list[dict]):
+        from services.tws_whatif import preview_what_if
+        return await preview_what_if(self, conid=conid, metadata=metadata, legs=legs)
+
     async def search_contract_metadata(self, symbol: str, sec_type: str = "") -> list[dict]:
         return await self._reads.search_contract_metadata(symbol, sec_type)
 

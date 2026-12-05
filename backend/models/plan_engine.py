@@ -8,10 +8,44 @@ Money = Annotated[Decimal, Field(gt=0, allow_inf_nan=False, max_digits=18, decim
 ExecutionStyle = Literal["standard", "adaptive_normal", "adaptive_urgent", "midprice"]
 
 
+class OptionSpreadSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    spread_type: Literal["bull_call", "bear_put"]
+    long_conid: int = Field(gt=0)
+    short_conid: int = Field(gt=0)
+    long_strike: Money
+    short_strike: Money
+    expiry: str = Field(pattern=r"^\d{8}$")
+    right: Literal["C", "P"]
+    underlying_conid: int = Field(gt=0)
+    underlying_symbol: str = Field(min_length=1, max_length=12)
+
+    @model_validator(mode="after")
+    def validate_vertical(self):
+        if self.long_conid == self.short_conid:
+            raise ValueError("Vertical spread requires two distinct option contracts")
+        if self.spread_type == "bull_call" and (self.right != "C" or self.long_strike >= self.short_strike):
+            raise ValueError("Bull call spread requires calls with long strike below short strike")
+        if self.spread_type == "bear_put" and (self.right != "P" or self.long_strike <= self.short_strike):
+            raise ValueError("Bear put spread requires puts with long strike above short strike")
+        return self
+
+
+class OptionAnchorSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    underlying_conid: int = Field(gt=0)
+    underlying_symbol: str = Field(min_length=1, max_length=12)
+    direction: Literal["up", "down"]
+    trigger_price: Money
+    target_price: Money
+    stop_price: Money | None = None
+    trigger_condition: Literal["above", "below"]
+
+
 class PlanDraft(BaseModel):
     model_config = ConfigDict(extra="forbid")
     conid: int = Field(gt=0)
-    instrument: Literal["stock", "option"] = "stock"
+    instrument: Literal["stock", "option", "option_spread"] = "stock"
     entry: Money
     trigger: Money | None = None
     stop: Money | None = None
@@ -22,21 +56,42 @@ class PlanDraft(BaseModel):
     playbook: Literal["lpb", "bo", "bor", "ath", "orb"] | None = None
     watching: bool = False
     execution_style: ExecutionStyle = "standard"
+    spread: OptionSpreadSpec | None = None
+    option_anchor: OptionAnchorSpec | None = None
 
     @model_validator(mode="after")
     def price_order(self):
         if self.instrument == "stock":
-            if self.stop is None or self.stop >= self.entry:
-                raise ValueError("A stock plan requires a positive stop below its worst entry")
-            if not self.targets or any(t <= self.entry for t in self.targets) or self.targets != sorted(set(self.targets)):
-                raise ValueError("Stock targets must be increasing and above the entry limit")
-        elif self.trigger is not None or self.stop is not None or self.targets:
-            raise ValueError("Long options are premium-risked limit entries without brackets or automatic targets")
-        if self.instrument == "option" and self.execution_style == "midprice":
-            raise ValueError("MidPrice orders are supported for stocks/ETFs only, not options")
+            self._validate_stock_fields()
+        else:
+            self._validate_option_fields()
+        return self
+
+    def _validate_stock_fields(self) -> None:
+        if self.spread is not None or self.option_anchor is not None:
+            raise ValueError("Stock plans cannot include option spread or option anchor fields")
+        if self.stop is None or self.stop >= self.entry:
+            raise ValueError("A stock plan requires a positive stop below its worst entry")
+        if not self.targets or any(t <= self.entry for t in self.targets) or self.targets != sorted(set(self.targets)):
+            raise ValueError("Stock targets must be increasing and above the entry limit")
         if self.trigger is not None and not (self.stop < self.trigger <= self.entry):
             raise ValueError("Breakout trigger must be above the stop and at or below the limit")
-        return self
+
+    def _validate_option_fields(self) -> None:
+        if self.trigger is not None or self.stop is not None or self.targets:
+            raise ValueError("Long options are premium-risked limit entries without brackets or automatic targets")
+        if self.execution_style == "midprice":
+            raise ValueError("MidPrice orders are supported for stocks/ETFs only, not options")
+        if self.instrument == "option" and self.spread is not None:
+            raise ValueError("Single-leg option plans cannot include spread legs")
+        if self.instrument == "option_spread":
+            if self.spread is None:
+                raise ValueError("Vertical spread plans require spread leg specifications")
+            if self.spread.long_conid != self.conid:
+                raise ValueError("Vertical spread conid must match spread.long_conid")
+            width = abs(self.spread.short_strike - self.spread.long_strike)
+            if self.entry >= width:
+                raise ValueError("Net debit limit must be strictly less than spread width")
 
 
 class PlanRevision(BaseModel):

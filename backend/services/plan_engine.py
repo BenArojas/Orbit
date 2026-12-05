@@ -41,8 +41,14 @@ class PlanEngine:
     async def size_draft(self, draft):
         """Contract-verified sizing without a quote, order registration, or send."""
         metadata = await self.adapter.contract_metadata(draft.conid)
-        verify_engine_contract(metadata, draft)
-        return {"sizing": _sizing(draft, _number(metadata.get("min_tick"))),
+        short_meta = (
+            await self.adapter.contract_metadata(draft.spread.short_conid)
+            if draft.instrument == "option_spread" and draft.spread is not None
+            else None
+        )
+        verify_engine_contract(metadata, draft, short_metadata=short_meta)
+        tick = _number("0.01") if draft.instrument == "option_spread" else _number(metadata.get("min_tick"))
+        return {"sizing": _sizing(draft, tick),
                 "symbol": metadata.get("symbol"), "conid": draft.conid,
                 "instrument": draft.instrument, "right": metadata.get("right"),
                 "expiry": metadata.get("expiry"),

@@ -122,7 +122,7 @@ class DbHistoryStore:
 
         return await self._run_read(_read)
 
-    async def find_cached_us_stock(self, symbol: str) -> dict | None:
+    async def find_cached_contract(self, symbol: str, sec_type: str, currency: str = "USD") -> dict | None:
         target = symbol.strip().upper()
         if not target:
             return None
@@ -130,9 +130,9 @@ class DbHistoryStore:
         def _read() -> dict | None:
             rows = self._fetchall(
                 """SELECT metadata_json, earliest_at FROM contract_metadata_cache
-                   WHERE symbol = ? AND sec_type = 'STK' AND currency = 'USD'
+                   WHERE symbol = ? AND sec_type = ? AND currency = ?
                    LIMIT 2""",
-                (target,),
+                (target, sec_type.upper(), currency.upper()),
             )
             if len(rows) != 1:
                 return None
@@ -143,6 +143,9 @@ class DbHistoryStore:
             return meta
 
         return await self._run_read(_read)
+
+    async def find_cached_us_stock(self, symbol: str) -> dict | None:
+        return await self.find_cached_contract(symbol, "STK", "USD")
 
     async def upsert_contract_metadata(self, metadata: dict, *, earliest_at: int | None = None) -> None:
         conid = int(metadata["conid"])

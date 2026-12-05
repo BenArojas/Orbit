@@ -6,6 +6,8 @@ import { SharedRisk } from "../plans/SharedRisk";
 import { PLANS_KEY } from "../plans/planKeys";
 import { PlanEditor } from "../plans/PlanEditor";
 import { PlanCard } from "../plans/PlanCard";
+import { OptionsCopilotBuilder } from "../plans/OptionsCopilotBuilder";
+import { ScenarioTreePanel } from "../plans/ScenarioTreePanel";
 import { PlansEmptyState } from "../plans/PlansEmptyState";
 import { PlansHeader } from "../plans/PlansHeader";
 import { useAgentWorkspaceTicker } from "../agent/useAgentWorkspaceTicker";
@@ -44,13 +46,17 @@ function StockPlanScreen({ stock, draft, plan, close }: {
   </div>;
 }
 
-function NewPlanStart({ candidates, onStock, onOption, close }: {
-  candidates: Candidate[]; onStock: (stock: Candidate) => void; onOption: () => void; close: () => void;
+function NewPlanStart({ candidates, onStock, onOption, onCopilot, close }: {
+  candidates: Candidate[]; onStock: (stock: Candidate) => void; onOption: () => void; onCopilot: () => void; close: () => void;
 }) {
   return <section className="new-plan-start foundation-card" aria-label="New plan">
     <h2>New plan</h2>
     <TickerSearch label="Search ticker" candidates={candidates} onSelect={onStock} />
-    <div className="plan-actions"><Button onClick={onOption}>Plan an option</Button><Button onClick={close}>Cancel</Button></div>
+    <div className="plan-actions">
+      <Button onClick={onCopilot}>Options Copilot (Guided)</Button>
+      <Button onClick={onOption}>Plan an option</Button>
+      <Button onClick={close}>Cancel</Button>
+    </div>
   </section>;
 }
 
@@ -61,7 +67,7 @@ export default function Plans() {
     mutationFn: plansApi.checkArmedGuardrails,
     onSuccess: () => void plans.refetch(),
   });
-  const [editing, setEditing] = useState<Plan | "new" | "option" | null>(null);
+  const [editing, setEditing] = useState<Plan | "new" | "option" | "copilot" | null>(null);
   const [workingDraft, setWorkingDraft] = useState<ChartPlanDraft | null>(null);
   const [stock, setStock] = useState<Candidate | null>(null);
   const revision = typeof editing === "object" && editing?.draft.instrument === "stock" ? editing : null;
@@ -84,9 +90,11 @@ export default function Plans() {
     <p id="hold-help" className="sr-only">Hold the mouse button, Space, or Enter for 400 milliseconds to confirm a risk-adding paper order. Releasing, losing focus, or changing the plan cancels the hold.</p>
     {guardCheck.error && <p role="alert">{planError(guardCheck.error)}</p>}
     {guardCheck.data?.message && <p role="alert">{guardCheck.data.message}</p>}
-    {editing === "new" && <NewPlanStart candidates={candidates} onStock={setStock} onOption={() => setEditing("option")} close={close} />}
-    {editing && editing !== "new" && <PlanEditor key={editing === "option" ? "option" : `${editing.id}:${editing.revision}`} plan={editing === "option" ? undefined : editing} close={close} />}
+    {editing === "new" && <NewPlanStart candidates={candidates} onStock={setStock} onOption={() => setEditing("option")} onCopilot={() => setEditing("copilot")} close={close} />}
+    {editing === "copilot" && <OptionsCopilotBuilder onCreated={() => { setEditing(null); void plans.refetch(); }} onClose={close} />}
+    {editing && editing !== "new" && editing !== "copilot" && <PlanEditor key={editing === "option" ? "option" : `${editing.id}:${editing.revision}`} plan={editing === "option" ? undefined : editing} close={close} />}
     {empty && !editing && <PlansEmptyState onStock={() => setEditing("new")} onOption={() => setEditing("option")} />}
+    <ScenarioTreePanel plans={plans.data?.items ?? []} />
     <WorkingDrafts drafts={drafts} reopen={setWorkingDraft} />
     <PlanLists plans={plans} edit={setEditing} />
   </div>;

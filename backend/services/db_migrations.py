@@ -117,6 +117,34 @@ def history_and_contract_cache(conn: sqlite3.Connection) -> None:
     """)
 
 
+def scenario_trees(conn: sqlite3.Connection) -> None:
+    execute_schema(conn, """
+        CREATE TABLE scenario_trees (
+            id TEXT PRIMARY KEY,
+            root_plan_id TEXT NOT NULL REFERENCES engine_plans(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            underlying_conid INTEGER NOT NULL,
+            underlying_symbol TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE scenario_nodes (
+            id TEXT PRIMARY KEY,
+            tree_id TEXT NOT NULL REFERENCES scenario_trees(id) ON DELETE CASCADE,
+            parent_node_id TEXT REFERENCES scenario_nodes(id) ON DELETE CASCADE,
+            plan_id TEXT NOT NULL REFERENCES engine_plans(id) ON DELETE CASCADE,
+            label TEXT NOT NULL,
+            branch_kind TEXT NOT NULL CHECK(branch_kind IN ('primary', 'on_target', 'on_invalidation', 'on_reclaim', 'conditional')),
+            trigger_price TEXT,
+            trigger_condition TEXT CHECK(trigger_condition IN ('above', 'below', 'at_level') OR trigger_condition IS NULL),
+            status TEXT NOT NULL DEFAULT 'ready',
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_scenario_nodes_tree ON scenario_nodes (tree_id);
+        CREATE INDEX idx_scenario_nodes_plan ON scenario_nodes (plan_id);
+    """)
+
+
 def _check(conn: sqlite3.Connection) -> None:
     if [row[0] for row in conn.execute("PRAGMA integrity_check")] != ["ok"]:
         raise sqlite3.DatabaseError("Migration integrity check failed")

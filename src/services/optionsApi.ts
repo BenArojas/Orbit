@@ -1,5 +1,6 @@
 import { sidecarRequest } from "@/lib/sidecarClient";
 import type { OptionChain, OptionExpirations, OptionPair } from "@/types/optionPicker";
+import type { MiniOptionChainResponse, OptionIntentRequest, OptionIntentResponse } from "@/types/optionsCopilot";
 
 const base = "/data/options";
 export const optionsApi = {
@@ -9,4 +10,13 @@ export const optionsApi = {
     sidecarRequest<OptionChain>("GET", `${base}/chain/${id}?${new URLSearchParams({ expiration })}`, undefined, signal),
   contract: (id: number, expiration: string, strike: number, signal?: AbortSignal) =>
     sidecarRequest<OptionPair>("GET", `${base}/contract/${id}?${new URLSearchParams({ expiration, strike: String(strike) })}`, undefined, signal),
+  miniChain: (id: number, expiration: string, strikesAroundAtm = 5, signal?: AbortSignal) =>
+    sidecarRequest<MiniOptionChainResponse>(
+      "GET",
+      `${base}/mini-chain/${id}?${new URLSearchParams({ expiration, strikes_around_atm: String(strikesAroundAtm) })}`,
+      undefined,
+      signal,
+    ),
+  proposeIntent: (request: OptionIntentRequest) =>
+    sidecarRequest<OptionIntentResponse>("POST", `${base}/copilot/propose`, request),
 };

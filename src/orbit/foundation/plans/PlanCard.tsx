@@ -13,17 +13,22 @@ export function PlanCard({ plan, edit }: { plan: Plan; edit: () => void }) {
   const { draft } = plan;
   const orderState = liveState ?? plan.order_state;
   const hasSubmitted = !!orderState && orderState.status !== "not_submitted";
-  const actionLabel = draft.instrument === "option"
-    ? "Place long option"
-    : draft.trigger ? "Arm breakout" : "Place stock plan";
+  const actionLabel = draft.instrument === "option_spread"
+    ? "Place vertical spread"
+    : draft.instrument === "option"
+      ? "Place long option"
+      : draft.trigger ? "Arm breakout" : "Place stock plan";
   const holdRevision = `${plan.id}:${plan.revision}:${preview.data?.checked_at ?? ""}:${preview.data?.quote.received_at ?? ""}`;
+  const kindLabel = draft.instrument === "option_spread" ? "Vertical Spread" : draft.instrument === "option" ? "Option" : "Stock";
 
   return <article className="foundation-card plan-card" data-agent-hidden="">
-    <h3>{draft.horizon === "intraday" ? "Intraday" : "Swing"} · {draft.instrument === "option" ? "Option" : "Stock"} · contract {draft.conid}</h3>
+    <h3>{draft.horizon === "intraday" ? "Intraday" : "Swing"} · {kindLabel} · contract {draft.conid}</h3>
     <p>Revision {plan.revision} · {draft.playbook ? playbookNames[draft.playbook] : "No playbook"}</p>
     <p>Budget ${draft.risk_budget} · limit ${draft.entry}{draft.trigger && ` · trigger $${draft.trigger}`}</p>
     {draft.instrument === "stock" ? <p>Stop ${draft.stop} · targets {draft.targets.map((t) => `$${t}`).join(" / ")}</p>
-      : <p>Full premium at risk. Manual exit only; no bracket, automatic stop, or automatic target.</p>}
+      : draft.instrument === "option_spread" && draft.spread
+        ? <p>{draft.spread.underlying_symbol} {draft.spread.expiry} ${draft.spread.long_strike}/${draft.spread.short_strike} {draft.spread.spread_type === "bull_call" ? "Bull Call" : "Bear Put"} · Defined-risk BAG debit spread.</p>
+        : <p>Full premium at risk. Manual exit only; no bracket, automatic stop, or automatic target.</p>}
     <div className="plan-actions">
       <Button disabled={hasSubmitted} onClick={edit}>Edit plan</Button>
       <Button disabled={watch.isPending || hasSubmitted} onClick={() => watch.mutate()}>{draft.watching ? "Stop watching" : "Watch it"}</Button>
@@ -47,6 +52,12 @@ function PreflightConsole({ plan, preview, submit, actionLabel, holdRevision }: 
   return <section aria-label="Preflight console" className="plan-console">
       <h3>Preflight snapshot</h3>
       <Sizing size={preview.data.sizing} />
+      {preview.data.what_if?.status === "available" && (
+        <p className="whatif-preview">
+          Broker whatIf preview · Margin change: {preview.data.what_if.init_margin_change ?? "n/a"} ·
+          Est. commission: {preview.data.what_if.commission ?? "n/a"} {preview.data.what_if.commission_currency ?? ""}
+        </p>
+      )}
       <p>{preview.data.market_data_type === "delayed" ? "Delayed" : preview.data.market_data_type} data · {preview.data.quote.freshness} when checked · {preview.data.quote.received_at ?? "timestamp unavailable"}</p>
       {preview.data.blocks.length
         ? <ul>{preview.data.blocks.map((block) => <li key={block}>{blockNames[block] ?? block}</li>)}</ul>

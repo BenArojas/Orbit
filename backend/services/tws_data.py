@@ -76,7 +76,18 @@ class TwsDataService:
     _US_EQUITY_EXCHANGES = frozenset({"NASDAQ", "NYSE", "ARCA", "AMEX", "BATS", "IEX", "ISLAND", "NMS"})
 
     async def get_conid(self, symbol: str, sec_type: str = "", force_refresh: bool = False) -> int:
-        if sec_type in ("", "STK") and not force_refresh:
+        from constants.index_contracts import is_supported_index
+        want_index = sec_type.upper() == "IND" or (not sec_type and is_supported_index(symbol))
+        if want_index and not force_refresh:
+            direct_ind = getattr(self.adapter, "resolve_us_index", None)
+            if callable(direct_ind):
+                found = await direct_ind(symbol)
+                if found is not None:
+                    await self.db.upsert_instrument(
+                        found["conid"], found["symbol"], found["companyHeader"], found["secType"]
+                    )
+                    return found["conid"]
+        if sec_type in ("", "STK") and not want_index and not force_refresh:
             direct = getattr(self.adapter, "resolve_us_stock", None)
             if callable(direct):
                 found = await direct(symbol)

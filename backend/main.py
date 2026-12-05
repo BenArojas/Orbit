@@ -371,6 +371,8 @@ from routers.product_data import router as product_data_router
 app.include_router(product_data_router)
 from routers.plan_engine import router as plan_engine_router
 app.include_router(plan_engine_router)
+from routers.scenarios import router as scenarios_router
+app.include_router(scenarios_router)
 from routers.chart_plan_drafts import router as chart_plan_drafts_router
 app.include_router(chart_plan_drafts_router)
 from routers.review import router as review_router

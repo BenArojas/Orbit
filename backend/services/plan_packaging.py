@@ -11,7 +11,31 @@ def sizing(draft: PlanDraft, tick):
     _validate_tick(prices, tick)
     if draft.instrument == "option":
         return _position_sizing(draft.entry * 100, draft.entry * 100, draft.risk_budget, "Full premium before fees")
+    if draft.instrument == "option_spread" and draft.spread is not None:
+        return _spread_sizing(draft)
     return _stock_sizing(draft.entry, draft.stop, draft.risk_budget)
+
+
+def _spread_sizing(draft: PlanDraft):
+    from domain.option_pricing import vertical_spread_metrics
+    sp = draft.spread
+    m = vertical_spread_metrics(
+        long_strike=sp.long_strike,
+        short_strike=sp.short_strike,
+        net_debit=draft.entry,
+        right=sp.right,
+        risk_budget=draft.risk_budget,
+    )
+    return {
+        "quantity": m["contracts"],
+        "unit_risk": str(m["unit_risk"]),
+        "planned_risk": str(m["max_loss"]),
+        "notional": str(m["max_loss"]),
+        "max_profit": str(m["max_profit"]),
+        "spread_width": str(m["spread_width"]),
+        "breakeven": str(m["breakeven"]),
+        "risk_description": "Defined-risk vertical debit spread (max loss = net debit x 100 x contracts, before fees)",
+    }
 
 
 def chart_stock_sizing(entry, stop, risk_budget, tick):
@@ -89,7 +113,7 @@ def package(plan, size, *, now):
         deadline = bounds[1] - timedelta(minutes=5)
         expires = min(expires, deadline) if expires else deadline
     entry = _entry_template(draft, expires)
-    if draft.instrument == "option":
+    if draft.instrument in ("option", "option_spread"):
         return [{**entry, "role": "entry", "order_ref": base + ":entry", "quantity": quantity, "transmit": True}]
     lots = [quantity] if len(draft.targets) == 1 else [quantity // 2, quantity - quantity // 2]
     legs = []

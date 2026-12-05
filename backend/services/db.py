@@ -44,8 +44,9 @@ from typing import Any
 _ET = ZoneInfo("America/New_York")
 
 from config import SQLITE_DB_PATH
-from services.db_migrations import broker_positions, broker_records, chart_plan_drafts, history_and_contract_cache, local_watchlists, migrate_database, plan_engine
+from services.db_migrations import broker_positions, broker_records, chart_plan_drafts, history_and_contract_cache, local_watchlists, migrate_database, plan_engine, scenario_trees
 from services.plan_store import PlanStore
+from services.scenario_store import ScenarioStore
 from services.broker_position_store import BrokerPositionStore
 from services.review_store import ReviewStore
 from services.db_baseline import DbBaseline
@@ -82,7 +83,7 @@ log = logging.getLogger("parallax.db")
 # the ICE Dollar Index (returns {"error": "No symbol found"}). Users
 # who want a dollar proxy can add UUP manually.
 class DatabaseService(
-    PlanStore, BrokerPositionStore, ReviewStore, DbBaseline,
+    PlanStore, ScenarioStore, BrokerPositionStore, ReviewStore, DbBaseline,
     DbTriggerRules,
     DbSetupPlans,
     DbTriggerHits,
@@ -137,7 +138,7 @@ class DatabaseService(
         conn = self._connect()
         try:
             backup = migrate_database(
-                conn, self.db_path, (self._baseline_schema, local_watchlists, broker_records, plan_engine, broker_positions, chart_plan_drafts, history_and_contract_cache)
+                conn, self.db_path, (self._baseline_schema, local_watchlists, broker_records, plan_engine, broker_positions, chart_plan_drafts, history_and_contract_cache, scenario_trees)
             )
             self.migration_backup_path = str(backup) if backup else None
             conn.execute("PRAGMA journal_mode=WAL")
