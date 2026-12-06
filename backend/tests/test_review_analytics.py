@@ -5,6 +5,7 @@ import hashlib
 import json
 from datetime import datetime, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -85,6 +86,9 @@ async def review_app(tmp_path):
     app.add_middleware(SidecarSecurityMiddleware, secret=SECRET)
     app.include_router(review_router)
     app.state.db = db
+    app.state.tws_adapter = SimpleNamespace(
+        is_connected=lambda: True, connected_account_id=lambda: ACCT, account_mode=lambda: "paper",
+    )
     yield app
     await db.close()
 
@@ -124,6 +128,19 @@ def test_review_journal_replay_and_export(review_app):
     assert csv_res.status_code == 200 and "plan-win" in csv_res.text and ACCT not in csv_res.text
     json_res = client.get("/engine/review/export?format=json", headers=HEADERS)
     assert json.loads(json_res.text)["summary"]["closed_trades"] == 3 and ACCT not in json_res.text
+
+
+@pytest.mark.parametrize("adapter", [None, SimpleNamespace(is_connected=lambda: True)])
+def test_review_with_unverified_identity_hides_existing_history(review_app, adapter):
+    review_app.state.tws_adapter = adapter
+    with TestClient(review_app) as client:
+        snapshot = client.get("/engine/review", headers=HEADERS).json()
+        assert not snapshot["connected"] and not snapshot["trades"]
+        assert client.get("/engine/review/trades/plan-win/replay", headers=HEADERS).status_code == 404
+        export = client.get("/engine/review/export?format=json", headers=HEADERS).json()
+        assert export["summary"]["closed_trades"] == 0
+        saved = client.put("/engine/review/trades/plan-win/journal", headers=HEADERS, json={"notes": "blocked"})
+        assert saved.status_code == 404
 
 
 def test_spread_leg_slippage_and_partial_target_early_exit():

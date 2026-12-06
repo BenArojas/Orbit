@@ -24,7 +24,7 @@ class BrokerPositionStore:
                     )
                     self._conn.executemany(
                         "INSERT INTO broker_position_changes (payload) VALUES (?)",
-                        [(json.dumps(change),) for change in changes],
+                        [(json.dumps({**change, "account_hash": account_hash}),) for change in changes],
                     )
                 self._conn.execute(
                     "INSERT INTO broker_position_baselines VALUES (?, ?, ?, ?) "

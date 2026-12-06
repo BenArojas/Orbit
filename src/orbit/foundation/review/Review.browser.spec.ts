@@ -50,6 +50,15 @@ async function stopBackend() {
 
 test("Review preserves stories, results and unmatched activity after process restart", async ({ page, request }) => {
   await startBackend();
+  await page.addInitScript((token) => {
+    Object.defineProperty(window, "isTauri", { value: true });
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {
+      invoke: async (command: string) => {
+        if (command === "sidecar_session") return token;
+        throw new Error(`Unsupported fixture command: ${command}`);
+      },
+    } });
+  }, headers["X-Orbit-Session"]);
   let fail = false;
   await page.route("http://127.0.0.1:8000/**", async (route) => {
     const url = new URL(route.request().url());
@@ -72,12 +81,18 @@ test("Review preserves stories, results and unmatched activity after process res
     catch { return false; }
   }).toBe(true);
   await review();
-  await expect(page.getByText(/No Orbit trade stories yet/)).toBeVisible();
+  await expect(page.getByText(/Connect an account to view Review/)).toBeVisible();
   await control("review/baseline");
+  await review();
+  await expect(page.getByText(/No Orbit trade stories yet/)).toBeVisible();
   await control("review/pending");
   await control("review/replay");
   await review();
   await verifyJournal(page);
+  await control("account/U999999/4001");
+  await expect(page.getByRole("main").getByText("Live account", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("article", { name: "NVDA · Stock", exact: true })).toHaveCount(0);
+  await expect(page.getByText(/No Orbit trade stories yet/)).toBeVisible();
   await stopBackend();
   await startBackend();
   await control("review/replay");
@@ -103,7 +118,7 @@ async function verifyJournal(page: import("@playwright/test").Page) {
   await expect(story.getByText("Buy fill")).toHaveCount(1);
   await expect(story.getByText("Sell fill")).toHaveCount(1);
   await expect(story.getByText("Stop tightened")).toBeVisible();
-  await expect(page.getByRole("row").filter({ hasText: "0.3700 R" })).toContainText("50%");
+  await expect(page.getByRole("table", { name: "Playbook results" }).getByRole("row").filter({ hasText: "0.3700 R" })).toContainText("50%");
   const broker = page.getByRole("region", { name: "Broker activity" });
   const fills = broker.getByRole("button", { name: /NVDA.*1 fill/ });
   const table = broker.getByRole("table", { name: "NVDA fills" });

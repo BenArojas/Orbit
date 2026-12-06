@@ -81,3 +81,12 @@
 .review-replay-modal { width: min(100%, 48rem); max-height: 90vh; overflow: auto; padding: 0; }
 .review-replay-canvas { width: 100%; height: 300px; border-block: 1px solid var(--edge); }
 .review-replay-markers { margin: 0; padding: .75rem 1.25rem 1rem; display: grid; gap: .35rem; font-size: .9em; }
+
+
+.review-heading-title { display:flex; align-items:center; gap:10px; }
+.review-scope-badge { font-size:12px; font-weight:600; padding:3px 9px; border-radius:999px; background:color-mix(in srgb,var(--c30) 12%,var(--card)); color:var(--c30); }
+.review-scope-badge[data-mode=live] { background:color-mix(in srgb,var(--warn) 16%,var(--card)); color:var(--warn); }
+.review-disconnected { display:grid; gap:8px; padding:20px; }
+.review-disconnected h2, .review-disconnected p { margin:0; }
+.review-disconnected p { color:var(--ink2); }
+.review-connect-link { display:inline-flex; align-items:center; margin-top:4px; padding:8px 14px; border-radius:8px; background:var(--s30); color:var(--on30); text-decoration:none; font-weight:600; font-size:13px; }

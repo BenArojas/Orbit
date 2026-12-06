@@ -1,11 +1,43 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@ui-sdk/react/button";
+import { CheckSquare } from "lucide-react";
 import type { RoutinePhase } from "@/types/routine";
 import { detectMarketPhase, ROUTINE_PHASE_LABELS, ROUTINE_STEPS } from "./routineModel";
 import { useDailyRoutine } from "./useDailyRoutine";
 
 const PHASES: RoutinePhase[] = ["pre_market", "open", "close"];
+
+function RoutinePhaseControls({ phase, onPhase, onClose }: {
+  phase: RoutinePhase; onPhase: (phase: RoutinePhase) => void; onClose: () => void;
+}) {
+  return <div className="routine-controls">
+    <div className="routine-phases" role="group" aria-label="Market phase">
+      {PHASES.map((item) => <Button key={item} type="button" aria-pressed={phase === item} onClick={() => onPhase(item)}>
+        {ROUTINE_PHASE_LABELS[item]}
+      </Button>)}
+    </div>
+    <Button type="button" className="routine-close" onClick={onClose}>Close</Button>
+  </div>;
+}
+
+function RoutineStepList({ steps, completedIds, onToggle, onOpen }: {
+  steps: typeof ROUTINE_STEPS; completedIds: readonly string[];
+  onToggle: (id: string) => void; onOpen: (path: string) => void;
+}) {
+  return <ul className="routine-steps">
+    {steps.map((step) => {
+      const checked = completedIds.includes(step.id);
+      return <li key={step.id} data-done={checked || undefined}>
+        <label className="routine-step-label">
+          <input type="checkbox" checked={checked} onChange={() => onToggle(step.id)} />
+          <span className="routine-step-copy"><strong>{step.title}</strong><span>{step.description}</span></span>
+        </label>
+        <Button type="button" className="routine-cta" onClick={() => onOpen(step.path)}>{step.ctaLabel}</Button>
+      </li>;
+    })}
+  </ul>;
+}
 
 export function DailyRoutineDrawer({
   open,
@@ -28,51 +60,19 @@ export function DailyRoutineDrawer({
   const doneCount = ROUTINE_STEPS.filter((s) => completedIds.includes(s.id)).length;
 
   return (
-    <section className="daily-routine-drawer foundation-card" aria-label="Today's Routine">
+    <section className="daily-routine-drawer" aria-label="Today's Routine">
       <div className="routine-header">
-        <div>
+        <div className="routine-title">
+          <span className="routine-icon"><CheckSquare size={16} aria-hidden="true" /></span>
           <strong>Today&apos;s Routine</strong>
-          <small>
+          <span className="routine-progress">
             {doneCount} of {ROUTINE_STEPS.length} complete
-          </small>
+          </span>
         </div>
-        <div className="compare-seg" role="group" aria-label="Market phase">
-          {PHASES.map((p) => (
-            <Button key={p} aria-pressed={phase === p} onClick={() => setPhase(p)}>
-              {ROUTINE_PHASE_LABELS[p]}
-            </Button>
-          ))}
-        </div>
-        <Button onClick={onClose}>Close</Button>
+        <RoutinePhaseControls phase={phase} onPhase={setPhase} onClose={onClose} />
       </div>
-      <ul className="routine-steps">
-        {steps.map((step) => {
-          const checked = completedIds.includes(step.id);
-          return (
-            <li key={step.id} data-done={checked || undefined}>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={() => toggleStep(step.id)}
-                />
-                <span>
-                  <strong>{step.title}</strong>
-                  <small>{step.description}</small>
-                </span>
-              </label>
-              <Button
-                onClick={() => {
-                  navigate(step.path);
-                  onClose();
-                }}
-              >
-                {step.ctaLabel}
-              </Button>
-            </li>
-          );
-        })}
-      </ul>
+      <RoutineStepList steps={steps} completedIds={completedIds} onToggle={toggleStep}
+        onOpen={(path) => { navigate(path); onClose(); }} />
     </section>
   );
 }

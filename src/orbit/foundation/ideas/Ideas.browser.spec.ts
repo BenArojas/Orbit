@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { extname, resolve } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import type { AddressInfo } from "node:net";
+import { checkSavedLeaders } from "./ideasBrowserLeaders";
 
 let server: Server;
 let backend: ChildProcess;
@@ -359,6 +360,7 @@ if (gateway) test("Ideas read-only Gateway journeys with isolated local edits an
 });
 
 if (!gateway) test("chart draft keeps the chart mounted and reopens saved work", async ({ page }) => {
+  await installChartStreamFixture(page);
   let historyUnavailable = false;
   await page.route("http://127.0.0.1:8000/**", async (route) => {
     const url = new URL(route.request().url());
@@ -737,32 +739,6 @@ if (!gateway) test("Ideas pauses offline, keeps published leaders, and resumes m
   await expect(chart.getByRole("form", { name: "Draft a stock plan" })).toBeVisible();
 });
 
-async function checkSavedLeaders(page: Page) {
-  await page.getByRole("button", { name: "Leaders", exact: true }).click();
-  const leaders = page.getByRole("region", { name: "Leaders" });
-  await expect(leaders.getByText(/Fred6725.*Stale/)).toBeVisible();
-  await expect(leaders.getByRole("columnheader", { name: "Published RS" })).toBeVisible();
-  await expect(leaders.getByRole("row").filter({ hasText: "NVDA" })).toContainText("88");
-  await expect(leaders.getByText(/fixture-revision/)).toBeHidden();
-  await leaders.getByText("Source details", { exact: true }).click();
-  await expect(leaders.getByText(/fixture-revision/)).toHaveCount(0);
-  await expect(leaders.getByRole("columnheader", { name: "Actions" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Show pro details" }).click();
-  await page.getByRole("button", { name: "Ideas", exact: true }).click();
-  await page.getByRole("button", { name: "Leaders", exact: true }).click();
-  await leaders.getByText("Source details", { exact: true }).click();
-  await expect(leaders.getByText(/fixture-revision/)).toBeVisible();
-  await leaders.getByText("Source details", { exact: true }).click();
-  for (const theme of ["light", "dark"]) {
-    if (await page.locator(".plan-agent-shell").getAttribute("data-theme") !== theme) {
-      await page.getByRole("button", { name: "Toggle theme", exact: true }).click();
-    }
-    await page.setViewportSize({ width: theme === "dark" ? 1024 : 1440, height: 1000 });
-    await expect(leaders.getByRole("table")).toBeVisible();
-    expect(await leaders.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
-  }
-}
 
 async function installIdeasMarketFixture(page: Page) {
   const session = { connected: false, marketReads: 0, analysisReads: 0 };

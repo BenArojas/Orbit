@@ -32,19 +32,36 @@ def test_review_retains_verified_results_and_unmatched_after_reconnect(tmp_path)
     path = str(tmp_path / "review.db")
     with TestClient(app(path)) as client:
         assert client.get("/engine/review").status_code == 401
-        assert read(client)["trades"] == []
+        disconnected = read(client)
+        assert disconnected["connected"] is False and disconnected["trades"] == [] and disconnected["unmatched"] == []
         assert client.post("/fixture/review/baseline", headers=HEADERS).is_success
         assert client.post("/fixture/review/pending", headers=HEADERS).is_success
         pending = read(client)
+        assert pending["connected"] is True and pending["account_mode"] == "paper"
         assert next(row for row in pending["trades"] if row["conid"] == 1)["net_realized_usd"] is None
         assert pending["playbooks"][0]["trades"] == 1
         assert client.post("/fixture/review/replay", headers=HEADERS).is_success
         snapshot = read(client)
         assert_results(snapshot)
         assert snapshot == read(client)
+        # Switching to a Live account isolates Review strictly to that account (0 paper trades/fills shown).
+        assert client.post("/fixture/account/U999999/4001", headers=HEADERS).is_success
+        live_snap = read(client)
+        assert live_snap["connected"] is True and live_snap["account_mode"] == "live"
+        assert live_snap["trades"] == [] and live_snap["playbooks"] == [] and live_snap["unmatched"] == []
+        paper_plan_id = snapshot["trades"][0]["plan_id"]
+        journal = client.put(
+            f"/engine/review/trades/{paper_plan_id}/journal", headers=HEADERS,
+            json={"tags": ["chased"], "notes": "wrong account", "market_posture": None},
+        )
+        assert journal.status_code == 404
     with TestClient(app(path)) as client:
-        assert read(client) == snapshot
+        # After process restart, Review stays hidden until an account connects.
+        after_restart = read(client)
+        assert after_restart["connected"] is False and after_restart["trades"] == [] and after_restart["unmatched"] == []
         assert client.post("/fixture/review/replay", headers=HEADERS).is_success
+        reconnected = read(client)
+        assert {**reconnected, "last_reconciled_at": snapshot["last_reconciled_at"]} == snapshot
         assert_results(read(client))
         assert client.post("/fixture/memory/0", headers=HEADERS).is_success
         assert read(client)["memory"] is None

@@ -141,5 +141,8 @@ def unmatched_activity(fills, positions):
         {**fill, "kind": "execution", "id": fill["execution_id"], "at": utc(fill.get("executed_at")),
          "quantity": str(fill["quantity"]), "price": str(fill["price"])}
         for fill in fills
-    ] + [{**row["payload"], "id": f"position:{row['id']}"} for row in positions]
+    ] + [
+        {**{k: v for k, v in row["payload"].items() if k != "account_hash"}, "id": f"position:{row['id']}"}
+        for row in positions
+    ]
     return sorted(items, key=lambda row: (row.get("at") or row.get("observed_to") or "", row["id"]), reverse=True)

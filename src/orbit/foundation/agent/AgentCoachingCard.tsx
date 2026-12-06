@@ -46,7 +46,7 @@ export function AgentCoachingCard({
         </p>
       )}
       <CheckList checks={result.data.checks} />
-      <p className="dock-message agent-answer">{result.data.content}</p>
+      <p className="dock-coaching-body agent-answer">{result.data.content}</p>
     </>}
   </section>;
 }

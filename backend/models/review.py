@@ -183,6 +183,8 @@ class TradeReplayResponse(BaseModel):
 
 
 class ReviewSnapshot(BaseModel):
+    connected: bool = True
+    account_mode: Literal["paper", "live", "disconnected"] = "paper"
     trades: list[TradeStory]
     playbooks: list[MemoryStat]
     unmatched: list[UnmatchedActivity]

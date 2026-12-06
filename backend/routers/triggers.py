@@ -1,6 +1,6 @@
 """Trigger Rules + Hits + Templates Router — multi-condition edition."""
 import logging
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from deps import get_db, get_scanner, require_product_data
 from models import (
@@ -58,8 +58,8 @@ async def list_rules(db: DatabaseService = Depends(get_db)):
 @router.post("/rules", response_model=TriggerRuleResponse, status_code=201)
 async def create_rule(
     rule: TriggerRuleCreate,
+    request: Request,
     db: DatabaseService = Depends(get_db),
-    scanner: ScannerService = Depends(get_scanner),
 ):
     rule_id = await db.create_trigger_rule(
         name=rule.name,
@@ -76,7 +76,7 @@ async def create_rule(
     created = await db.get_trigger_rule(rule_id)
     if not created:
         raise HTTPException(500, "Failed to create rule")
-    await _refresh_stream_alerts(scanner)
+    await _refresh_stream_alerts(getattr(request.app.state, "scanner", None))
     return _annotate_rule(created)
 
 
@@ -84,8 +84,8 @@ async def create_rule(
 async def update_rule(
     rule_id: int,
     updates: TriggerRuleUpdate,
+    request: Request,
     db: DatabaseService = Depends(get_db),
-    scanner: ScannerService = Depends(get_scanner),
 ):
     fields = updates.model_dump(exclude_unset=True)
     if fields.get("conditions"):
@@ -101,15 +101,15 @@ async def update_rule(
         raise HTTPException(409, str(exc)) from exc
     if not updated:
         raise HTTPException(404, f"Rule {rule_id} not found")
-    await _refresh_stream_alerts(scanner)
+    await _refresh_stream_alerts(getattr(request.app.state, "scanner", None))
     return _annotate_rule(await db.get_trigger_rule(rule_id))
 
 
 @router.delete("/rules/{rule_id}", status_code=204)
 async def delete_rule(
     rule_id: int,
+    request: Request,
     db: DatabaseService = Depends(get_db),
-    scanner: ScannerService = Depends(get_scanner),
 ):
     try:
         deleted = await db.delete_trigger_rule(rule_id)
@@ -117,7 +117,7 @@ async def delete_rule(
         raise HTTPException(409, str(exc)) from exc
     if not deleted:
         raise HTTPException(404, f"Rule {rule_id} not found")
-    await _refresh_stream_alerts(scanner)
+    await _refresh_stream_alerts(getattr(request.app.state, "scanner", None))
 
 
 @router.get("/setup-plans", response_model=list[SetupPlanSummary])

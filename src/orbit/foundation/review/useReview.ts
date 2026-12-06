@@ -2,8 +2,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getReview, getTradeReplay, saveTradeJournal } from "@/services/reviewApi";
 import type { TradeJournalUpdate } from "@/types/review";
 
-export function useReview() {
-  return useQuery({ queryKey: ["review"], queryFn: ({ signal }) => getReview(signal), retry: false });
+export function useReview(scope: string) {
+  return useQuery({
+    queryKey: ["review", scope], queryFn: ({ signal }) => getReview(signal),
+    refetchOnMount: "always", gcTime: 0, retry: false,
+  });
 }
 
 export function useSaveTradeJournal() {
@@ -22,6 +25,7 @@ export function useTradeReplay(planId: string | null) {
     queryKey: ["review-replay", planId],
     queryFn: ({ signal }) => getTradeReplay(planId!, signal),
     enabled: planId !== null,
+    gcTime: 0,
     retry: false,
   });
 }

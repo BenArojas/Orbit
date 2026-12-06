@@ -170,6 +170,15 @@ actually run.
 - Paper graph evidence and unresolved acceptance checks:
   [`phase-2-progress.md`](../design/2026-11-12-plan-agent/phase-2-progress.md).
 
+## Review account isolation
+
+- Review reads, replay, ledger export, and end-of-day coaching are scoped to the
+  active connected broker account. Paper and live plan bindings, executions,
+  position changes, and journal writes never mix across accounts.
+- Disconnected Review responses contain no prior-account trades or broker
+  activity. The client asks the user to connect instead of exposing stale
+  account data. Journal writes for a plan outside the active account fail closed.
+
 ## Phase 4 Ideas data
 
 - `/engine/candidates` unions saved Fred leaders with Orbit-local watchlist

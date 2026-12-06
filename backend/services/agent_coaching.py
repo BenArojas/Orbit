@@ -10,10 +10,11 @@ from domain.trade_results import project_trades
 from models.agent_runtime import CoachingCheck, CritiqueResponse, DebriefMetrics, DebriefResponse
 from models.plan_engine import PlanDraft
 from services.agent_keychain import KeychainUnavailable
-from services.agent_memory import coaching_memory_summary
+from services.agent_memory import coaching_memory_summary, summarize_coaching_trades
 from services.agent_privacy import load_settings
 from services.agent_provider import ProviderUnavailable
 from services.plan_values import ET
+from services.review import connected_review_account
 
 
 def _et_day(iso_value: str | None) -> str | None:
@@ -26,7 +27,7 @@ def _et_day(iso_value: str | None) -> str | None:
         return None
 
 
-def _safe_holdings(adapter) -> list[dict] | None:
+def _safe_holdings(adapter, account_id: str | None = None) -> list[dict] | None:
     if adapter is None or not adapter.is_connected():
         return None
     snap = adapter.get_reconciliation()
@@ -40,7 +41,7 @@ def _safe_holdings(adapter) -> list[dict] | None:
             "market_value": float(getattr(p, "market_value", 0) or 0),
         }
         for p in getattr(snap, "positions", [])
-        if float(getattr(p, "position", 0)) != 0
+        if float(getattr(p, "position", 0)) != 0 and (account_id is None or getattr(p, "account", None) == account_id)
     ]
 
 
@@ -267,11 +268,19 @@ async def run_eod_debrief(state, db, *, session_date: str | None, include_ai: bo
     now = datetime.now(timezone.utc)
     today_et = now.astimezone(ET).date().isoformat()
     target_day = session_date or today_et
-    records = await db.review_records()
+    adapter = getattr(state, "tws_adapter", None)
+    account_id, account_hash, mode = connected_review_account(adapter)
+    if mode == "disconnected":
+        return DebriefResponse(
+            status="local_only", metrics=_build_debrief_metrics(target_day, today_et, [], [], None),
+            content="Connect your broker account to review its trades.", checks=[],
+            shared_positions=False, used_memory=False,
+        )
+    records = await db.review_records(account_id=account_id, account_hash=account_hash)
     trades, unmatched = project_trades(records, now, stories=True)
     settings = await load_settings(db)
-    positions = _safe_holdings(getattr(state, "tws_adapter", None)) if (settings.share_positions and target_day == today_et) else None
-    memory = await coaching_memory_summary(db, settings.memory_level)
+    positions = _safe_holdings(adapter, account_id) if settings.share_positions and target_day == today_et else None
+    memory = summarize_coaching_trades(trades) if settings.memory_level else None
     metrics = _build_debrief_metrics(target_day, today_et, trades, unmatched, positions)
     checks = _debrief_checks(metrics)
     payload = {"session": metrics.model_dump(), "checks": [c.model_dump() for c in checks]}

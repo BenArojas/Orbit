@@ -237,7 +237,7 @@ test("Plans covers drafting, shared risk, trusted hold submission, recovery, gua
         [...document.querySelectorAll("main, .workspace-content, .foundation-card")].every((el) => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
     }
   }
-  expect(mutations.every((path) => /^\/engine\/(size|risk-preview|risk-revisions|guardrails\/check-armed|chart-drafts\/(?:size|[\da-f-]{36})|plans(?:\/[^/]+\/(?:preview|revisions|submit|cancel-entry))?)$/.test(path) || path === "/settings/theme_mode")).toBe(true);
+  expect(mutations.every((path) => /^\/engine\/(size|risk-preview|risk-revisions|guardrails\/check-armed|chart-drafts\/(?:size|[\da-f-]{36})|plans(?:\/[^/]+\/(?:prewarm|preview|revisions|submit|cancel-entry))?)$/.test(path) || path === "/settings/theme_mode")).toBe(true);
   expect(mutations.some((path) => /^\/engine\/chart-drafts\/[\da-f-]{36}$/.test(path))).toBe(true);
   expect(errors).toEqual([]);
 });

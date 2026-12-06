@@ -69,6 +69,7 @@ export function ThesisPanel({ notes, onNotesChange }: { notes: string; onNotesCh
   const [symbol, setSymbol] = useState("");
   const [risk, setRisk] = useState("");
   const [horizon, setHorizon] = useState<"intraday" | "swing">("intraday");
+  const [showUpload, setShowUpload] = useState(false);
   const { inspect, propose, accept } = useThesis();
   const busy = propose.isPending || accept.isPending || inspect.isPending;
   const suggested = thesisFields(notes);
@@ -80,10 +81,13 @@ export function ThesisPanel({ notes, onNotesChange }: { notes: string; onNotesCh
         <label htmlFor="idea-notes">Idea notes</label>
         <Textarea id="idea-notes" aria-label="Idea notes" value={notes} onValueChange={onNotesChange}
           placeholder="What caught your attention? What would change your mind?" rows={4} />
-        <details className="plan-disclosure thesis-attachment">
-          <summary><Paperclip aria-hidden="true" size={15} />Attach chart screenshot</summary>
-          <ScreenshotInput symbol={symbol} inspect={inspect} />
-        </details>
+        <div className="thesis-attach-row">
+          <button type="button" className="thesis-attach-btn" aria-expanded={showUpload} onClick={() => setShowUpload((v) => !v)}>
+            <Paperclip aria-hidden="true" size={15} />
+            {showUpload ? "Hide chart screenshot" : "Attach chart screenshot"}
+          </button>
+        </div>
+        {showUpload && <ScreenshotInput symbol={symbol} inspect={inspect} />}
       </div>
       <ThesisSetup symbol={symbol} risk={risk} horizon={horizon} busy={busy} propose={propose} accept={accept}
         onSymbol={(value) => { setSymbol(value.toUpperCase()); inspect.reset(); clearProposal(); }}
@@ -113,11 +117,11 @@ function ThesisSetup({ symbol, risk, horizon, busy, propose, accept, onSymbol, o
   }}>
     <h3>Draft setup</h3>
     <div className="thesis-fields">
-      <label htmlFor="thesis-stock">Stock ticker<input id="thesis-stock" value={symbol} disabled={busy}
+      <label htmlFor="thesis-stock">Stock ticker<input id="thesis-stock" placeholder="e.g. NVDA" value={symbol} disabled={busy}
         maxLength={10} onChange={(event) => onSymbol(event.target.value)} /></label>
-      <Picker label="How long do you want to hold?" value={horizon} disabled={busy} onChange={onHorizon}
+      <Picker label="Hold length" accessibleLabel="How long do you want to hold?" value={horizon} disabled={busy} onChange={onHorizon}
         groups={[{ items: [{ value: "intraday", label: "Just today" }, { value: "swing", label: "Several sessions" }] }]} />
-      <label htmlFor="thesis-risk">Risk per alternative ($)<input id="thesis-risk" type="number" required min="0.01"
+      <label htmlFor="thesis-risk">Risk per alternative ($)<input id="thesis-risk" type="number" placeholder="250" required min="0.01"
         step="0.01" value={risk} disabled={busy} onChange={(event) => onRisk(event.target.value)} /></label>
     </div>
     <div className="thesis-submit">

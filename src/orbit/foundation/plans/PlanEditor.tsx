@@ -6,7 +6,7 @@ import { Picker } from "../components/Picker";
 import { playbookNames, type PlaybookId } from "../ideas/api";
 import { PlanCorrelationWarning } from "./PlanCorrelationWarning";
 import { planError, type Plan } from "./api";
-import { OptionPicker } from "./OptionPicker";
+import { OptionContractSection } from "./OptionContractSection";
 import { usePlanDraft } from "./usePlanDraft";
 
 type State = ReturnType<typeof usePlanDraft>;
@@ -22,18 +22,11 @@ export function PlanEditor({ plan, close }: { plan?: Plan; close: () => void }) 
       {plan ? "Edit option plan" : "Plan an option"}</h2><Button type="button" disabled={save.isPending} onClick={close}>Close editor</Button></header>
     {draft.conid > 0 && <><CatalystBadge conid={draft.conid} symbol={contract?.symbol ?? undefined} /><PlanCorrelationWarning conid={draft.conid} /></>}
     <fieldset disabled={save.isPending} className="option-editor-grid">
-      <section className="option-editor-section"><h3>Contract</h3>
-        {!plan && <OptionPicker select={select} invalidate={() => select(0)} />}
-        {plan && <div className="option-summary"><strong>{contract?.symbol ?? `Contract ${draft.conid}`}
-          {contract?.expiry && ` · ${contract.expiry} · $${contract.strike} ${contract.right ?? ""}`}</strong></div>}
-        {!plan && <details className="plan-disclosure option-contract-id"><summary>Enter contract ID manually</summary>
-          <label>Contract ID<input type="number" min="1" step="1" value={draft.conid || ""}
-            onChange={(event) => select(Number(event.target.value))} /></label></details>}
-      </section>
+      <OptionContractSection plan={plan} conid={draft.conid} contract={contract} select={select} />
       <section className="option-editor-section"><h3>Premium and risk</h3>
         <div className="option-premium-fields">
-          <label>Option premium limit<input inputMode="decimal" value={draft.entry} onChange={(event) => update({ entry: event.target.value })} /></label>
-          <label>Risk budget ($)<input aria-label="Risk budget" inputMode="decimal" value={draft.risk_budget}
+          <label>Option premium limit<input aria-label="Option premium limit" inputMode="decimal" placeholder="e.g. 4.20" value={draft.entry} onChange={(event) => update({ entry: event.target.value })} /></label>
+          <label>Risk budget ($)<input aria-label="Risk budget" inputMode="decimal" placeholder="500" value={draft.risk_budget}
             onChange={(event) => update({ risk_budget: event.target.value })} /></label>
         </div>
         <OptionEstimate state={state} />
@@ -58,17 +51,17 @@ function OptionEstimate({ state }: { state: State }) {
 }
 
 function OptionPlanSettings({ state: { draft, update } }: { state: State }) {
-  return <details className="plan-disclosure"><summary>Plan options</summary>
+  return <div className="option-plan-settings">
+    <h4>Plan settings</h4>
     <div className="option-premium-fields">
       <Picker label="Trade horizon" value={draft.horizon} onChange={(horizon) => update({ horizon })}
         groups={[{ items: [{ value: "swing", label: "Swing" }, { value: "intraday", label: "Intraday" }] }]} />
       <Picker label="Playbook" value={draft.playbook ?? ""} onChange={(value) => update({ playbook: value || null })}
         groups={[{ items: [{ value: "", label: "No playbook" }, ...Object.entries(playbookNames).map(([value, label]) => ({ value: value as PlaybookId, label }))] }]} />
     </div>
-    <label>Entry expiry (optional, UTC)<input value={draft.entry_expires_at ?? ""}
+    <label>Entry expiry (optional, UTC)<input placeholder="YYYY-MM-DDTHH:MM:SSZ" value={draft.entry_expires_at ?? ""}
       onChange={(event) => update({ entry_expires_at: event.target.value || null })} /></label>
     <label className="option-watch"><input type="checkbox" checked={draft.watching}
-      onChange={(event) => update({ watching: event.target.checked })} />Watch plan</label>
-    {draft.watching && <p>Checks prices while Plans is open.</p>}
-  </details>;
+      onChange={(event) => update({ watching: event.target.checked })} /><span>Watch plan live while Plans is open</span></label>
+  </div>;
 }

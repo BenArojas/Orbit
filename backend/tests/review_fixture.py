@@ -85,6 +85,7 @@ def app(path):
     broker, adapter = ReviewBroker(), TwsBrokerAdapter()
     adapter._ib = broker
     adapter.attach_storage(db)
+    application.state.tws_adapter = adapter
     application.include_router(router)
 
     @application.post("/fixture/review/{stage}")
@@ -104,6 +105,15 @@ def app(path):
     async def memory(level: int):
         await db.set_setting(SETTING_KEY, json.dumps({"memory_level": level}))
         return {"level": level}
+
+    @application.post("/fixture/account/{account_id}/{port}")
+    async def switch_account(account_id: str, port: int):
+        broker.managedAccounts = lambda: [account_id]
+        broker.inventory = []
+        broker.replay = []
+        await adapter.disconnect()
+        await adapter.connect("127.0.0.1", port, 1)
+        return {"connected": adapter.is_connected(), "mode": adapter.account_mode()}
 
     return application
 

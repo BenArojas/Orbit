@@ -6,34 +6,60 @@ from datetime import datetime, timezone
 
 
 class ReviewStore:
-    async def review_records(self):
+    async def review_records(self, *, account_id: str | None = None, account_hash: str | None = None):
         def read():
             self._conn.execute("BEGIN")
             try:
-                return self._read_review_tables()
+                return self._read_review_tables(account_id=account_id, account_hash=account_hash)
             finally:
                 self._conn.rollback()
         return await self._run_read(read)
 
-    def _read_review_tables(self):
-        plans = self._review_payloads("SELECT payload FROM engine_plans ORDER BY id")
-        conids = sorted({int(p["draft"]["conid"]) for p in plans if p.get("draft", {}).get("conid")})
+    def _scoped_review_rows(self, account_id: str | None, account_hash: str) -> dict:
+        bound_rows = self._fetchall("SELECT plan_id FROM engine_bindings WHERE account_hash = ?", (account_hash,))
+        bound_ids = {row["plan_id"] for row in bound_rows}
+        plans = [p for p in self._review_payloads("SELECT payload FROM engine_plans ORDER BY id") if p["id"] in bound_ids]
+        revisions = [r for r in self._review_payloads("SELECT payload FROM engine_revisions ORDER BY plan_id, revision") if r["id"] in bound_ids]
+        refs = self._fetchall(
+            "SELECT engine_orders.*, account_hash FROM engine_orders JOIN engine_bindings USING(plan_id) WHERE account_hash = ?",
+            (account_hash,),
+        )
+        events = [e for e in self._review_payloads(
+            "SELECT event_id, plan_id, kind, payload FROM engine_events ORDER BY rowid", keep_columns=True,
+        ) if e["plan_id"] in bound_ids]
+        fills = [f for f in self._read_broker_executions() if account_id is not None and f.get("account") == account_id]
+        changes = self._review_payloads("SELECT id, payload FROM broker_position_changes ORDER BY id", keep_columns=True)
+        unmatched = [row for row in changes if row["payload"].get("account_hash") == account_hash]
+        last_row = self._fetchone(
+            "SELECT MAX(observed_at) AS observed_at FROM broker_position_baselines WHERE account_hash = ?", (account_hash,),
+        )
+        return {"plans": plans, "revisions": revisions, "refs": refs, "events": events,
+                "fills": fills, "unmatched": unmatched, "last_row": last_row}
+
+    def _unscoped_review_rows(self) -> dict:
         return {
-            "plans": plans,
+            "plans": self._review_payloads("SELECT payload FROM engine_plans ORDER BY id"),
             "revisions": self._review_payloads("SELECT payload FROM engine_revisions ORDER BY plan_id, revision"),
             "refs": self._fetchall("SELECT engine_orders.*, account_hash FROM engine_orders JOIN engine_bindings USING(plan_id)"),
             "events": self._review_payloads(
                 "SELECT event_id, plan_id, kind, payload FROM engine_events ORDER BY rowid", keep_columns=True,
             ),
             "fills": self._read_broker_executions(),
-            "unmatched": self._review_payloads(
-                "SELECT id, payload FROM broker_position_changes ORDER BY id", keep_columns=True,
-            ),
+            "unmatched": self._review_payloads("SELECT id, payload FROM broker_position_changes ORDER BY id", keep_columns=True),
+            "last_row": self._fetchone("SELECT MAX(observed_at) AS observed_at FROM broker_position_baselines"),
+        }
+
+    def _read_review_tables(self, *, account_id: str | None = None, account_hash: str | None = None):
+        rows = self._scoped_review_rows(account_id, account_hash) if account_hash is not None else self._unscoped_review_rows()
+        plans = rows.pop("plans")
+        last_row = rows.pop("last_row")
+        conids = sorted({int(p["draft"]["conid"]) for p in plans if p.get("draft", {}).get("conid")})
+        return {
+            "plans": plans,
+            **rows,
             "journals": self._read_trade_journals(),
             "daily_bars": self._read_daily_bars_for_conids(conids),
-            "last_reconciled_at": self._fetchone(
-                "SELECT MAX(observed_at) AS observed_at FROM broker_position_baselines",
-            )["observed_at"],
+            "last_reconciled_at": last_row["observed_at"] if last_row else None,
         }
 
     def _read_trade_journals(self) -> dict[str, dict]:
@@ -78,6 +104,7 @@ class ReviewStore:
         self,
         plan_id: str,
         *,
+        account_hash: str,
         tags: list[str],
         notes: str,
         market_posture: str | None,
@@ -87,7 +114,10 @@ class ReviewStore:
 
         def _write() -> dict | None:
             assert self._conn is not None
-            exists = self._fetchone("SELECT 1 AS ok FROM engine_plans WHERE id = ?", (plan_id,))
+            exists = self._fetchone(
+                "SELECT 1 FROM engine_bindings WHERE plan_id = ? AND account_hash = ?",
+                (plan_id, account_hash),
+            )
             if not exists:
                 return None
             with self._conn:

@@ -4,6 +4,7 @@ import { Button } from "@ui-sdk/react/button";
 import { marketScannerApi } from "@/services/marketScannerApi";
 import type { ScannerHygieneFilters, ScannerPresetId, ScannerRow } from "@/types/marketScanner";
 import { CatalystBadge } from "../components/CatalystBadge";
+import { Picker } from "../components/Picker";
 import { errorText, type Candidate } from "./api";
 
 const PRESET_LIST: { id: ScannerPresetId; label: string }[] = [
@@ -28,6 +29,33 @@ function fmtCompactDollar(value: number | null): string {
   return `$${value.toLocaleString()}`;
 }
 
+function ScannerNumberField({ label, min, step, value, onChange }: {
+  label: string; min: number; step: number; value: number; onChange: (value: number) => void;
+}) {
+  return <label className="scanner-field"><span>{label}</span>
+    <input type="number" min={min} step={step} value={value}
+      onChange={(event) => onChange(Number(event.target.value))} />
+  </label>;
+}
+
+function ScannerPresetBar({ preset, onChange }: {
+  preset: ScannerPresetId; onChange: (preset: ScannerPresetId) => void;
+}) {
+  return <div className="scanner-presets" role="group" aria-label="Scanner presets">
+    {PRESET_LIST.map((item) => <Button key={item.id} aria-pressed={preset === item.id} onClick={() => onChange(item.id)}>
+      {item.label}
+    </Button>)}
+  </div>;
+}
+
+function ScannerResults({ items, open }: { items: ScannerRow[]; open: (candidate: Candidate, compare?: boolean) => void }) {
+  if (!items.length) return null;
+  return <div className="setup-results">
+    <div className="setup-heading" aria-hidden="true"><span>Ticker</span><span>Live scan snapshot</span><span>Actions</span></div>
+    {items.map((row) => <ScannerResultRow key={row.conid} row={row} open={open} />)}
+  </div>;
+}
+
 function ScannerFiltersBar({
   filters,
   onChange,
@@ -37,46 +65,19 @@ function ScannerFiltersBar({
 }) {
   return (
     <div className="scanner-hygiene" aria-label="Liquidity hygiene filters">
-      <label>
-        Min price ($)
-        <input
-          type="number"
-          min={1}
-          step={1}
-          value={filters.min_price}
-          onChange={(e) => onChange({ ...filters, min_price: Math.max(0.5, Number(e.target.value) || 0.5) })}
-        />
-      </label>
-      <label>
-        Min avg $ vol ($M)
-        <input
-          type="number"
-          min={0}
-          step={1}
-          value={Math.round(filters.min_avg_dollar_volume / 1_000_000)}
-          onChange={(e) => onChange({ ...filters, min_avg_dollar_volume: Math.max(0, (Number(e.target.value) || 0) * 1_000_000) })}
-        />
-      </label>
-      <label>
-        Min daily swing (%)
-        <input
-          type="number"
-          min={0}
-          step={0.5}
-          value={filters.min_daily_swing_pct}
-          onChange={(e) => onChange({ ...filters, min_daily_swing_pct: Math.max(0, Number(e.target.value) || 0) })}
-        />
-      </label>
-      <label>
-        Rows
-        <select
-          value={filters.limit}
-          onChange={(e) => onChange({ ...filters, limit: Number(e.target.value) })}
-        >
-          <option value={25}>Top 25</option>
-          <option value={50}>Top 50</option>
-        </select>
-      </label>
+      <ScannerNumberField label="Min price ($)" min={1} step={1} value={filters.min_price}
+        onChange={(value) => onChange({ ...filters, min_price: Math.max(0.5, value || 0.5) })} />
+      <ScannerNumberField label="Min avg $ vol ($M)" min={0} step={1} value={Math.round(filters.min_avg_dollar_volume / 1_000_000)}
+        onChange={(value) => onChange({ ...filters, min_avg_dollar_volume: Math.max(0, (value || 0) * 1_000_000) })} />
+      <ScannerNumberField label="Min daily swing (%)" min={0} step={0.5} value={filters.min_daily_swing_pct}
+        onChange={(value) => onChange({ ...filters, min_daily_swing_pct: Math.max(0, value || 0) })} />
+      <Picker
+        label="Rows"
+        accessibleLabel="Scanner row limit"
+        value={String(filters.limit)}
+        groups={[{ items: [{ value: "25", label: "Top 25" }, { value: "50", label: "Top 50" }] }]}
+        onChange={(v) => onChange({ ...filters, limit: Number(v) })}
+      />
     </div>
   );
 }
@@ -120,6 +121,15 @@ function ScannerResultRow({
   );
 }
 
+function ScannerHeader({ connected, fetching, onRefresh }: {
+  connected: boolean; fetching: boolean; onRefresh: () => void;
+}) {
+  return <div className="setup-scan-header"><div>
+    <h2>Whole-Market Live Scanner</h2>
+    <p role="status">Streams top 25–50 US stocks from IBKR with liquidity hygiene filters.</p>
+  </div><Button disabled={!connected || fetching} onClick={onRefresh}>{fetching ? "Scanning…" : "Refresh scan"}</Button></div>;
+}
+
 export function LiveScanner({
   open,
   connected,
@@ -139,29 +149,9 @@ export function LiveScanner({
 
   return (
     <section className="foundation-card setup-scan" aria-label="Whole-market live scanner">
-      <div className="setup-scan-header">
-        <div>
-          <h2>Whole-Market Live Scanner</h2>
-          <p role="status">
-            Streams top 25–50 US stocks from IBKR with liquidity hygiene filters.
-          </p>
-        </div>
-        <Button disabled={!connected || scan.isFetching} onClick={() => void scan.refetch()}>
-          {scan.isFetching ? "Scanning…" : "Refresh scan"}
-        </Button>
-      </div>
+      <ScannerHeader connected={connected} fetching={scan.isFetching} onRefresh={() => void scan.refetch()} />
 
-      <div className="scanner-presets" role="group" aria-label="Scanner presets">
-        {PRESET_LIST.map((item) => (
-          <Button
-            key={item.id}
-            aria-pressed={preset === item.id}
-            onClick={() => setPreset(item.id)}
-          >
-            {item.label}
-          </Button>
-        ))}
-      </div>
+      <ScannerPresetBar preset={preset} onChange={setPreset} />
 
       <ScannerFiltersBar filters={filters} onChange={setFilters} />
 
@@ -171,18 +161,7 @@ export function LiveScanner({
       {scan.data && scan.data.items.length === 0 && !scan.data.note && (
         <p role="status">No US stocks matched the current preset and liquidity filters.</p>
       )}
-      {scan.data && scan.data.items.length > 0 && (
-        <div className="setup-results">
-          <div className="setup-heading" aria-hidden="true">
-            <span>Ticker</span>
-            <span>Live scan snapshot</span>
-            <span>Actions</span>
-          </div>
-          {scan.data.items.map((row) => (
-            <ScannerResultRow key={row.conid} row={row} open={open} />
-          ))}
-        </div>
-      )}
+      {scan.data && <ScannerResults items={scan.data.items} open={open} />}
     </section>
   );
 }

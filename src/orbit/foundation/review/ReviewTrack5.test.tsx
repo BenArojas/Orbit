@@ -12,10 +12,14 @@ vi.mock("@/services/reviewApi", () => ({
   getTradeReplay: vi.fn(),
   exportReviewLedger: vi.fn(),
 }));
+vi.mock("@/hooks/usePaperBrokerConnection", () => ({
+  usePaperBrokerStatus: () => ({ status: { data: { connected: true, account_mode: "paper", connected_port: 4002 } } }),
+}));
 
 import { exportReviewLedger, getReview, getTradeReplay, saveTradeJournal } from "@/services/reviewApi";
 
 const SNAPSHOT: ReviewSnapshot = {
+  connected: true, account_mode: "paper",
   trades: [{
     plan_id: "plan-1", conid: 101, symbol: "NVDA", instrument: "stock", direction: "long",
     playbook: "bo", traded_revision: 1, status: "closed",

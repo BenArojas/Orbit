@@ -35,6 +35,12 @@ class FakeBroker:
     def is_connected(self):
         return True
 
+    def connected_account_id(self):
+        return "DU999999"
+
+    def account_mode(self):
+        return "paper"
+
     def get_reconciliation(self):
         return NS(positions=[
             NS(conid=101, symbol="NVDA", position=50, market_value=5000, account="DU999999", unrealized_pnl=100),
@@ -127,6 +133,15 @@ def test_eod_debrief_local_and_ai_modes(coaching_app):
     assert res_ai.json()["status"] == "answered"
     assert CANARY not in res_ai.json()["content"]
     assert len(sent) >= 1
+
+
+def test_disconnected_debrief_does_not_call_provider(coaching_app):
+    app, _, sent = coaching_app
+    app.state.tws_adapter = None
+    response = TestClient(app).post("/agent/debrief", headers=HEADERS, json={"include_ai": True})
+    assert response.status_code == 200
+    assert "Connect your broker account" in response.json()["content"]
+    assert not response.json()["used_memory"] and not sent
 
 
 def test_devils_advocate_strips_derived_checks_on_privacy_revocation(coaching_app):

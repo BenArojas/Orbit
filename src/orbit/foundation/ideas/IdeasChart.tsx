@@ -105,7 +105,7 @@ function PriceChart({ data, name, active, toggle, timeframe, draftPanel, planLev
   const remove = useDeleteDrawing(name.conid);
   useEffect(() => { useDrawingsStore.getState().resetDrawingsForConidChange(); }, [name.conid]);
   const { chart, visible, hoverTime } = useIdeasPriceChart({ host, detachDrawings, data, theme, active, liveBars });
-  useSessionOverlays(chart?.api ?? null, chart?.candles ?? null, data?.overlays, showOverlays);
+  useSessionOverlays(chart?.api ?? null, chart?.candles ?? null, data?.overlays, showOverlays, chart?.isDisposed);
   const hasCandles = !!data && (data.candles.length > 0 || liveBars.length > 0);
   return <>
     {hasCandles && <>
@@ -119,7 +119,7 @@ function PriceChart({ data, name, active, toggle, timeframe, draftPanel, planLev
       {hasCandles && data ? <>
         <div className="ideas-chart-resize"><div className="ideas-chart-host" ref={host} aria-label={`${name.symbol} price chart`} />
           {chart && <DrawingsLayer chart={chart.api} series={chart.candles} containerRef={host} conid={name.conid} candles={data.candles} beforeChartRemove={detachDrawings} hidePriceLabels persistAnchorEdits />}</div>
-        <ChartPlanLevelsLayer series={chart?.candles ?? null} containerRef={host} plan={planLevels} atr14={data.overlays?.atr_14 ?? null} />
+        <ChartPlanLevelsLayer series={chart?.candles ?? null} containerRef={host} plan={planLevels} atr14={data.overlays?.atr_14 ?? null} isDisposed={chart?.isDisposed} />
         <div className="chart-footnote"><output className="sr-only" aria-label="Visible chart range">Visible bars: {visible}</output><span>Drawings: {drawings.data?.length ?? "unavailable"} · {timeframe} · {liveBars.some((bar) => !bar.complete) ? "includes forming candle" : "completed bars"}</span><span role="status">{historyMessage}</span></div>
         {writes[writes.length - 1] === "error" && <p role="alert">Drawing was not saved. Reconnect and try again.</p>}
         {!!drawings.data?.length && <details><summary>Drawing levels</summary><ul>{drawings.data.map((drawing) => <li key={drawing.id}>{drawing.kind.replace(/_/g, " ")}: {drawing.anchors.map((anchor) => valueText(anchor.price)).join(" → ")}</li>)}</ul></details>}
@@ -202,6 +202,34 @@ export default function IdeasChart({ name, draftPanel, draftAction, planLevels }
     feed={live.state} history={history} historyMessage={historyMessage} retry={retry} />;
 }
 
+function ChartTopBar({ name, timeframe, setTimeframe, showOverlays, setShowOverlays,
+  showExtendedHours, onToggleExtended, draftAction, data, liveBars, feed, chartReady, offline, hasCandles, retry }: {
+  name: Candidate; timeframe: ChartTimeframe; setTimeframe: (next: ChartTimeframe) => void;
+  showOverlays: boolean; setShowOverlays: (next: boolean) => void;
+  showExtendedHours: boolean; onToggleExtended: () => void; draftAction?: ReactNode;
+  data?: ChartEvidence; liveBars: readonly ChartStreamBar[]; feed: ChartFeedState;
+  chartReady: boolean; offline: boolean; hasCandles: boolean; retry?: () => void;
+}) {
+  return <div className="ideas-row chart-topbar">
+    <div><h2>{name.symbol} chart</h2>
+      {hasCandles && (offline ? <div className="chart-last-available"><strong>Last available · Broker disconnected</strong>
+        <ChartReading data={data} bars={liveBars} /></div>
+        : <ChartReading data={data} bars={liveBars} state={supportsChartStream(timeframe) ? feed : undefined} retry={retry} />)}
+    </div>
+    {(!offline || hasCandles) && <div className="ideas-row chart-controls">
+      <Picker label="Timeframe" accessibleLabel="Chart timeframe" value={timeframe} groups={chartTimeframeGroups} onChange={setTimeframe} />
+      <Button type="button" aria-pressed={showOverlays} onClick={() => setShowOverlays(!showOverlays)}>Key levels &amp; VWAP</Button>
+      <Button type="button" aria-pressed={showExtendedHours} onClick={onToggleExtended}
+        title="Display-only extended hours candles. Orders remain regular hours (RTH) only.">
+        Extended hrs {showExtendedHours ? "On" : "Off"}
+      </Button>
+      {chartReady && <ChartPriceAlert key={name.conid} stock={name}
+        initialPrice={liveBars[liveBars.length - 1]?.candle.close ?? data?.candles[data.candles.length - 1]?.close} />}
+      {chartReady && draftAction}
+    </div>}
+  </div>;
+}
+
 function ChartWorkspace({ name, timeframe, setTimeframe, active, toggle, showOverlays, setShowOverlays,
   showExtendedHours, onToggleExtended, draftPanel, draftAction, planLevels, data, liveBars,
   feed, history: { query, connection }, historyMessage, retry }: {
@@ -219,26 +247,11 @@ function ChartWorkspace({ name, timeframe, setTimeframe, active, toggle, showOve
   const emptyReason = connection === "disconnected" ? "disconnected" : connection === "unavailable" ? "connection-unavailable"
     : query.isPending || query.isFetching ? "loading" : "history-unavailable";
   const issues = [...new Set(query.data?.issues ?? [])];
-  return <section><div className="ideas-row chart-topbar">
-    <div><h2>{name.symbol} chart</h2>
-      {hasCandles && (offline ? <div className="chart-last-available"><strong>Last available · Broker disconnected</strong>
-        <ChartReading data={data} bars={liveBars} /></div>
-        : <ChartReading data={data} bars={liveBars} state={supportsChartStream(timeframe) ? feed : undefined} retry={retry} />)}
-    </div>
-    {(!offline || hasCandles) && <div className="ideas-row chart-controls">
-      <Picker label="Timeframe" accessibleLabel="Chart timeframe" value={timeframe} groups={chartTimeframeGroups} onChange={setTimeframe} />
-      <Button type="button" aria-pressed={showOverlays} onClick={() => setShowOverlays(!showOverlays)}>
-        Key levels &amp; VWAP
-      </Button>
-      <Button type="button" aria-pressed={showExtendedHours} onClick={onToggleExtended}
-        title="Display-only extended hours candles. Orders remain regular hours (RTH) only.">
-        Extended hrs {showExtendedHours ? "On" : "Off"}
-      </Button>
-      {chartReady && <ChartPriceAlert key={name.conid} stock={name}
-        initialPrice={liveBars[liveBars.length - 1]?.candle.close ?? data?.candles[data.candles.length - 1]?.close} />}
-      {chartReady && draftAction}
-    </div>}
-  </div>
+  return <section><ChartTopBar name={name} timeframe={timeframe} setTimeframe={setTimeframe}
+    showOverlays={showOverlays} setShowOverlays={setShowOverlays}
+    showExtendedHours={showExtendedHours} onToggleExtended={onToggleExtended}
+    draftAction={draftAction} data={data} liveBars={liveBars} feed={feed}
+    chartReady={chartReady} offline={offline} hasCandles={hasCandles} retry={retry} />
     {showExtendedHours && <p className="chart-rth-notice" role="status">Extended hours display only — all orders remain regular trading hours (RTH) only.</p>}
     <PriceChart name={name} data={data} active={active} toggle={toggle} timeframe={data?.timeframe ?? timeframe}
       draftPanel={draftPanel} planLevels={planLevels} showOverlays={showOverlays}

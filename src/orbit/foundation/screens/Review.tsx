@@ -1,6 +1,8 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { RotateCw } from "lucide-react";
 import { Button } from "@ui-sdk/react/button";
+import { usePaperBrokerStatus } from "@/hooks/usePaperBrokerConnection";
 import { exportReviewLedger } from "@/services/reviewApi";
 import type { ReviewSnapshot } from "@/types/review";
 import { AgentMemory } from "../agent/AgentMemory";
@@ -25,6 +27,14 @@ function triggerDownload(content: string, filename: string, mime: string) {
   URL.revokeObjectURL(url);
 }
 
+function ReviewDisconnected() {
+  return <section className="foundation-card review-disconnected" aria-label="Connect account for Review">
+    <h2>Connect an account to view Review</h2>
+    <p>Trade stories, performance metrics, and broker fills are strictly scoped to your active account so paper and live histories never mix.</p>
+    <p><Link to="/settings#paper-broker" className="review-connect-link">Connect IB Gateway or TWS in Settings</Link></p>
+  </section>;
+}
+
 function ReviewSections({
   data, exporting, onExport, onDebrief, onReplay,
 }: {
@@ -32,6 +42,7 @@ function ReviewSections({
   onExport: (format: "csv" | "json") => void;
   onDebrief?: () => void; onReplay: (planId: string) => void;
 }) {
+  if (data.connected === false) return <ReviewDisconnected />;
   return <div className="review-sections">
     {!data.trades.length && !data.playbooks.length && <p className="review-empty">No Orbit trade stories yet. Playbook results appear after your first verified closed trade.</p>}
     {data.analytics && <PerformanceOverview summary={data.analytics.summary} exporting={exporting} onExport={onExport} onDebrief={onDebrief} />}
@@ -46,8 +57,35 @@ function ReviewSections({
   </div>;
 }
 
+function ReviewHeader({ data, isError, isFetching, onRefresh }: {
+  data?: ReviewSnapshot; isError: boolean; isFetching: boolean; onRefresh: () => void;
+}) {
+  return <header className="review-heading">
+    <div className="review-heading-title"><h1>Review</h1>
+      {data?.connected && data.account_mode && data.account_mode !== "disconnected" && (
+        <span className="review-scope-badge" data-mode={data.account_mode}>
+          {data.account_mode === "live" ? "Live account" : "Paper account"}
+        </span>
+      )}
+    </div>
+    {!isError && <Button type="button" aria-label="Refresh review" title="Refresh review" disabled={isFetching} onClick={onRefresh}><RotateCw size={16} aria-hidden="true" /></Button>}
+  </header>;
+}
+
 export default function Review() {
-  const { data, isPending, isError, isFetching, refetch } = useReview();
+  const { status } = usePaperBrokerStatus();
+  const broker = status.isError ? undefined : status.data;
+  const mode = !broker?.connected || broker.account_mode === "unknown" ? "disconnected" : broker.account_mode;
+  const scope = broker ? `${mode}:${broker.connected_port ?? ""}` : "checking";
+  return <AccountReview key={scope} scope={scope} mode={broker ? mode : undefined} />;
+}
+
+function AccountReview({ scope, mode }: { scope: string; mode?: string }) {
+  const query = useReview(scope);
+  const { isError, isFetching, refetch } = query;
+  const snapshot = query.data;
+  const data = !isError && query.isFetchedAfterMount && (!mode || snapshot?.account_mode === mode)
+    ? snapshot : undefined;
   const openCoaching = useAgentCoachingTrigger();
   const [replayPlanId, setReplayPlanId] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -63,12 +101,18 @@ export default function Review() {
   }
 
   return <div className="workspace-content review-workspace" data-agent-hidden>
-    <header className="review-heading"><h1>Review</h1>
-      {!isError && <Button type="button" aria-label="Refresh review" title="Refresh review" disabled={isFetching} onClick={() => void refetch()}><RotateCw size={16} aria-hidden="true" /></Button>}
-    </header>
-    {isPending && <p role="status">Loading review…</p>}
+    <ReviewHeader data={data} isError={isError} isFetching={isFetching} onRefresh={() => void refetch()} />
+    {!data && !isError && <p role="status">Loading review…</p>}
     {isError && <div className="review-error"><p role="alert">Review is unavailable. Try again.</p><Button onClick={() => void refetch()}>Retry review</Button></div>}
-    {data && <ReviewSections data={data} exporting={exporting} onExport={(fmt) => void handleExport(fmt)} onDebrief={openCoaching ? () => openCoaching({ kind: "debrief" }) : undefined} onReplay={setReplayPlanId} />}
-    <TradeReplayDialog planId={replayPlanId} onClose={() => setReplayPlanId(null)} />
+    {data && (
+      <ReviewSections
+        data={data}
+        exporting={exporting}
+        onExport={(fmt) => void handleExport(fmt)}
+        onDebrief={openCoaching ? () => openCoaching({ kind: "debrief" }) : undefined}
+        onReplay={(planId) => setReplayPlanId(planId)}
+      />
+    )}
+    {data?.connected && replayPlanId && <TradeReplayDialog planId={replayPlanId} onClose={() => setReplayPlanId(null)} />}
   </div>;
 }

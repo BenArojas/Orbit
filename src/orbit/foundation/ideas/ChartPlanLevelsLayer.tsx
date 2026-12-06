@@ -8,13 +8,15 @@ export function ChartPlanLevelsLayer({
   containerRef,
   plan,
   atr14,
+  isDisposed,
 }: {
   series: ISeriesApi<"Candlestick"> | null;
   containerRef: RefObject<HTMLDivElement | null>;
   plan?: ChartPlanLevelDraft;
   atr14: number | null;
+  isDisposed?: () => boolean;
 }) {
-  const { dragging } = useChartPlanLevels({ series, containerRef, plan, atr14 });
+  const { dragging } = useChartPlanLevels({ series, containerRef, plan, atr14, isDisposed });
   if (!plan) return null;
   const rLevels = plan.entry != null && plan.stop != null && Math.abs(plan.entry - plan.stop) > 0
     ? [1, 2, 3].map((mult) => {

@@ -144,6 +144,8 @@ export type UnmatchedActivity = BrokerActivity & (
       after: string; unexplained_delta: string }
 );
 export type ReviewSnapshot = {
+  connected?: boolean;
+  account_mode?: "paper" | "live" | "disconnected";
   trades: TradeStory[]; playbooks: MemoryStat[]; unmatched: UnmatchedActivity[];
   memory: MemoryStat[] | null; last_reconciled_at: string | null;
   analytics?: ReviewAnalytics;

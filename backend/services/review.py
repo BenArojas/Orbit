@@ -1,7 +1,9 @@
 """Read and project the journal for the trusted desktop Review workspace."""
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timezone
+from typing import Literal
 
 from domain.review_analytics import build_review_analytics
 from domain.review_export import export_ledger_csv, export_ledger_json
@@ -12,14 +14,43 @@ from models.review import ReviewSnapshot, TradeJournal, TradeReplayResponse
 from services.agent_privacy import load_settings
 
 
-async def build_review(db) -> ReviewSnapshot:
-    records = await db.review_records()
+def connected_review_account(adapter) -> tuple[str | None, str | None, Literal["paper", "live", "disconnected"]]:
+    """Return (account_id, account_hash, mode) for the active broker account."""
+    if adapter is None or not adapter.is_connected():
+        return None, None, "disconnected"
+    get_account = getattr(adapter, "connected_account_id", None)
+    get_mode = getattr(adapter, "account_mode", None)
+    if not callable(get_account) or not callable(get_mode):
+        return None, None, "disconnected"
+    account_id = get_account()
+    mode = get_mode()
+    if not account_id or mode not in ("paper", "live"):
+        return None, None, "disconnected"
+    return account_id, hashlib.sha256(account_id.encode()).hexdigest(), mode
+
+
+async def build_review(db, adapter=None) -> ReviewSnapshot:
+    account_id, account_hash, mode = connected_review_account(adapter)
+    if mode == "disconnected":
+        return ReviewSnapshot(
+            connected=False,
+            account_mode="disconnected",
+            trades=[],
+            playbooks=[],
+            memory=None,
+            unmatched=[],
+            last_reconciled_at=None,
+            analytics=build_review_analytics([]),
+        )
+    records = await db.review_records(account_id=account_id, account_hash=account_hash)
     now = datetime.now(timezone.utc)
     trades, unmatched = project_trades(records, now, stories=True)
     stats = playbook_stats(trades)
     analytics = build_review_analytics(trades)
     settings = await load_settings(db)
     return ReviewSnapshot(
+        connected=True,
+        account_mode=mode,
         trades=trades,
         playbooks=stats,
         memory=stats if settings.memory_level else None,
@@ -29,15 +60,21 @@ async def build_review(db) -> ReviewSnapshot:
     )
 
 
-async def save_trade_journal(db, plan_id: str, *, tags: list[str], notes: str, market_posture: str | None) -> TradeJournal | None:
+async def save_trade_journal(db, plan_id: str, *, tags: list[str], notes: str, market_posture: str | None, adapter=None) -> TradeJournal | None:
+    _, account_hash, _ = connected_review_account(adapter)
+    if account_hash is None:
+        return None
     saved = await db.upsert_trade_journal(
-        plan_id, tags=tags, notes=notes.strip(), market_posture=market_posture,
+        plan_id, account_hash=account_hash, tags=tags, notes=notes.strip(), market_posture=market_posture,
     )
     return TradeJournal.model_validate(saved) if saved is not None else None
 
 
-async def build_trade_replay_for_plan(db, plan_id: str) -> TradeReplayResponse | None:
-    records = await db.review_records()
+async def build_trade_replay_for_plan(db, plan_id: str, adapter=None) -> TradeReplayResponse | None:
+    account_id, account_hash, mode = connected_review_account(adapter)
+    if mode == "disconnected":
+        return None
+    records = await db.review_records(account_id=account_id, account_hash=account_hash)
     plan = next((p for p in records["plans"] if p["id"] == plan_id), None)
     if plan is None:
         return None
@@ -60,9 +97,13 @@ async def build_trade_replay_for_plan(db, plan_id: str) -> TradeReplayResponse |
     return TradeReplayResponse.model_validate(replay)
 
 
-async def export_review_ledger(db, fmt: str) -> tuple[str, str, str]:
-    records = await db.review_records()
-    trades, _ = project_trades(records, datetime.now(timezone.utc), stories=False)
+async def export_review_ledger(db, fmt: str, adapter=None) -> tuple[str, str, str]:
+    account_id, account_hash, mode = connected_review_account(adapter)
+    if mode == "disconnected":
+        trades = []
+    else:
+        records = await db.review_records(account_id=account_id, account_hash=account_hash)
+        trades, _ = project_trades(records, datetime.now(timezone.utc), stories=False)
     analytics = build_review_analytics(trades)
     if fmt == "json":
         return export_ledger_json(trades, analytics), "application/json", "orbit-review-ledger.json"

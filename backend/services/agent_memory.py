@@ -20,6 +20,10 @@ async def coaching_memory_summary(db, level) -> dict | None:
         return None
     records = await db.review_records()
     trades, _ = project_trades(records, datetime.now(timezone.utc))
+    return summarize_coaching_trades(trades)
+
+
+def summarize_coaching_trades(trades: list[dict]) -> dict:
     closed = [t for t in trades if t["status"] == "closed"]
     analytics = build_review_analytics(closed)
     tag_counts = Counter(

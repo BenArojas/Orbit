@@ -181,6 +181,9 @@ def fixture_app(path, *, gateway=False):
 
     @app.get("/broker/status")
     async def broker_status():
+        fixture_adapter = getattr(app.state, "tws_adapter", None)
+        if fixture_adapter is not None:
+            return fixture_adapter.get_status(True)
         if adapter:
             return adapter.get_status(await adapter.check_api_server())
         return {"connected": True, "adapter_state": "connected", "connected_port": 4002,
