@@ -76,7 +76,7 @@ export default function Review() {
   const { status } = usePaperBrokerStatus();
   const broker = status.isError ? undefined : status.data;
   const mode = !broker?.connected || broker.account_mode === "unknown" ? "disconnected" : broker.account_mode;
-  const scope = broker ? `${mode}:${broker.connected_port ?? ""}` : "checking";
+  const scope = broker ? `${mode}:${broker.connection_id ?? broker.connected_port ?? ""}` : "checking";
   return <AccountReview key={scope} scope={scope} mode={broker ? mode : undefined} />;
 }
 

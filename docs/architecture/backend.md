@@ -178,6 +178,9 @@ actually run.
 - Disconnected Review responses contain no prior-account trades or broker
   activity. The client asks the user to connect instead of exposing stale
   account data. Journal writes for a plan outside the active account fail closed.
+- Broker status includes an opaque identifier for each connection. Review reloads
+  when it changes, and the Agent Dock hides debriefs from the previous connection,
+  including responses that arrive after a switch or disconnect.
 
 ## Phase 4 Ideas data
 

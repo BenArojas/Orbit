@@ -15,6 +15,7 @@ interface AgentDockProps {
   overlay: boolean;
   pinned: boolean;
   ticker: string | null;
+  brokerScope?: string;
   coachingRequest?: { id: number; trigger: CoachingTrigger } | null;
   onClose: () => void;
   onTogglePin: () => void;
@@ -128,11 +129,11 @@ function DockComposer({ ticker, connected, sending, message, setMessage, input, 
   </form>;
 }
 
-export function AgentDock({ open, overlay, pinned, ticker, coachingRequest, onClose, onTogglePin, onRestoreFocus }: AgentDockProps) {
+export function AgentDock({ open, overlay, pinned, ticker, brokerScope, coachingRequest, onClose, onTogglePin, onRestoreFocus }: AgentDockProps) {
   const { data, isPending, isError } = useAgentRuntime();
   const [privacy, setPrivacy] = useState(false);
   const { message, setMessage, thread, send, sending } = useAgentDockConversation();
-  const coaching = useAgentCoaching(data?.settings.connection);
+  const coaching = useAgentCoaching(brokerScope, data?.settings.connection);
   const lastHandledRef = useRef<number | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -140,17 +141,17 @@ export function AgentDock({ open, overlay, pinned, ticker, coachingRequest, onCl
   const provider = connected ? providerDisplay[data.settings.connection.provider].name : "No provider connected";
 
   useEffect(() => {
-    if (coachingRequest && coachingRequest.id !== lastHandledRef.current) {
-      lastHandledRef.current = coachingRequest.id;
-      coaching.run(coachingRequest.trigger);
-    }
-  }, [coachingRequest, coaching]);
+    if (!coachingRequest || coachingRequest.id === lastHandledRef.current) return;
+    if (coachingRequest.trigger.kind === "debrief" && !brokerScope) return;
+    lastHandledRef.current = coachingRequest.id;
+    coaching.run(coachingRequest.trigger);
+  }, [brokerScope, coachingRequest, coaching]);
   useEffect(() => { if (open && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight; }, [open, overlay, thread, coaching.result]);
 
   return <DockFrame {...{ open, overlay, onClose, onRestoreFocus }}>
     <DockHeading {...{ ticker, pinned, overlay, onClose, onTogglePin }} />
     <div className="dock-coaching-bar" data-agent-hidden="">
-      <Button type="button" disabled={coaching.pending} onClick={() => coaching.run({ kind: "debrief" })}>{coaching.pending ? "Checking…" : "EOD Debrief"}</Button>
+      <Button type="button" disabled={!brokerScope || coaching.pending} onClick={() => coaching.run({ kind: "debrief" })}>{coaching.pending ? "Checking…" : "EOD Debrief"}</Button>
     </div>
     <div className="dock-conversation" ref={scroll} role="log" aria-label="Conversation" data-agent-hidden="">
       <AgentCoachingCard result={coaching.result} pending={coaching.pending} error={coaching.error} onDismiss={coaching.clear} />

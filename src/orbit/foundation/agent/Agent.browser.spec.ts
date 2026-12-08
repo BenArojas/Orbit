@@ -23,6 +23,69 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => { await new Promise<void>((done) => server.close(() => done())); });
 
+async function installDebriefFixture(page: Page) {
+  let mode: "paper" | "live" | "unknown" = "paper";
+  let session = 1;
+  let release!: () => void;
+  const heldResponse = new Promise<void>((done) => { release = done; });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "isTauri", { value: true });
+    Object.defineProperty(window, "__TAURI_INTERNALS__", { value: { invoke: async () => "debrief-test-session" } });
+  });
+  await page.route("http://127.0.0.1:8000/**", async (route) => {
+    switch (new URL(route.request().url()).pathname) {
+      case "/session/status": return route.fulfill({ json: { authenticated: true } });
+      case "/broker/status": return route.fulfill({ json: {
+        connected: mode !== "unknown", account_mode: mode, connection_id: `session-${session}`,
+        connected_port: mode === "live" ? 4001 : 4002,
+      } });
+      case "/agent/status": return route.fulfill({ json: {
+        credential: "missing", settings: { connection: { provider: "openai", model: null } },
+      } });
+      case "/agent/debrief": {
+        const content = `${mode} debrief for session ${session}`;
+        if (mode === "live") await heldResponse;
+        return route.fulfill({ json: { status: "local_only", content, checks: [], used_memory: false, shared_positions: false,
+          metrics: { session_date: "2026-12-08", closed_trades: 1, net_realized_usd: "10", average_r: null,
+            followed_plan_count: 1, deviated_count: 0, unmatched_count: 0 } } });
+      }
+      default: return route.fulfill({ status: 503, json: {} });
+    }
+  });
+  return { switchAccount(next: typeof mode) { mode = next; session++; }, release };
+}
+
+test("EOD Debrief clears old account results and ignores a late response after disconnect", async ({ page }) => {
+  const broker = await installDebriefFixture(page);
+  await page.goto(baseURL);
+  await page.getByRole("button", { name: "Open Orbit Agent" }).click();
+  const debrief = page.getByRole("button", { name: "EOD Debrief", exact: true });
+  const oldPaper = page.getByText("paper debrief for session 1", { exact: true });
+  await debrief.click();
+  await expect(oldPaper).toBeVisible();
+
+  broker.switchAccount("live");
+  await expect(page.locator(".foundation-notice")).toHaveText("Live account", { timeout: 10_000 });
+  await expect(oldPaper).toHaveCount(0);
+
+  const pending = page.waitForRequest((request) => request.url().endsWith("/agent/debrief"));
+  await debrief.click();
+  await pending;
+  await expect(page.getByRole("button", { name: "Checking…", exact: true })).toBeVisible();
+  broker.switchAccount("unknown");
+  await expect(debrief).toBeEnabled({ timeout: 10_000 });
+  const lateResult = page.waitForResponse((response) => response.url().endsWith("/agent/debrief"));
+  broker.release();
+  await lateResult;
+
+  broker.switchAccount("paper");
+  await page.waitForResponse(async (response) => response.url().endsWith("/broker/status")
+    && (await response.json()).connection_id === "session-4");
+  await expect(page.getByText("live debrief for session 2", { exact: true })).toHaveCount(0);
+  await debrief.click();
+  await expect(page.getByText("paper debrief for session 4", { exact: true })).toBeVisible();
+});
+
 test("agent setup, screenshot drafts, order refusal, and quota fallback", async ({ page }) => {
   let connection = { provider: "openai", model: null as string | null, custom_images: false, custom_tools: false };
   const credentials: Record<string, string> = { openai: "missing", openrouter: "missing", vercel: "missing" };

@@ -21,6 +21,7 @@ class ReconciliationSummary(BaseModel):
 class BrokerStatus(BaseModel):
     connected: bool
     connected_port: int | None = None
+    connection_id: str | None = None
     adapter_state: BrokerAdapterState
     account_mode: AccountMode = "unknown"
     kill_switch_active: bool

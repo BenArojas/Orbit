@@ -31,6 +31,10 @@ function ShellWorkspace() {
   const setTheme = useSettingsStore((state) => state.setThemeMode);
   const loadSettings = useSettingsStore((state) => state.loadSettings);
   const { status: broker } = usePaperBrokerStatus();
+  const brokerData = broker.isError ? undefined : broker.data;
+  const brokerScope = brokerData?.connected
+    ? brokerData.connection_id ?? `${brokerData.account_mode}:${brokerData.connected_port}`
+    : brokerData && "disconnected";
   const isLive = broker.data?.connected === true && (
     broker.data.account_mode === "live"
     || broker.data.connected_port === 4001
@@ -48,7 +52,7 @@ function ShellWorkspace() {
     </div>
     <div className="foundation-body" data-agent-docked={agent.open && !agent.overlay}>
       <main id="workspace" tabIndex={-1}><Outlet context={{ setAgentTicker, openAgentCoaching }} /></main>
-      <AgentDock open={agent.open} overlay={agent.overlay} pinned={agent.pinned} ticker={agentTicker} coachingRequest={coachingRequest} onClose={agent.close} onTogglePin={agent.togglePin} onRestoreFocus={agent.restoreFocus} />
+      <AgentDock open={agent.open} overlay={agent.overlay} pinned={agent.pinned} ticker={agentTicker} brokerScope={brokerScope} coachingRequest={coachingRequest} onClose={agent.close} onTogglePin={agent.togglePin} onRestoreFocus={agent.restoreFocus} />
     </div>
     <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
     <Toaster theme={theme} style={{

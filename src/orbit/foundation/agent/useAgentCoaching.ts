@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useOutletContext } from "react-router-dom";
 import { agentApi } from "@/services/agentApi";
@@ -21,26 +21,27 @@ export function useAgentCoachingTrigger() {
   return useOutletContext<AgentShellOutletContext | undefined>()?.openAgentCoaching;
 }
 
-export function useAgentCoaching(connection?: ProviderSelection) {
-  const [result, setResult] = useState<CoachingResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const critique = useMutation({
-    mutationFn: (vars: { planId?: string; scenarioTreeId?: string }) =>
-      agentApi.critique({ plan_id: vars.planId, scenario_tree_id: vars.scenarioTreeId, connection }),
-    onSuccess: (data) => { setError(null); setResult({ kind: "critique", data }); },
-    onError: () => setError("Could not run Devil's Advocate check."),
+export function useAgentCoaching(brokerScope?: string, connection?: ProviderSelection) {
+  const mutation = useMutation({
+    mutationFn: async ({ trigger }: { trigger: CoachingTrigger; scope?: string }): Promise<CoachingResult> => {
+      if (trigger.kind === "debrief") {
+        const data = await agentApi.debrief({ date: trigger.date, include_ai: true, connection });
+        return { kind: "debrief", data };
+      }
+      const data = await agentApi.critique({ plan_id: trigger.planId, scenario_tree_id: trigger.scenarioTreeId, connection });
+      return { kind: "critique", data };
+    },
   });
-  const debrief = useMutation({
-    mutationFn: (vars?: { date?: string }) =>
-      agentApi.debrief({ date: vars?.date, include_ai: true, connection }),
-    onSuccess: (data) => { setError(null); setResult({ kind: "debrief", data }); },
-    onError: () => setError("Could not generate End-of-Day debrief."),
-  });
+  const { mutate, variables, reset } = mutation;
   const run = useCallback((trigger: CoachingTrigger) => {
-    setError(null);
-    if (trigger.kind === "critique") critique.mutate({ planId: trigger.planId, scenarioTreeId: trigger.scenarioTreeId });
-    else debrief.mutate({ date: trigger.date });
-  }, [critique, debrief]);
-  const clear = useCallback(() => { setResult(null); setError(null); }, []);
-  return { result, error, pending: critique.isPending || debrief.isPending, run, clear };
+    if (trigger.kind === "debrief" && !brokerScope) return;
+    mutate({ trigger, scope: brokerScope });
+  }, [mutate, brokerScope]);
+  const isDebrief = variables?.trigger.kind === "debrief";
+  const current = !isDebrief || variables.scope === brokerScope;
+  let error: string | null = null;
+  if (current && mutation.isError) {
+    error = isDebrief ? "Could not generate End-of-Day debrief." : "Could not run Devil's Advocate check.";
+  }
+  return { result: current ? mutation.data ?? null : null, error, pending: current && mutation.isPending, run, clear: reset };
 }

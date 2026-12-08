@@ -7,6 +7,7 @@ import logging
 import math
 import re
 from datetime import date as date_, datetime, timezone
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from typing import TYPE_CHECKING, Literal
@@ -78,6 +79,7 @@ class TwsBrokerAdapter:
         self._client_id: int = 1
         self._last_host: str = "127.0.0.1"
         self._connected_port: int | None = None
+        self._connection_id: str | None = None
         self._kill_switch_active: bool = False
         self._stream_subscriptions: dict[WebSocket, dict[int, set[str]]] = {}
         self._quote_streams: dict[int, dict[str, object]] = {}
@@ -190,6 +192,7 @@ class TwsBrokerAdapter:
         self._client_id = client_id
         self._last_host = host
         self._connected_port = None
+        self._connection_id = None
         self._reconciling = True
         try:
             await self._ib.connectAsync(host, port, clientId=client_id, timeout=10)
@@ -199,6 +202,7 @@ class TwsBrokerAdapter:
             )
             observed_at = utc_timestamp()
             self._connected_port = port
+            self._connection_id = uuid4().hex
             self._state = "connected"
             await self._quote_pool.probe_entitlement()
             account = self.connected_account_id()
@@ -473,6 +477,7 @@ class TwsBrokerAdapter:
         return BrokerStatus(
             connected=connected,
             connected_port=self._connected_port if connected else None,
+            connection_id=self._connection_id if connected else None,
             adapter_state=self._state,
             account_mode=self.account_mode(),
             kill_switch_active=self._kill_switch_active,
