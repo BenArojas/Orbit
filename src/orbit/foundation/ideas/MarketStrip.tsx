@@ -1,57 +1,79 @@
 import { Link } from "react-router-dom";
-import type { MarketAssessmentResponse, MarketInstrumentEvidence } from "@/modules/parallax/api";
-import { valueText } from "./api";
+import { Button } from "@ui-sdk/react/button";
+import { Info } from "lucide-react";
+import type { MarketAssessmentResponse } from "@/modules/parallax/api";
 import type { IdeasMarket } from "./useIdeasMarket";
 
 const price = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+const dollarMove = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", signDisplay: "exceptZero" });
+const percentMove = new Intl.NumberFormat("en-US", { style: "percent", signDisplay: "exceptZero", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
+const datedClock = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
+const date = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
 
-export function MarketStrip({ connection, assessment, liveIndices }: IdeasMarket) {
+export function MarketStrip({ connection, assessment, liveIndices, detailsOpen, onToggleDetails, detailsId }: IdeasMarket & {
+  detailsOpen: boolean; onToggleDetails: () => void; detailsId: string;
+}) {
   const market = assessment.data;
   const connected = connection === "connected";
   const hasEvidence = market?.evidence_session || market?.indices.some((item) => item.close != null);
   return <section className="foundation-card market-strip" aria-label="Market overview">
-    {!connected && <div className="market-connection">
-      <div role="status"><strong>{connection === "checking" ? "Checking broker connection…" : connection === "disconnected" ? "Broker disconnected" : "Broker status unavailable"}</strong>
-        <p>{hasEvidence ? "Showing the last available market data." : connection === "checking" ? "Market data will appear when the broker is ready." : "Connect your paper broker for market data and setup scans."}</p></div>
-      {connection !== "checking" && <Link to="/settings">Broker connection</Link>}
-    </div>}
-    {connected && <dl className="market-summary market-prices" aria-label="Index prices">
-      {liveIndices.map((index) => <IndexPrice key={index.symbol} index={index} />)}
-    </dl>}
+    <div className="market-header">
+      <div><h2>Market overview</h2><span>Change vs. prior close</span></div>
+      {market && (hasEvidence || connected) && <Button type="button" aria-expanded={detailsOpen}
+        aria-controls={detailsOpen ? detailsId : undefined} onClick={onToggleDetails}>
+        <Info size={15} aria-hidden="true" />How Orbit reads the market
+      </Button>}
+    </div>
+    {!connected && <MarketConnection connection={connection} hasEvidence={!!hasEvidence} />}
+    <dl className="market-prices" aria-label="Index prices and daily moves">
+      {liveIndices.map((index) => <IndexPrice key={index.symbol} index={index} connected={connected} />)}
+    </dl>
     {hasEvidence && market && <CompletedSession market={market} />}
     {connected && !hasEvidence && <p className="market-message" role="status">
       {assessment.isFetching ? "Loading completed-session evidence…" : "Completed-session evidence is unavailable. Orbit will check again automatically."}
     </p>}
-    {market && (hasEvidence || connected) && <details><summary>How Orbit reads the market</summary>
-      <ul>{[...market.indices, ...market.sectors].map((item) => <MarketInstrument key={item.symbol} item={item} />)}</ul>
-      {market.issues.map((issue) => <p key={issue}>{issue}</p>)}
-    </details>}
   </section>;
 }
 
-function IndexPrice({ index }: { index: IdeasMarket["liveIndices"][number] }) {
-  const value = index.candle?.close ?? index.close;
-  const at = index.candle && clock.format(index.candle.time * 1000);
-  const status = at ? `${index.feed === "updating" ? "Updated" : "Last bar"} ${at} ET`
-    : index.close != null ? `Close${index.session ? ` · ${index.session}` : ""}` : index.feed === "closed" ? "Market closed" : "Awaiting price";
-  return <div><dt>{index.symbol}</dt><dd>{value == null ? "—" : price.format(value)}</dd><span>{status}</span></div>;
+function MarketConnection({ connection, hasEvidence }: { connection: IdeasMarket["connection"]; hasEvidence: boolean }) {
+  const checking = connection === "checking";
+  const title = checking ? "Checking broker connection…" : connection === "disconnected" ? "Broker disconnected" : "Broker status unavailable";
+  const detail = hasEvidence ? "Showing the last available market data."
+    : checking ? "Market data will appear when the broker is ready." : "Connect your paper broker for market data and setup scans.";
+  return <div className="market-connection">
+    <div role="status"><strong>{title}</strong><p>{detail}</p></div>
+    {!checking && <Link to="/settings">Broker connection</Link>}
+  </div>;
+}
+function IndexPrice({ index, connected }: { index: IdeasMarket["liveIndices"][number]; connected: boolean }) {
+  const { value, change, live, timestamp, session } = index.reading;
+  const status = timestamp !== null
+    ? `${live ? "Updated" : "Last bar"} ${(live ? clock : datedClock).format(timestamp * 1000)} ET`
+    : value !== null ? `Close${session ? ` · ${session}` : ""}`
+      : index.feed === "closed" ? "Market closed" : connected ? "Awaiting price" : "Price unavailable";
+  const direction = !change || change.amount === 0 ? "flat" : change.amount > 0 ? "up" : "down";
+  return <div className="market-quote">
+    <dt><strong>{index.symbol}</strong><span>{index.name}</span></dt>
+    <dd className="market-quote-value"><strong>{value === null ? "—" : price.format(value)}</strong><span>{status}</span></dd>
+    <dd className="market-quote-move" data-direction={direction}>
+      {change ? <><span>{dollarMove.format(change.amount)}</span><span className="market-change-pct">{percentMove.format(change.percent)}</span></>
+        : <span title="Daily change unavailable">—<span className="sr-only"> Daily change unavailable</span></span>}
+    </dd>
+  </div>;
 }
 
 function CompletedSession({ market }: { market: MarketAssessmentResponse }) {
   const { participation } = market;
   const spyTrend = market.indices.find(({ symbol }) => symbol === "SPY")?.trend;
   return <div className="market-session">
-    <p>Completed session{market.evidence_session ? ` · ${market.evidence_session}` : ""}</p>
     <dl className="market-summary">
+      <div><dt>Completed session</dt>
+        <dd>{market.evidence_session ? <time dateTime={market.evidence_session}>{date.format(new Date(market.evidence_session))}</time> : "Pending"}</dd></div>
       <div><dt>Market stance</dt><dd className="market-stance" data-stance={market.posture}>{market.posture ?? "Pending"}</dd></div>
-      <div><dt>SPY trend</dt><dd>{spyTrend ?? "Pending"}</dd></div>
-      <div><dt>Sectors above 50-day avg.</dt><dd>{participation.available ? `${participation.confirmed_above} of ${participation.total} confirmed` : "Pending"}</dd>
+      <div><dt>SPY trend</dt><dd className="market-trend">{spyTrend ?? "Pending"}</dd></div>
+      <div><dt>Sectors above 50-day average</dt><dd>{participation.available ? `${participation.confirmed_above} of ${participation.total} confirmed` : "Pending"}</dd>
         {participation.missing > 0 && <span>{participation.available} of {participation.total} available</span>}</div>
     </dl>
   </div>;
-}
-
-function MarketInstrument({ item }: { item: MarketInstrumentEvidence }) {
-  return <li><strong>{item.symbol}</strong> · {item.unavailable_reason ?? `${item.trend ?? "Trend unavailable"} · Close ${valueText(item.close)} · 21-day EMA ${valueText(item.ema21)} · 50-day SMA ${valueText(item.sma50)}`}</li>;
 }

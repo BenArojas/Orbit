@@ -24,6 +24,56 @@
 .plans-heading-actions { display:flex; align-items:center; gap:7px; }
 .plans-workspace .plans-new { border-color:var(--s30); background:var(--s30); color:var(--on30); }
 .plans-workspace .plans-new:hover { background:var(--s30b); }
+.working-drafts { display:grid; gap:10px; }
+.working-drafts > header, .working-draft-heading, .working-draft-heading > div { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.working-drafts > header h2 { margin:0; font-size:18px; }
+.working-drafts > header p { margin:0; font-size:12px; }
+.working-draft.foundation-card { padding:16px 18px; container:working-draft / inline-size; }
+.working-draft-heading { justify-content:space-between; }
+.working-draft-heading h3 { margin:0; font-size:20px; overflow-wrap:anywhere; }
+.working-draft-heading span { padding:3px 8px; border-radius:6px; background:var(--raise); color:var(--ink2); font-size:12px; }
+.working-draft button.working-draft-reopen { background:var(--s30); color:var(--on30); }
+.working-draft button.working-draft-reopen:hover { background:var(--s30b); }
+.working-draft-fields {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,132px),1fr)); gap:12px;
+  margin:12px 0 0; padding-top:12px; border-top:1px solid var(--edge);
+}
+.working-draft-fields dt { margin-bottom:4px; font-size:12px; color:var(--ink2); }
+.working-draft-fields dd { margin:0; font-weight:650; overflow-wrap:anywhere; }
+.working-draft-amount dd { font-variant-numeric:tabular-nums; }
+.working-draft-track-layout { display:grid; gap:14px; margin-top:12px; padding-top:12px; border-top:1px solid var(--edge); }
+.working-draft-price-track { min-width:0; margin:0; }
+.working-draft-price-track figcaption, .working-draft-track-settings h4 { margin:0 0 8px; font-size:13px; font-weight:650; }
+.working-draft-price-axis { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,105px),1fr)); gap:10px; margin:0; }
+.working-draft-price-marker { --saved-level-color:var(--c30); min-inline-size:0; }
+.working-draft-price-marker[data-level="target"] { --saved-level-color:var(--up); }
+.working-draft-price-marker[data-level="stop"] { --saved-level-color:var(--warn); }
+.working-draft-price-marker dt { color:var(--saved-level-color); font-size:12px; font-weight:600; }
+.working-draft-price-marker dd { margin:0; font-weight:650; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.working-draft-track-settings dl { margin:0; }
+.working-draft-track-settings dl > div { display:flex; justify-content:space-between; gap:12px; padding:5px 0; }
+.working-draft-track-settings dl > div + div { border-top:1px solid var(--edge); }
+.working-draft-track-settings dt { color:var(--ink2); }
+.working-draft-track-settings dd { margin:0; text-align:end; font-weight:600; overflow-wrap:anywhere; }
+@container working-draft (min-width:800px) {
+  .working-draft-track-layout { grid-template-columns:minmax(0,1.8fr) minmax(0,1fr); gap:18px; }
+  .working-draft-track-settings { border-inline-start:1px solid var(--edge); padding-inline-start:18px; }
+  .working-draft-price-axis { position:relative; display:block; block-size:90px; margin:4px 52px 0; }
+  .working-draft-price-axis::before {
+    content:""; position:absolute; inset-inline:0; inset-block-start:44px; border-top:1px solid var(--edge);
+  }
+  .working-draft-price-marker {
+    position:absolute; left:var(--saved-level-position); top:0; translate:-50%;
+    display:grid; grid-template-rows:26px 37px 1fr; justify-items:center; text-align:center; inline-size:max-content;
+  }
+  .working-draft-price-marker::before, .working-draft-price-marker::after {
+    content:""; position:absolute; left:50%; translate:-50%; background:var(--saved-level-color);
+  }
+  .working-draft-price-marker::before { top:32px; width:1px; height:25px; }
+  .working-draft-price-marker::after { top:40px; width:8px; height:8px; border:1px solid var(--card); border-radius:50%; }
+  .working-draft-price-marker dt { grid-row:3; }
+  .working-draft-price-marker dd { grid-row:1; font-size:15px; }
+}
 .plans-menu-positioner { z-index:10; }
 .plans-menu {
   display:grid; gap:2px; padding:4px; min-width:155px; border:1px solid var(--edge);
@@ -98,14 +148,14 @@
 .copilot-title-group h2 { margin:0; font-size:17px; }
 .copilot-title-group p { margin:2px 0 0; color:var(--ink2); font-size:13px; }
 .copilot-form { display:grid; gap:14px; }
-.copilot-row-main { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr); gap:12px; align-items:end; }
+.copilot-row-main { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; align-items:start; }
 .copilot-row-levels { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; align-items:end; }
 .copilot-levels-box {
   display:grid; gap:9px; padding:12px 14px; border:1px solid var(--edge); border-radius:9px;
   background:color-mix(in srgb,var(--raise) 65%,var(--card));
 }
 .copilot-section-label { font-size:12px; font-weight:600; color:var(--ink2); }
-.copilot-field { display:grid; gap:5px; min-width:0; }
+.copilot-builder .copilot-field { display:grid; gap:5px; min-width:0; margin:0; }
 .copilot-field > span { font-size:12px; font-weight:600; color:var(--ink2); }
 .copilot-builder input:not([type=checkbox]) {
   display:block; width:100%; min-width:0; min-height:38px; padding:7px 10px;
@@ -113,8 +163,9 @@
 }
 .copilot-builder input:focus-visible { outline:2px solid var(--c30); outline-offset:2px; }
 .copilot-form .workspace-picker { display:grid; gap:5px; width:100%; align-items:stretch; }
-.copilot-form .workspace-picker > label { font-size:12px; font-weight:600; color:var(--ink2); }
-.copilot-form .workspace-picker select { min-height:38px; background:var(--card); font-size:13px; }
+.copilot-form .workspace-picker > label { margin:0; font-size:12px; font-weight:600; color:var(--ink2); }
+.plans-workspace .copilot-form .workspace-picker select,
+.copilot-builder input:not([type=checkbox]) { min-height:38px; height:38px; background:var(--card); font-size:13px; }
 .copilot-actions { display:flex; justify-content:flex-end; gap:8px; }
 .copilot-greeks-row { margin:8px 0 4px; }
 .copilot-toggle-btn, .option-inline-toggle { font-size:12px; padding:5px 10px; min-height:32px; background:var(--raise); }

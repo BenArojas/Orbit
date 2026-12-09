@@ -25,9 +25,12 @@ function PriceField({ label, value, update, valid = true, action, autoFocus }: {
   const [visited, setVisited] = useState(false);
   const error = visited && !!value && (!validDraftPrice(value) || Number(value) <= 0 || !valid);
   return <div className="chart-draft-field" data-complete={visited && !!value && !error}>
-    <div className="chart-draft-field-heading"><label htmlFor={id}>{label}</label>{action}</div>
-    <input id={id} type="text" inputMode="decimal" maxLength={32} value={value} autoFocus={autoFocus}
-      aria-invalid={error || undefined} onBlur={() => setVisited(true)} onChange={(event) => update(event.target.value)} />
+    <label htmlFor={id}>{label}</label>
+    <div className="chart-draft-field-control">
+      <input id={id} type="text" inputMode="decimal" maxLength={32} value={value} autoFocus={autoFocus}
+        aria-invalid={error || undefined} onBlur={() => setVisited(true)} onChange={(event) => update(event.target.value)} />
+      {action}
+    </div>
   </div>;
 }
 
@@ -72,7 +75,7 @@ function DraftTargets({ fields, update }: Parameters<typeof DraftOptions>[0]) {
   const targets = useRef<HTMLDivElement>(null);
   const entry = Number(fields.entry);
   const add = <Button type="button" className="chart-draft-target-action" aria-label="Add second target"
-    onClick={() => { added.current = true; setSecondTarget(true); }}><Plus aria-hidden="true" size={14} /> Add</Button>;
+    onClick={() => { added.current = true; setSecondTarget(true); }}><Plus aria-hidden="true" size={14} /> Add target</Button>;
   const remove = <Button type="button" className="chart-draft-target-action" aria-label="Remove second target"
     onClick={() => {
       update({ targets: fields.targets.slice(0, 1) });
@@ -133,15 +136,12 @@ function DraftSizing({ sizing }: { sizing: ReturnType<typeof useChartPlanDraft>[
   </div>;
 }
 
-export function ChartPlanDraftEditor({ instrument, initialDraft, existingPlan, close, onSaved, onLevelsChange }: {
-  instrument: ChartPlanInstrument;
-  initialDraft?: ChartPlanDraft;
-  existingPlan?: Plan;
-  close: () => void;
-  onSaved?: () => void;
-  onLevelsChange?: (levels: ChartPlanLevelDraft) => void;
-}) {
-  const { fields, update, save, sizing, reason } = useChartPlanDraft(instrument, initialDraft, existingPlan, onSaved);
+function useDraftLevels(
+  fields: ChartPlanDraftFields,
+  update: (change: Partial<ChartPlanDraftFields>) => void,
+  shares: number | null,
+  onLevelsChange?: (levels: ChartPlanLevelDraft) => void,
+) {
   const fieldsRef = useRef(fields);
   fieldsRef.current = fields;
   const targetsKey = fields.targets.join(",");
@@ -154,7 +154,7 @@ export function ChartPlanDraftEditor({ instrument, initialDraft, existingPlan, c
       stop: toNum(fields.stop),
       targets: targetsKey.split(",").map((t) => Number(t)).filter((n) => Number.isFinite(n) && n > 0),
       riskBudget: toNum(fields.riskBudget),
-      shares: sizing.size?.quantity ?? null,
+      shares,
       onChangeLevel: (kind, price, index = 0) => {
         const formatted = price.toFixed(2);
         if (kind === "entry") update({ entry: formatted });
@@ -162,7 +162,36 @@ export function ChartPlanDraftEditor({ instrument, initialDraft, existingPlan, c
         else update({ targets: setTarget(fieldsRef.current, index, formatted) });
       },
     });
-  }, [fields.direction, fields.entry, fields.stop, targetsKey, fields.riskBudget, sizing.size?.quantity, onLevelsChange, update]);
+  }, [fields.direction, fields.entry, fields.stop, targetsKey, fields.riskBudget, shares, onLevelsChange, update]);
+}
+
+function DraftBody({ fields, update, save, sizing, reason, conid }:
+  ReturnType<typeof useChartPlanDraft> & { conid: number }) {
+  const verified = save.data?.status === "verified";
+  return <div className="chart-draft-body">
+    <PlanCorrelationWarning conid={conid} />
+    <fieldset disabled={save.isPending || verified}>
+      <DraftPrices fields={fields} update={update} />
+      <DraftSizing sizing={sizing} />
+      <DraftOptions fields={fields} update={update} />
+    </fieldset>
+    {reason && <p role="status">{save.data?.status === "working" && <strong>Draft saved. </strong>}{reason}</p>}
+    {save.error && <p role="alert">{save.error.message}</p>}
+    {verified && <p role="status">Draft saved to Plans.</p>}
+  </div>;
+}
+
+export function ChartPlanDraftEditor({ instrument, initialDraft, existingPlan, close, onSaved, onLevelsChange }: {
+  instrument: ChartPlanInstrument;
+  initialDraft?: ChartPlanDraft;
+  existingPlan?: Plan;
+  close: () => void;
+  onSaved?: () => void;
+  onLevelsChange?: (levels: ChartPlanLevelDraft) => void;
+}) {
+  const draft = useChartPlanDraft(instrument, initialDraft, existingPlan, onSaved);
+  const { fields, update, save, sizing } = draft;
+  useDraftLevels(fields, update, sizing.size?.quantity ?? null, onLevelsChange);
   const verified = save.data?.status === "verified";
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -178,15 +207,7 @@ export function ChartPlanDraftEditor({ instrument, initialDraft, existingPlan, c
       <p>{instrument.symbol}{instrument.name ? ` · ${instrument.name}` : ""}</p>
       <CatalystBadge conid={instrument.conid} symbol={instrument.symbol} />
     </header>
-    <PlanCorrelationWarning conid={instrument.conid} />
-    <fieldset disabled={save.isPending || verified}>
-      <DraftPrices fields={fields} update={update} />
-      <DraftSizing sizing={sizing} />
-      <DraftOptions fields={fields} update={update} />
-    </fieldset>
-    {reason && <p role="status">{save.data?.status === "working" && <strong>Draft saved. </strong>}{reason}</p>}
-    {save.error && <p role="alert">{save.error.message}</p>}
-    {verified && <p role="status">Draft saved to Plans.</p>}
+    <DraftBody {...draft} conid={instrument.conid} />
     <footer>
       <Button type="button" disabled={save.isPending} onClick={close}>Close</Button>
       <Button className="chart-draft-save" type="submit" disabled={save.isPending || verified}>

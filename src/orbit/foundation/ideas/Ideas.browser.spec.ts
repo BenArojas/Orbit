@@ -141,7 +141,10 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
   await page.getByRole("button", { name: "Chart", exact: true }).click();
   await expect(page.locator(".ideas-chart-host canvas").first()).toBeVisible();
   const range = page.getByLabel("Visible chart range", { exact: true });
-  await expect(range).not.toHaveText("Visible bars: ");
+  await expect.poll(async () => {
+    const [from, to] = (await range.innerText()).slice("Visible bars: ".length).split(" to ").map(Number);
+    return Math.abs(to - from - 65);
+  }).toBeLessThan(14);
   const before = await range.innerText();
   const host = page.locator(".ideas-chart-host");
   await host.hover(); await page.mouse.wheel(0, -500);
@@ -161,6 +164,7 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
   // Separate drawing clicks beyond the chart library's 500 ms double-click window.
   await page.waitForTimeout(600);
   await page.getByRole("button", { name: "Fit chart", exact: true }).click();
+  await expect(page.getByRole("button", { name: "All available history", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Horizontal level", exact: true }).click();
   await expect(page.getByRole("button", { name: "Horizontal level", exact: true })).toHaveAttribute("aria-pressed", "true");
   await host.hover({ position: { x: 300, y: 200 } });
@@ -403,7 +407,7 @@ async function openDraftWithoutResettingChart(page: Page) {
   const editor = page.getByRole("form", { name: "Draft a stock plan" });
   await expect(editor).toBeVisible();
   await expect.poll(async () => {
-    const plot = await page.locator(".ideas-chart-resize").boundingBox();
+    const plot = await page.locator(".price-chart-surface").boundingBox();
     const form = await editor.boundingBox();
     return Math.abs((plot?.y ?? 0) - (form?.y ?? -100));
   }).toBeLessThan(2);
@@ -417,7 +421,7 @@ async function fillChartDraft(editor: Locator) {
   await editor.getByLabel("Entry limit ($)", { exact: true }).fill("100");
   await editor.getByLabel("Entry limit ($)", { exact: true }).press("Tab");
   await expect(editor.getByLabel("Protective stop ($)", { exact: true })).toBeFocused();
-  await expect(editor.getByLabel("Entry limit ($)", { exact: true }).locator("..")).toHaveAttribute("data-complete", "true");
+  await expect(editor.locator(".chart-draft-field").filter({ has: editor.page().getByLabel("Entry limit ($)", { exact: true }) })).toHaveAttribute("data-complete", "true");
   await editor.getByLabel("Protective stop ($)", { exact: true }).fill("95");
   await expect(editor.getByText("100 shares", { exact: true })).toBeVisible();
   await editor.getByLabel("Protective stop ($)", { exact: true }).fill("96");
@@ -434,7 +438,7 @@ async function fillChartDraft(editor: Locator) {
 
 async function captureChartDraftPreview(page: Page, editor: Locator, setUnavailable: (unavailable: boolean) => void) {
   await page.getByLabel("Chart timeframe", { exact: true }).selectOption("1d");
-  await expect(page.getByText(/Drawings: 0 · 1d · completed bars/)).toBeVisible();
+  await expect(page.getByText(/Drawings: 0 · daily candles · completed bars/)).toBeVisible();
   await expect(editor.getByLabel("Protective stop ($)", { exact: true })).toHaveValue("96");
   setUnavailable(true);
   await page.getByLabel("Chart timeframe", { exact: true }).selectOption("4h");
@@ -442,7 +446,7 @@ async function captureChartDraftPreview(page: Page, editor: Locator, setUnavaila
   await expect(page.locator(".ideas-chart-host canvas").first()).toBeVisible();
   setUnavailable(false);
   await page.getByRole("button", { name: "Retry chart updates", exact: true }).click();
-  await expect(page.getByText(/Drawings: 0 · 4h/)).toBeVisible();
+  await expect(page.getByText(/Drawings: 0 · 4-hour candles/)).toBeVisible();
   await page.getByLabel("Chart timeframe", { exact: true }).selectOption("1d");
   await page.locator(".chart-plan-workspace").scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${evidence}/chart-plan-desktop.png` });
@@ -451,7 +455,6 @@ async function captureChartDraftPreview(page: Page, editor: Locator, setUnavaila
   await editor.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${evidence}/chart-plan-narrow.png` });
 }
-
 
 function hasPaintedLevel(host: Locator) {
   return host.evaluate((node) => Array.from(node.querySelectorAll("canvas")).some((canvas) => {
@@ -487,9 +490,9 @@ if (!gateway) test("chart keeps candles and drawings through a delayed timeframe
     await page.getByRole("button", { name: "Horizontal level", exact: true }).click();
     await host.click({ position: { x: 260, y: 175 } });
     await expect.poll(() => hasPaintedLevel(host)).toBe(true);
-    await expect(page.getByText(/Drawings: 0 · 1d/)).toBeVisible();
+    await expect(page.getByText(/Drawings: 0 · daily candles/)).toBeVisible();
     releaseDrawing();
-    await expect(page.getByText(/Drawings: 1 · 1d/)).toBeVisible();
+    await expect(page.getByText(/Drawings: 1 · daily candles/)).toBeVisible();
 
     const timeframe = page.getByLabel("Chart timeframe", { exact: true });
     await expect(timeframe.locator("option")).toHaveText([
@@ -500,13 +503,13 @@ if (!gateway) test("chart keeps candles and drawings through a delayed timeframe
     expect(await canvas?.evaluate((node) => node.isConnected)).toBe(true);
     expect(await hasPaintedLevel(host)).toBe(true);
     releaseHistory();
-    await expect(page.getByText(/Drawings: 1 · 1w/)).toBeVisible();
+    await expect(page.getByText(/Drawings: 1 · weekly candles/)).toBeVisible();
     expect(await canvas?.evaluate((node) => node.isConnected)).toBe(true);
     await expect.poll(() => hasPaintedLevel(host)).toBe(true);
     await timeframe.selectOption("4h");
-    await expect(page.getByText(/Drawings: 1 · 4h/)).toBeVisible();
+    await expect(page.getByText(/Drawings: 1 · 4-hour candles/)).toBeVisible();
     await timeframe.selectOption("1m");
-    await expect(page.getByText(/Drawings: 1 · 1m/)).toBeVisible();
+    await expect(page.getByText(/Drawings: 1 · monthly candles/)).toBeVisible();
     expect(await canvas?.evaluate((node) => node.isConnected)).toBe(true);
   } finally {
     releaseDrawing();
@@ -701,15 +704,21 @@ if (!gateway) test("Ideas pauses offline, keeps published leaders, and resumes m
   await page.getByRole("button", { name: "Setups", exact: true }).click();
 
   session.connected = true;
-  await expect(market.getByText("Completed session · 2026-11-27")).toBeVisible({ timeout: 12_000 });
+  await expect(market.locator('time[datetime="2026-11-27"]')).toBeVisible({ timeout: 12_000 });
   await expect(setups.getByText(/^0 matches · 0 of \d+ checked$/)).toBeVisible();
   await expect(setups.getByText("There isn’t enough price data to evaluate these tickers.")).toBeVisible();
   await expect(setups.getByText(/No matches among/)).toHaveCount(0);
   await expect(market.getByRole("button", { name: "Refresh market" })).toHaveCount(0);
   await pushMarketFixturePrice(page);
   await expect(market.getByText("$602.45", { exact: true })).toBeVisible();
+  await expect(market.getByText("+$1.35", { exact: true })).toBeVisible();
+  const marketDetails = market.getByRole("button", { name: "How Orbit reads the market" });
+  await marketDetails.click();
+  await expect(page.getByRole("table", { name: "Benchmark trend" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(marketDetails).toBeFocused();
 
-  await expect(market.getByText("Completed session · 2026-11-30")).toBeVisible({ timeout: 15_000 });
+  await expect(market.locator('time[datetime="2026-11-30"]')).toBeVisible({ timeout: 15_000 });
   await expect(setups.getByRole("article", { name: "NVDA", exact: true })).toBeVisible();
   session.connected = false;
   await expect(market.getByText("Broker disconnected", { exact: true })).toBeVisible({ timeout: 12_000 });
@@ -717,6 +726,7 @@ if (!gateway) test("Ideas pauses offline, keeps published leaders, and resumes m
   await expect(setups.getByRole("article", { name: "NVDA", exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.controlledChart.streams.every((stream) => stream.aborted))).toBe(true);
   await page.getByRole("button", { name: "Alerts", exact: true }).click();
+  await expect(market).toBeVisible();
   await expect(page.getByText("Alert checks are waiting for IBKR")).toBeVisible();
   await expect(page.getByRole("region", { name: "Alert rules" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Recent hits" })).toBeVisible();
@@ -739,7 +749,6 @@ if (!gateway) test("Ideas pauses offline, keeps published leaders, and resumes m
   await expect(chart.getByRole("form", { name: "Draft a stock plan" })).toBeVisible();
 });
 
-
 async function installIdeasMarketFixture(page: Page) {
   const session = { connected: false, marketReads: 0, analysisReads: 0 };
   let reconcileAt = 0;
@@ -761,7 +770,7 @@ async function installIdeasMarketFixture(page: Page) {
       const body = await response.json();
       const first = Date.now() < reconcileAt;
       const date = first ? "2026-11-27" : "2026-11-30";
-      const indices = body.indices.map((item: { symbol: string }, i: number) => ({ ...item, conid: 10 + i, session_date: date }));
+      const indices = body.indices.map((item: { symbol: string }, i: number) => ({ ...item, conid: 10 + i, session_date: date, previous_close: 601.10 }));
       return route.fulfill({ json: { ...body, status: "complete", indices, evidence_session: date,
         next_reconcile_at: new Date(first ? reconcileAt : reconcileAt + 3_600_000).toISOString() } });
     }

@@ -11,6 +11,7 @@ class MarketInstrumentEvidence(BaseModel):
     conid: int | None = None
     session_date: str | None = None
     close: float | None = None
+    previous_close: float | None = None
     ema21: float | None = None
     sma50: float | None = None
     ema21_distance_pct: float | None = None

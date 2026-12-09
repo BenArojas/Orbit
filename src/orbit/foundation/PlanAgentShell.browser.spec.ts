@@ -167,6 +167,7 @@ test("trusted UI holds, revision invalidation, immediate exits and offline shell
   await page.getByRole("button", { name: "Ideas", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Ideas", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Live", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Manage with a plan." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Live", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Flatten Orbit trades", exact: true })).toBeDisabled();
   expect(errors).toEqual([]);
 });

@@ -4,7 +4,7 @@ import { API_BASE } from "@/config/endpoints";
 import { sessionProtocols } from "@/lib/sidecarSession";
 import type { DepthBookState, DepthLevel } from "@/types/microstructure";
 
-const EMPTY_BOOK: DepthBookState = { bids: [], asks: [], connected: false, updatedAt: null };
+const EMPTY_BOOK: DepthBookState = { bids: [], asks: [], connected: false, status: "idle", updatedAt: null };
 
 function parseDepthFrame(raw: string, conid: number): DepthBookState | null {
   try {
@@ -14,6 +14,7 @@ function parseDepthFrame(raw: string, conid: number): DepthBookState | null {
         bids: (msg.bids ?? []).slice(0, 5),
         asks: (msg.asks ?? []).slice(0, 5),
         connected: true,
+        status: "open",
         updatedAt: new Date().toISOString(),
       };
     }
@@ -29,8 +30,12 @@ export function useDepthStream(conid: number, enabled: boolean): DepthBookState 
       setBook(EMPTY_BOOK);
       return;
     }
+    setBook({ ...EMPTY_BOOK, status: "connecting" });
     let closed = false;
     let ws: WebSocket | null = null;
+    const unavailable = () => {
+      if (!closed) setBook((prev) => ({ ...prev, connected: false, status: "unavailable" }));
+    };
     const connect = async () => {
       const protocols = isTauri() ? await sessionProtocols().catch(() => []) : [];
       if (closed) return;
@@ -38,7 +43,7 @@ export function useDepthStream(conid: number, enabled: boolean): DepthBookState 
       ws = protocols.length ? new WebSocket(url, protocols) : new WebSocket(url);
       ws.onopen = () => {
         if (closed || !ws) return;
-        setBook((prev) => ({ ...prev, connected: true }));
+        setBook((prev) => ({ ...prev, connected: true, status: "open" }));
         ws.send(JSON.stringify({ action: "subscribe", channel: "depth", conid }));
       };
       ws.onmessage = (event) => {
@@ -46,9 +51,10 @@ export function useDepthStream(conid: number, enabled: boolean): DepthBookState 
         const parsed = parseDepthFrame(String(event.data), conid);
         if (parsed) setBook(parsed);
       };
-      ws.onclose = () => { if (!closed) setBook((prev) => ({ ...prev, connected: false })); };
+      ws.onclose = unavailable;
+      ws.onerror = unavailable;
     };
-    void connect();
+    void connect().catch(unavailable);
     return () => {
       closed = true;
       try {

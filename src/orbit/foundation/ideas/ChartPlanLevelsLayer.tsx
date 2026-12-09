@@ -9,15 +9,18 @@ export function ChartPlanLevelsLayer({
   plan,
   atr14,
   isDisposed,
+  visibleRange,
 }: {
   series: ISeriesApi<"Candlestick"> | null;
   containerRef: RefObject<HTMLDivElement | null>;
   plan?: ChartPlanLevelDraft;
   atr14: number | null;
   isDisposed?: () => boolean;
+  visibleRange: string;
 }) {
-  const { dragging } = useChartPlanLevels({ series, containerRef, plan, atr14, isDisposed });
+  const { dragging, hasPlanLines } = useChartPlanLevels({ series, containerRef, plan, atr14, isDisposed, visibleRange });
   if (!plan) return null;
+  const hasPrice = [plan.entry, plan.stop, ...plan.targets].some((price) => price !== null && price > 0);
   const rLevels = plan.entry != null && plan.stop != null && Math.abs(plan.entry - plan.stop) > 0
     ? [1, 2, 3].map((mult) => {
         const risk = Math.abs(plan.entry! - plan.stop!);
@@ -27,7 +30,8 @@ export function ChartPlanLevelsLayer({
     : [];
   return (
     <div className="chart-plan-levels-strip" role="status" aria-label="Chart plan levels">
-      <span>Drag Entry, Stop, or Target lines directly on the chart.</span>
+      {hasPlanLines && <span>Drag a plan line to adjust its price.</span>}
+      {!hasPrice && <span>Plan lines appear as you enter prices.</span>}
       {rLevels.length > 0 && (
         <span className="live-mono">
           {rLevels.map((r) => `${r.mult}R $${r.price.toFixed(2)}`).join(" · ")}

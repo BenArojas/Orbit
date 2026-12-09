@@ -4,11 +4,11 @@ import type { ChartSessionOverlays } from "@/types/chartPlanOverlay";
 import { useVwapOverlay } from "./useVwapOverlay";
 
 const LEVEL_SPECS: readonly { key: keyof Pick<ChartSessionOverlays, "pdh" | "pdl" | "pdc" | "pmh" | "pml">; label: string; color: string }[] = [
-  { key: "pdh", label: "Prior Day High (PDH)", color: "#0ea5e9" },
-  { key: "pdl", label: "Prior Day Low (PDL)", color: "#0ea5e9" },
-  { key: "pdc", label: "Prior Day Close (PDC)", color: "#94a3b8" },
-  { key: "pmh", label: "Premarket High (PMH)", color: "#f59e0b" },
-  { key: "pml", label: "Premarket Low (PML)", color: "#f59e0b" },
+  { key: "pdh", label: "PDH", color: "#64758a" },
+  { key: "pdl", label: "PDL", color: "#64758a" },
+  { key: "pdc", label: "PDC", color: "#718198" },
+  { key: "pmh", label: "PMH", color: "#986221" },
+  { key: "pml", label: "PML", color: "#986221" },
 ];
 
 export function useSessionOverlays(

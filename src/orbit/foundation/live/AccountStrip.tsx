@@ -1,7 +1,9 @@
 import { fmtMoney, fmtSignedMoney, type LiveSnapshot } from "./api";
 
-export function AccountStrip({ acct }: { acct: LiveSnapshot["account_summary"] }) {
-  const openRisk = acct.total_open_risk_at_stops ?? "0.00";
+export function AccountStrip({ acct, covered = true, uncovered = false, protectionUpdating = false }: {
+  acct: LiveSnapshot["account_summary"]; covered?: boolean; uncovered?: boolean; protectionUpdating?: boolean;
+}) {
+  const openRisk = covered ? acct.total_open_risk_at_stops ?? null : null;
   const openRiskPct = acct.total_open_risk_pct;
   return <div className="live-acct-strip live-mono" aria-label="Account summary">
     <div><span>Account value</span><strong>{fmtMoney(acct.account_value)}</strong></div>
@@ -9,10 +11,10 @@ export function AccountStrip({ acct }: { acct: LiveSnapshot["account_summary"] }
     <div><span>Cash</span><strong>{fmtMoney(acct.cash)}</strong></div>
     <div><span>Buying power</span><strong>{fmtMoney(acct.buying_power)}</strong></div>
     <div title="Total dollar risk across all active protective stops and defined-risk options.">
-      <span>Open risk at stops</span>
-      <strong>
-        {fmtMoney(openRisk)}
-        {openRiskPct != null ? ` (${openRiskPct.toFixed(2)}%)` : ""}
+      <span>{uncovered ? "Risk at covered stops" : "Open risk at stops"}</span>
+      <strong className={protectionUpdating ? "live-account-pending" : undefined}>
+        {protectionUpdating ? "Pending update" : fmtMoney(openRisk)}
+        {!protectionUpdating && openRisk != null && openRiskPct != null ? ` (${openRiskPct.toFixed(2)}%)` : ""}
       </strong>
     </div>
     <div>

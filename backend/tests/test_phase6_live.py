@@ -2,6 +2,8 @@
 from datetime import timedelta
 from types import SimpleNamespace as NS
 
+import pytest
+
 from models.tws_execution_assistant import QuoteSnapshot
 from services.db import DatabaseService
 from services.plan_engine import PlanEngine
@@ -23,6 +25,8 @@ class LiveBroker(PaperOrderBroker):
         self.exited = []
         self.protected = []
         self.working_canceled = []
+        self.working_order_history = {}
+        self.defer_cancellation = False
 
     async def contract_metadata(self, conid):
         return self.metadata_by_conid.get(conid, {"secType": "STK", "currency": "USD", "min_tick": .01, "symbol": f"S{conid}"})
@@ -96,9 +100,45 @@ class LiveBroker(PaperOrderBroker):
     def cancel_working_order(self, order_id, *, reducing):
         if not self.connected:
             raise TwsPlaceOrderGuardError("not_connected")
-        self.open_orders = [o for o in self.open_orders if o.order_id != order_id]
         self.working_canceled.append((order_id, reducing))
+        if self.defer_cancellation:
+            next(o for o in self.open_orders if o.order_id == order_id).status = "PendingCancel"
+            return {"order_id": order_id, "status": "PendingCancel"}
+        self.open_orders = [o for o in self.open_orders if o.order_id != order_id]
+        self.working_order_history[order_id] = "Cancelled"
         return {"order_id": order_id, "status": "Cancelled"}
+
+    def working_order_status(self, order_id):
+        return next((o.status for o in self.open_orders if o.order_id == order_id), self.working_order_history.get(order_id))
+
+
+@pytest.mark.parametrize("terminal_status", ["Cancelled", "Filled"])
+async def test_working_stop_removal_waits_for_broker_terminal_status(tmp_path, terminal_status):
+    db = DatabaseService(str(tmp_path / "pending-stop.db"))
+    await db.initialize()
+    broker = LiveBroker()
+    broker.defer_cancellation = True
+    broker.positions = [NS(conid=10, symbol="NVDA", position=20, avg_cost=121.30, market_price=182.40,
+                           market_value=3648.0, unrealized_pnl=1222.0, daily_pnl=51., sec_type="STK",
+                           multiplier="1", expiry=None, right=None, strike=None)]
+    broker.open_orders = [NS(order_id=802, conid=10, symbol="NVDA", side="SELL", quantity=20,
+                             order_type="STP", lmt_price=None, stop_price=160., status="PreSubmitted",
+                             parent_id=None, oca_group=None, order_ref="MANUAL:STOP")]
+    service = PlanEngine(db, broker, now=lambda: NOW)
+    path = "/engine/live/working-orders/802"
+    try:
+        async with client(service) as api:
+            first = await api.post(f"{path}/cancel", json={"confirmed_hold": True})
+            repeated = await api.post(f"{path}/cancel", json={"confirmed_hold": True})
+            assert first.json()["result"]["status"] == repeated.json()["result"]["status"] == "PendingCancel"
+            assert broker.working_canceled == [(802, False)]
+            assert (await api.get(f"{path}/cancellation")).json()["status"] == "PendingCancel"
+            broker.open_orders = []
+            assert (await api.get(f"{path}/cancellation")).json()["status"] is None
+            broker.working_order_history[802] = terminal_status
+            assert (await api.get(f"{path}/cancellation")).json()["status"] == terminal_status
+    finally:
+        await db.close()
 
 
 async def test_phase6_live_stop_edits_forks_partial_catchup_and_orbit_only_flatten(tmp_path):

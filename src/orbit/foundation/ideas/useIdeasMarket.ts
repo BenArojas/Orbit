@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePaperBrokerStatus } from "@/hooks/usePaperBrokerConnection";
 import { parallaxApi, type MarketAssessmentResponse } from "@/modules/parallax/api";
 import { analysisKey } from "./api";
+import { easternMarketDate, marketIndexReading } from "./marketIndexReading";
 import { useLiveChart } from "./useLiveChart";
 
 const marketKey = ["ideas", "market"] as const;
@@ -17,11 +18,18 @@ function refreshInterval(market?: MarketAssessmentResponse) {
   return market?.status === "complete" ? wait : Math.min(wait, recoveryInterval);
 }
 
-function useMarketIndex(symbol: string, market: MarketAssessmentResponse | undefined, enabled: boolean) {
+function useMarketIndex(symbol: string, name: string, market: MarketAssessmentResponse | undefined, enabled: boolean) {
   const evidence = market?.indices.find((item) => item.symbol === symbol);
   const feed = useLiveChart(enabled ? evidence?.conid ?? 0 : 0, "1min", false);
   const latest = feed.bars[feed.bars.length - 1];
-  return { symbol, candle: latest?.candle, feed: feed.state, close: evidence?.close, session: evidence?.session_date };
+  const now = Date.now();
+  const today = easternMarketDate(now / 1000);
+  const reconcileBy = Date.parse(market?.next_reconcile_at ?? "");
+  const expectedSession = reconcileBy > now ? market?.expected_session ?? null : null;
+  return {
+    symbol, name: evidence?.name ?? name, feed: feed.state,
+    reading: marketIndexReading(evidence, latest?.candle, expectedSession, feed.state, today),
+  };
 }
 
 function useMarketReconciliation(connection: IdeasConnection, visible: boolean, market: MarketAssessmentResponse | undefined) {
@@ -58,9 +66,9 @@ export function useIdeasMarket(visible: boolean) {
     refetchInterval: (query) => enabled ? refreshInterval(query.state.error ? undefined : query.state.data) : false,
   });
   useMarketReconciliation(connection, visible, assessment.data);
-  const spy = useMarketIndex("SPY", assessment.data, enabled);
-  const qqq = useMarketIndex("QQQ", assessment.data, enabled);
-  const iwm = useMarketIndex("IWM", assessment.data, enabled);
+  const spy = useMarketIndex("SPY", "S&P 500", assessment.data, enabled);
+  const qqq = useMarketIndex("QQQ", "Nasdaq 100", assessment.data, enabled);
+  const iwm = useMarketIndex("IWM", "Russell 2000", assessment.data, enabled);
   return { connection, sidecarStatus: sidecar.status, assessment, liveIndices: [spy, qqq, iwm] };
 }
 

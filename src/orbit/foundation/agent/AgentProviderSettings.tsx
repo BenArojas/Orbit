@@ -1,40 +1,122 @@
-import { useState } from "react";
-import type { AgentStatus, ProviderId, ProviderSelection } from "@/types/agent";
+import { useId, useState } from "react";
+import type { AgentModelChoice, AgentStatus, ProviderId, ProviderSelection } from "@/types/agent";
+import { AgentModelPicker } from "./AgentModelPicker";
 import { providerDisplay } from "./providerDisplay";
+import { providerModelName, providerModelOptions } from "./providerModelCatalog";
+
+function ActiveModel({ status }: { status: AgentStatus }) {
+  const { provider, model } = status.settings.connection;
+  const defaultModel = providerDisplay[provider].model;
+  const id = model ?? defaultModel;
+  return <section className="agent-active-model" aria-label="Active model">
+    <h4>Active model</h4>
+    <div className="agent-active-model-heading">
+      <strong>{providerModelName(provider, id)}</strong>
+      {id === defaultModel && <span className="foundation-badge">Provider default</span>}
+    </div>
+    <p>{providerDisplay[provider].name}</p>
+    {providerModelName(provider, id) !== id && <code>{id}</code>}
+    <ul className="agent-model-capabilities">
+      <li>Screenshots {status.supports_images ? "enabled" : "off"}</li>
+      <li>Market quote tool {status.supports_tools ? "enabled" : "off"}</li>
+    </ul>
+  </section>;
+}
+
+function ProviderField({ provider, credentials, disabled, onChange }: {
+  provider: ProviderId; credentials: AgentStatus["credentials"]; disabled: boolean; onChange: (provider: ProviderId) => void;
+}) {
+  const id = useId();
+  return <div className="agent-provider-field">
+    <label htmlFor={id}>Agent provider</label>
+    <select id={id} name="provider" value={provider} disabled={disabled}
+      onChange={(event) => onChange(event.target.value as ProviderId)}>
+      {Object.entries(providerDisplay).map(([key, { name }]) => <option key={key} value={key}>
+        {name}{credentials[key as ProviderId] === "configured" ? " (key saved)" : ""}
+      </option>)}
+    </select>
+  </div>;
+}
+
+function CustomModelField({ draft, disabled, focus, onChange }: {
+  draft: ProviderSelection; disabled: boolean; focus: boolean; onChange: (model: string) => void;
+}) {
+  const id = useId();
+  return <div className="agent-custom-model">
+    <label htmlFor={id}>Custom model ID</label>
+    <input id={id} name="model" type="text" value={draft.model ?? ""} maxLength={120} disabled={disabled}
+      autoFocus={focus} required autoCorrect="off" autoCapitalize="none" spellCheck={false} aria-describedby={`${id}-hint`}
+      onChange={(event) => onChange(event.target.value)} />
+    <small id={`${id}-hint`}>{draft.provider === "openai" ? "Enter the OpenAI model ID." : "Enter the exact publisher/model ID."}</small>
+  </div>;
+}
+
+function ModelCapabilities({ draft, disabled, onChange }: {
+  draft: ProviderSelection; disabled: boolean; onChange: (capabilities: Partial<ProviderSelection>) => void;
+}) {
+  return <fieldset className="agent-override-capabilities" disabled={disabled}>
+    <legend>Model capabilities</legend>
+    <label><input type="checkbox" name="custom_images" checked={draft.custom_images}
+      onChange={(event) => onChange({ custom_images: event.target.checked })} /> Enable screenshots</label>
+    <label><input type="checkbox" name="custom_tools" checked={draft.custom_tools}
+      onChange={(event) => onChange({ custom_tools: event.target.checked })} /> Enable market quote tool</label>
+  </fieldset>;
+}
+
+function isCustomModel({ provider, model }: ProviderSelection) {
+  return model !== null && model !== providerDisplay[provider].model &&
+    !providerModelOptions(provider).some((option) => option.id === model);
+}
+
+function useProviderSelection(current: ProviderSelection) {
+  const [draft, setDraft] = useState(current);
+  const [custom, setCustom] = useState(() => isCustomModel(current));
+  const [focusCustom, setFocusCustom] = useState(false);
+  const model = draft.model?.trim() || null;
+  const override = model !== null && model !== providerDisplay[draft.provider].model;
+  const selection = { ...draft, model, custom_images: override && draft.custom_images, custom_tools: override && draft.custom_tools };
+  const changed = selection.provider !== current.provider || selection.model !== current.model ||
+    selection.custom_images !== current.custom_images || selection.custom_tools !== current.custom_tools;
+  function update(patch: Partial<ProviderSelection>) { setDraft((previous) => ({ ...previous, ...patch })); }
+  function changeModel(value: string | null) { update({ model: value, custom_images: false, custom_tools: false }); }
+  function selectProvider(provider: ProviderId) {
+    setCustom(false);
+    setFocusCustom(false);
+    update({ provider, model: null, custom_images: false, custom_tools: false });
+  }
+  function selectModel(choice: AgentModelChoice) {
+    setCustom(choice.kind === "custom");
+    setFocusCustom(choice.kind === "custom");
+    if (choice.kind === "custom" && custom) return;
+    changeModel(choice.kind === "suggestion" ? choice.id : null);
+  }
+  return { draft, custom, focusCustom, selection, override, ready: changed && (!custom || model !== null),
+    update, changeModel, selectProvider, selectModel };
+}
 
 export function AgentProviderSettings({ status, pending, onSave }: {
   status: AgentStatus; pending: boolean; onSave: (value: ProviderSelection) => void;
 }) {
-  const current = status.settings.connection;
-  const [draft, setDraft] = useState(current);
-  const model = draft.model?.trim() || null;
-  const custom = model !== null && model !== providerDisplay[draft.provider].model;
-  const selection = { ...draft, model, custom_images: custom && draft.custom_images, custom_tools: custom && draft.custom_tools };
-  const changed = JSON.stringify(selection) !== JSON.stringify(current);
-  return <form className="agent-key-form" aria-label="Agent connection" method="post" onSubmit={(event) => {
-    event.preventDefault();
-    if (event.nativeEvent.isTrusted && changed && !pending) onSave(selection);
-  }}>
-    <label htmlFor="orbit-provider">Agent provider</label>
-    <select id="orbit-provider" name="provider" value={draft.provider} disabled={pending} onChange={(event) =>
-      setDraft({ provider: event.target.value as ProviderId, model: null, custom_images: false, custom_tools: false })}>
-      {Object.entries(providerDisplay).map(([id, { name }]) => <option key={id} value={id}>
-        {name}{status.credentials[id as ProviderId] === "configured" ? " (key saved)" : ""}
-      </option>)}
-    </select>
-    <label htmlFor="orbit-model">Model ID (optional)</label>
-    <input id="orbit-model" name="model" type="text" value={draft.model ?? ""} maxLength={120} disabled={pending}
-      autoCorrect="off" autoCapitalize="none" spellCheck={false} aria-describedby="orbit-model-hint"
-      onChange={(event) => setDraft({ ...draft, model: event.target.value, custom_images: false, custom_tools: false })} />
-    <small id="orbit-model-hint">Default: {providerDisplay[draft.provider].model}. Enter an exact model ID to override it.</small>
-    {custom && <fieldset disabled={pending}><legend>Custom model capabilities (not verified by Orbit)</legend>
-      <label><input type="checkbox" name="custom_images" checked={draft.custom_images}
-        onChange={(event) => setDraft({ ...draft, custom_images: event.target.checked })} /> Enable screenshots</label>{" "}
-      <label><input type="checkbox" name="custom_tools" checked={draft.custom_tools}
-        onChange={(event) => setDraft({ ...draft, custom_tools: event.target.checked })} /> Enable market quote tool</label>
-    </fieldset>}
-    <button type="submit" disabled={pending || !changed}>Save provider and model</button>
-    <small>Changing the connection turns position sharing off. Active: {providerDisplay[current.provider].name} · {current.model ?? providerDisplay[current.provider].model}.
-      {" "}Screenshots {status.supports_images ? "enabled" : "off"} · Market quote tool {status.supports_tools ? "enabled" : "off"}.</small>
-  </form>;
+  const connection = useProviderSelection(status.settings.connection);
+  const { draft, custom, selection } = connection;
+  return <section className="agent-connection" aria-label="Agent connection">
+    <h3>Agent connection</h3>
+    <div className="agent-connection-grid">
+      <form className="agent-provider-form" aria-label="Provider and model" method="post" onSubmit={(event) => {
+        event.preventDefault();
+        if (event.nativeEvent.isTrusted && connection.ready && !pending) onSave(selection);
+      }}>
+        <div className="agent-provider-fields">
+          <ProviderField provider={draft.provider} credentials={status.credentials} disabled={pending} onChange={connection.selectProvider} />
+          <AgentModelPicker key={draft.provider} provider={draft.provider} model={draft.model} custom={custom} disabled={pending}
+            onSelect={connection.selectModel} />
+          {custom && <CustomModelField draft={draft} disabled={pending} focus={connection.focusCustom} onChange={connection.changeModel} />}
+        </div>
+        {connection.override && <ModelCapabilities draft={draft} disabled={pending} onChange={connection.update} />}
+        <small>Changing the connection turns position sharing off.</small>
+        <button type="submit" disabled={pending || !connection.ready}>Save provider and model</button>
+      </form>
+      <ActiveModel status={status} />
+    </div>
+  </section>;
 }

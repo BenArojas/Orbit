@@ -23,6 +23,18 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => { await new Promise<void>((done) => server.close(() => done())); });
 
+async function checkModelPicker(page: Page) {
+  const picker = page.getByRole("combobox", { name: /^Model / });
+  await picker.click();
+  const search = page.getByLabel("Search models", { exact: true });
+  await expect(search).toBeFocused();
+  await search.fill("gpt-4.1-nano");
+  await expect(page.getByRole("option", { name: /GPT-4.1 Nano/ })).toBeVisible();
+  await expect(page.getByRole("option", { name: /Claude Sonnet/ })).toHaveCount(0);
+  await search.press("Escape");
+  await expect(picker).toBeFocused();
+}
+
 async function installDebriefFixture(page: Page) {
   let mode: "paper" | "live" | "unknown" = "paper";
   let session = 1;
@@ -157,23 +169,34 @@ test("agent setup, screenshot drafts, order refusal, and quota fallback", async 
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("form", { name: "OpenAI API key" }).locator("input").fill("sk-fixture-browser");
   await page.getByRole("button", { name: "Save key" }).click();
-  await expect(page.getByText(/Active: OpenAI/)).toBeVisible();
+  const activeModel = page.getByRole("region", { name: "Active model" });
+  await expect(activeModel.getByText("OpenAI", { exact: true })).toBeVisible();
+  await checkModelPicker(page);
   const sharing = page.getByLabel("Share positions with the model");
   await expect(sharing).toHaveAttribute("aria-pressed", "false");
   await sharing.click();
   await expect(sharing).toHaveAttribute("aria-pressed", "true");
   await page.getByLabel("Agent provider").selectOption("openrouter");
-  await page.getByLabel("Model ID (optional)").fill("google/gemini-2.5-flash");
+  await expect(activeModel.getByText("OpenAI", { exact: true })).toBeVisible();
+  await page.getByRole("combobox", { name: /^Model / }).click();
+  await expect(page.getByRole("option", { name: /Claude Sonnet 4/ })).toBeVisible();
+  await page.getByRole("option", { name: "Enter custom model ID" }).click();
+  const customModel = page.getByRole("textbox", { name: "Custom model ID", exact: true });
+  await customModel.fill("google/gemini-2.5-flash");
   await page.getByRole("button", { name: "Save provider and model" }).click();
   await expect(sharing).toHaveAttribute("aria-pressed", "false");
-  await expect(page.getByText(/Screenshots off · Market quote tool off/)).toBeVisible();
+  await expect(customModel).toHaveValue("google/gemini-2.5-flash");
+  await expect(page.getByRole("button", { name: "Save provider and model" })).toBeDisabled();
+  await expect(activeModel.getByText("Screenshots off")).toBeVisible();
+  await expect(activeModel.getByText("Market quote tool off")).toBeVisible();
   await page.getByRole("form", { name: "OpenRouter API key" }).locator("input").fill("sk-or-fixture-browser");
   await page.getByRole("button", { name: "Save key" }).click();
-  await expect(page.getByText(/Active: OpenRouter/)).toBeVisible();
+  await expect(activeModel.getByText("OpenRouter", { exact: true })).toBeVisible();
   await page.getByLabel("Agent provider").selectOption("openai");
   await page.getByRole("button", { name: "Save provider and model" }).click();
   await expect(page.getByRole("form", { name: "OpenAI API key" }).getByRole("button", { name: "Replace key" })).toBeVisible();
-  await expect(page.getByText(/Active: OpenAI · gpt-4.1-mini/)).toBeVisible();
+  await expect(activeModel.getByText("gpt-4.1-mini", { exact: true })).toBeVisible();
+  await expect(customModel).toHaveCount(0);
   await page.getByLabel("Agent memory level").selectOption("0");
   await page.getByRole("button", { name: "Review", exact: true }).click();
   await expect(page.getByText("Level 0. No trade history or statistics are sent.")).toBeVisible();

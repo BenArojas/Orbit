@@ -696,3 +696,6 @@ class TwsBrokerAdapter:
 
     def cancel_working_order(self, order_id: int, *, reducing: bool) -> dict:
         return self._engine_orders.cancel_working_order(order_id, reducing=reducing)
+
+    def working_order_status(self, order_id: int) -> str | None:
+        return self._engine_orders.working_order_status(order_id)

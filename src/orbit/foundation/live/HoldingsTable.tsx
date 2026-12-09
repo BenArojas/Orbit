@@ -1,5 +1,6 @@
 import { Fragment, type Dispatch, type SetStateAction } from "react";
 import { Button } from "@ui-sdk/react/button";
+import type { HoldingProtectionUpdate } from "@/types/workingOrderCancellation";
 import { RiskReducingButton } from "../safety";
 import { fmtMoney, fmtSignedMoney, type LiveHolding } from "./api";
 import { HoldingProtectRow } from "./HoldingProtectRow";
@@ -14,15 +15,16 @@ export interface HoldingActionProps {
   closeHolding: { isPending: boolean; mutate: (conid: number) => void };
   protectHolding: { isPending: boolean; mutate: (args: { conid: number; stop: string }) => void };
   adoptHolding?: { isPending: boolean; mutate: (args: { conid: number; stop: string; target: string }) => void };
+  protectionUpdates?: ReadonlyMap<number, HoldingProtectionUpdate>;
 }
 
-function HoldingActionsCell({ h, connected, protectingConid, setProtectingConid, setProtectStop, closeHolding }: {
+function HoldingActionsCell({ h, connected, protectingConid, setProtectingConid, setProtectStop, closeHolding, protectionUpdates }: {
   h: LiveHolding;
 } & HoldingActionProps) {
   const open = protectingConid === h.conid;
   return <td data-agent-hidden="">
     <div className="live-actions holding-cell-actions">
-      {h.protection_status === "no_stop" && !h.is_option && (
+      {h.protection_status === "no_stop" && !h.is_option && !protectionUpdates?.has(h.conid) && (
         <Button
           disabled={!connected}
           aria-expanded={open}
@@ -44,21 +46,37 @@ function HoldingActionsCell({ h, connected, protectingConid, setProtectingConid,
   </td>;
 }
 
+function HoldingProtectionCell({ holding, update }: {
+  holding: LiveHolding;
+  update?: HoldingProtectionUpdate;
+}) {
+  if (update) return <td>
+    <span className="live-warn-badge">{update.phase === "pending" ? "Removal pending" : "Updating protection"}</span>
+    {update.price != null && <small className="live-cell-detail">Stop in this request {fmtMoney(update.price.toFixed(2))}</small>}
+  </td>;
+  return <td>
+    {holding.protection_status === "protected" && <span className="live-order-status">Stop at ${holding.stop_price}</span>}
+    {holding.protection_status === "option_defined_risk" && <span>At risk: {fmtMoney(holding.at_risk_value)}</span>}
+    {holding.protection_status === "no_stop" && <span className="live-warn-badge">No stop</span>}
+  </td>;
+}
+
 function HoldingRow({ h, ...actions }: { h: LiveHolding } & HoldingActionProps) {
   const gainPos = Number(h.unrealized_pnl ?? "0") >= 0;
   const dayPos = Number(h.daily_pnl ?? "0") >= 0;
-  const open = actions.protectingConid === h.conid;
+  const update = actions.protectionUpdates?.get(h.conid);
+  const open = actions.connected && actions.protectingConid === h.conid && !update;
   return <Fragment>
-    <tr className={open ? "holding-row-expanded" : undefined}>
-      <td>
+    <tr className={open ? "holding-row-expanded" : undefined} data-cancellation-pending={Boolean(update) || undefined}>
+      <th scope="row">
         <strong>{h.label}</strong>{" "}
         {h.is_option && <span className="live-opt-badge">Option</span>}
-        <div>
+        <small className="live-cell-detail">
           {h.is_option
             ? `Expires ${h.expiry ?? "unknown"}${h.dte != null ? ` · ${h.dte} days left` : ""} · ${h.multiplier}x`
             : h.sec_type}
-        </div>
-      </td>
+        </small>
+      </th>
       <td className="num live-mono">{h.quantity}</td>
       <td className="num live-mono">${h.avg_cost}</td>
       <td className="num live-mono">{fmtMoney(h.market_price)}</td>
@@ -71,11 +89,7 @@ function HoldingRow({ h, ...actions }: { h: LiveHolding } & HoldingActionProps) 
       <td className="num live-mono">
         {h.vs_spy_3m != null ? `${h.vs_spy_3m >= 0 ? "+" : ""}${h.vs_spy_3m.toFixed(1)} pts` : "Unavailable"}
       </td>
-      <td>
-        {h.protection_status === "protected" && <span>Stop at ${h.stop_price}</span>}
-        {h.protection_status === "option_defined_risk" && <span>At risk: {fmtMoney(h.at_risk_value)}</span>}
-        {h.protection_status === "no_stop" && <span className="live-warn-badge">No stop</span>}
-      </td>
+      <HoldingProtectionCell holding={h} update={update} />
       <HoldingActionsCell h={h} {...actions} />
     </tr>
     {open && (
@@ -97,16 +111,16 @@ export function HoldingsTable({ holdings, ...actions }: { holdings: LiveHolding[
     <table className="live-table">
       <thead>
         <tr>
-          <th>Holding</th>
-          <th className="num">Qty</th>
-          <th className="num">Avg</th>
-          <th className="num">Price</th>
-          <th className="num">Value</th>
-          <th className="num">Gain</th>
-          <th className="num">Today</th>
-          <th className="num">vs S&amp;P · 3M</th>
-          <th>Protection</th>
-          <th>Actions</th>
+          <th scope="col">Holding</th>
+          <th scope="col" className="num">Qty</th>
+          <th scope="col" className="num">Avg</th>
+          <th scope="col" className="num">Price</th>
+          <th scope="col" className="num">Value</th>
+          <th scope="col" className="num">Gain</th>
+          <th scope="col" className="num">Today</th>
+          <th scope="col" className="num">vs S&amp;P · 3M</th>
+          <th scope="col">Protection</th>
+          <th scope="col">Actions</th>
         </tr>
       </thead>
       <tbody>

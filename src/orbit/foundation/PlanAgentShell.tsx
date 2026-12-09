@@ -12,6 +12,8 @@ import { useAgentDockLayout } from "./agent/useAgentDockLayout";
 import type { CoachingTrigger } from "./agent/useAgentCoaching";
 import { AgentDock } from "./AgentDock";
 import { DailyRoutineDrawer } from "./routine/DailyRoutineDrawer";
+import { PaperWorkspaceNotice } from "./components/PaperWorkspaceNotice";
+import { isLiveBrokerConnection, useCachedAccountSnapshot } from "./live/useCachedAccountSnapshot";
 import "./agentBridge";
 import "./foundation.css";
 
@@ -30,16 +32,13 @@ function ShellWorkspace() {
   const theme = useSettingsStore((state) => state.themeMode);
   const setTheme = useSettingsStore((state) => state.setThemeMode);
   const loadSettings = useSettingsStore((state) => state.loadSettings);
-  const { status: broker } = usePaperBrokerStatus();
+  const { sidecar, status: broker } = usePaperBrokerStatus();
   const brokerData = broker.isError ? undefined : broker.data;
+  const accountSnapshot = useCachedAccountSnapshot(brokerData);
   const brokerScope = brokerData?.connected
     ? brokerData.connection_id ?? `${brokerData.account_mode}:${brokerData.connected_port}`
     : brokerData && "disconnected";
-  const isLive = broker.data?.connected === true && (
-    broker.data.account_mode === "live"
-    || broker.data.connected_port === 4001
-    || broker.data.connected_port === 7496
-  );
+  const isLive = isLiveBrokerConnection(broker.data);
 
   useEffect(() => { void loadSettings(); }, [loadSettings]);
   useShellShortcuts(theme, setTheme, setPaletteOpen);
@@ -47,9 +46,9 @@ function ShellWorkspace() {
     <a className="skip-link" href="#workspace">Skip to workspace</a>
     <ShellHeader theme={theme} setTheme={setTheme} openPalette={() => setPaletteOpen(true)} agent={agent} isLive={isLive} routineOpen={routineOpen} onToggleRoutine={() => setRoutineOpen((open) => !open)} />
     <DailyRoutineDrawer open={routineOpen} onClose={() => setRoutineOpen(false)} />
-    <div className="foundation-notice" data-mode={isLive ? "live" : "paper"}>
-      {isLive ? "Live account" : <>Paper workspace <span>Connect to IB Gateway or TWS in Settings for paper or live trading.</span></>}
-    </div>
+    {isLive ? <div className="foundation-notice" data-mode="live">Live account</div>
+      : <PaperWorkspaceNotice connection={brokerData} statusUnavailable={broker.isError || sidecar.status === "error"}
+        snapshot={accountSnapshot?.snapshot} snapshotIsLive={accountSnapshot?.isLive} observedAt={broker.dataUpdatedAt} />}
     <div className="foundation-body" data-agent-docked={agent.open && !agent.overlay}>
       <main id="workspace" tabIndex={-1}><Outlet context={{ setAgentTicker, openAgentCoaching }} /></main>
       <AgentDock open={agent.open} overlay={agent.overlay} pinned={agent.pinned} ticker={agentTicker} brokerScope={brokerScope} coachingRequest={coachingRequest} onClose={agent.close} onTogglePin={agent.togglePin} onRestoreFocus={agent.restoreFocus} />

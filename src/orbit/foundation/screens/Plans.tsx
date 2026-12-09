@@ -11,6 +11,7 @@ import { OptionsCopilotBuilder } from "../plans/OptionsCopilotBuilder";
 import { ScenarioTreePanel } from "../plans/ScenarioTreePanel";
 import { PlansEmptyState } from "../plans/PlansEmptyState";
 import { PlansHeader } from "../plans/PlansHeader";
+import { WorkingDrafts } from "../plans/WorkingDrafts";
 import { useAgentWorkspaceTicker } from "../agent/useAgentWorkspaceTicker";
 import { ChartPlanWorkspace } from "../plans/ChartPlanWorkspace";
 import { CHART_PLAN_DRAFTS_KEY, chartPlanDrafts } from "@/services/chartPlanDrafts";
@@ -24,17 +25,6 @@ const IdeasChart = lazy(() => import("../ideas/IdeasChart"));
 
 function useWorkingDrafts() {
   return useQuery({ queryKey: CHART_PLAN_DRAFTS_KEY, queryFn: chartPlanDrafts.list, retry: false });
-}
-
-function WorkingDrafts({ drafts, reopen }: { drafts: ReturnType<typeof useWorkingDrafts>; reopen: (draft: ChartPlanDraft) => void }) {
-  if (drafts.error) return <p role="alert">Couldn’t load working drafts. <Button onClick={() => void drafts.refetch()}>Retry</Button></p>;
-  if (!drafts.data?.items.length) return null;
-  return <section className="chart-plan-saved" aria-label="Working drafts">
-    <h2>Working drafts</h2>
-    {drafts.data.items.map((draft) => <Button key={draft.id} onClick={() => reopen(draft)}>
-      Reopen {draft.fields.symbol} draft
-    </Button>)}
-  </section>;
 }
 
 function StockPlanScreen({ stock, draft, plan, close }: {
@@ -105,7 +95,8 @@ export default function Plans() {
     {editing && editing !== "new" && editing !== "copilot" && <PlanEditor key={editing === "option" ? "option" : `${editing.id}:${editing.revision}`} plan={editing === "option" ? undefined : editing} close={close} />}
     {empty && !editing && <PlansEmptyState onStock={() => setEditing("new")} onOption={() => setEditing("option")} />}
     <ScenarioTreePanel plans={plans.data?.items ?? []} />
-    <WorkingDrafts drafts={drafts} reopen={setWorkingDraft} />
+    {drafts.error && <p role="alert">Couldn’t load working drafts. <Button onClick={() => void drafts.refetch()}>Retry</Button></p>}
+    <WorkingDrafts drafts={drafts.data?.items ?? []} reopen={setWorkingDraft} compact={editing === "copilot"} />
     <PlanLists plans={plans} edit={setEditing} />
   </div>;
 }

@@ -26,6 +26,15 @@ def app(path):
     application.dependency_overrides[engine] = lambda: service
     state = {"plan_id": None, "legs": []}
 
+    def broker_status(_api_server_available):
+        return {"connected": broker.connected, "adapter_state": "connected" if broker.connected else "disconnected",
+                "connected_port": 4002 if broker.connected else None, "account_mode": "paper",
+                "api_server_available": broker.connected, "kill_switch_active": False,
+                "reconciliation_summary": {"position_count": len(broker.positions),
+                                           "open_order_count": len(broker.open_orders), "unmanaged_order_count": 0}}
+
+    application.state.tws_adapter = NS(get_status=broker_status)
+
     @application.post("/fixture/live/seed")
     async def seed_live():
         draft = {

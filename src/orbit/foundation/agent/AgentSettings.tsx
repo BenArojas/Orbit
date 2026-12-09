@@ -5,6 +5,7 @@ import type { CredentialStatus, ProviderId } from "@/types/agent";
 import { AgentProviderSettings } from "./AgentProviderSettings";
 import { providerDisplay } from "./providerDisplay";
 import "./agent.css";
+import "./agentSettings.css";
 
 function KeyForm({ provider, credential }: { provider: ProviderId; credential: CredentialStatus }) {
   const input = useRef<HTMLInputElement>(null);
@@ -12,17 +13,20 @@ function KeyForm({ provider, credential }: { provider: ProviderId; credential: C
   const configured = credential === "configured";
   const disabled = credential === "unavailable";
   const label = `${providerDisplay[provider].name} API key`;
-  return <form className="agent-key-form" aria-labelledby="orbit-api-key-label" method="post" onSubmit={(event) => {
+  return <form className="agent-key-form agent-credential-form" aria-labelledby="orbit-api-key-label" method="post" onSubmit={(event) => {
     event.preventDefault();
     if (!event.nativeEvent.isTrusted || !input.current) return;
     const value = input.current.value.trim();
     input.current.value = "";
     void key.change(value);
   }}>
-    <label id="orbit-api-key-label" htmlFor="orbit-api-key">{label}</label>
-    <input id="orbit-api-key" name="api_key" ref={input} type="password" autoComplete="off" data-agent-secret=""
-      required minLength={8} maxLength={512} disabled={disabled || key.pending} />
-    <div className="ideas-row">
+    <div className="agent-credential-heading"><label id="orbit-api-key-label" htmlFor="orbit-api-key">{label}</label>
+      {configured && <span className="agent-key-saved">Key saved</span>}
+    </div>
+    <div className="agent-credential-controls">
+      <input id="orbit-api-key" name="api_key" ref={input} type="password" autoComplete="off" data-agent-secret=""
+        placeholder={configured ? "Paste a replacement API key" : "Paste an API key"}
+        required minLength={8} maxLength={512} disabled={disabled || key.pending} />
       <button type="submit" disabled={disabled || key.pending}>{configured ? "Replace key" : "Save key"}</button>
       {configured && <button type="button" disabled={key.pending}
         onClick={(event) => { if (event.nativeEvent.isTrusted) void key.change(); }}>Remove key</button>}
@@ -35,27 +39,33 @@ export function AgentSettings() {
   const status = useAgentRuntime();
   const update = useAgentSettings();
   const preferences = status.data?.settings;
-  const provider = preferences?.connection.provider ?? "openai";
+  const savedConnection = preferences?.connection;
+  const provider = savedConnection?.provider ?? "openai";
+  const connectionKey = JSON.stringify([provider, savedConnection?.model, savedConnection?.custom_images, savedConnection?.custom_tools]);
   const sharing = preferences?.share_positions ?? false;
-  return <section className="foundation-card settings-card" data-agent-hidden=""><h2>Agent and privacy</h2>
-    <p>Orbit works without an agent. Each provider’s optional API key has its own macOS Keychain entry.</p>
-    {status.data && <AgentProviderSettings key={JSON.stringify(preferences?.connection)} status={status.data}
+  return <section className="settings-card agent-settings" data-agent-hidden="">
+    <header><h2>Agent and privacy</h2>
+      <p>Orbit works without an agent. Each provider’s optional API key has its own macOS Keychain entry.</p>
+    </header>
+    {status.data && <AgentProviderSettings key={connectionKey} status={status.data}
       pending={update.isPending} onSave={(connection) => {
         if (preferences) update.mutate({ ...preferences, connection, share_positions: false });
       }} />}
     {status.data && <KeyForm key={provider} provider={provider} credential={status.data.credential} />}
     {status.data?.credential === "unavailable" && <p role="status">macOS Keychain is unavailable.</p>}
     {status.error && <p role="status">Agent settings are unavailable. The rest of Orbit still works.</p>}
-    <div className="setting-row"><div><h3>Share positions with the model</h3><p>Off by default. On allows holdings and P&amp;L in model requests. Account numbers and credentials stay private.</p></div>
-      <Toggle aria-label="Share positions with the model" pressed={sharing} disabled={!preferences || update.isPending}
-        onPressedChange={(value) => { if (preferences) update.mutate({ ...preferences, share_positions: value }); }}>{sharing ? "On" : "Off"}</Toggle></div>
-    <div className="setting-row"><div><h3>Agent memory</h3><p>Level 0 sends no history. Level 1 sends computed closed-trade statistics only.</p></div>
-      <select aria-label="Agent memory level" value={preferences?.memory_level ?? 1} disabled={!preferences || update.isPending}
-        onChange={(event) => { if (preferences) update.mutate({ ...preferences, memory_level: event.target.value === "0" ? 0 : 1 }); }}>
-        <option value={0}>Level 0</option><option value={1}>Level 1</option></select></div>
     {update.error && <p role="alert">Could not save agent settings. Check the model ID or try again. The last confirmed settings remain in effect.</p>}
-    <p>Messages and screenshots you send go to the selected provider and, for gateways, the model host.
-      {" "}<a href={providerDisplay[provider].privacy} target="_blank" rel="noreferrer">Provider data controls</a> apply.</p>
-    <p>ChatGPT via Codex and Google AI Pro via Antigravity are unavailable pending OS sandbox verification.</p>
+    <div className="agent-privacy-controls">
+      <div className="setting-row"><div><h3>Share positions with the model</h3><p>Off by default. On allows holdings and P&amp;L in model requests. Account numbers and credentials stay private.</p></div>
+        <Toggle aria-label="Share positions with the model" pressed={sharing} disabled={!preferences || update.isPending}
+          onPressedChange={(value) => { if (preferences) update.mutate({ ...preferences, share_positions: value }); }}>{sharing ? "On" : "Off"}</Toggle></div>
+      <div className="setting-row"><div><h3>Agent memory</h3><p>Level 0 sends no history. Level 1 sends computed closed-trade statistics only.</p></div>
+        <select aria-label="Agent memory level" value={preferences?.memory_level ?? 1} disabled={!preferences || update.isPending}
+          onChange={(event) => { if (preferences) update.mutate({ ...preferences, memory_level: event.target.value === "0" ? 0 : 1 }); }}>
+          <option value={0}>Level 0</option><option value={1}>Level 1</option></select></div>
+      <p>Messages and screenshots you send go to the selected provider and, for gateways, the model host.
+        {" "}<a href={providerDisplay[provider].privacy} target="_blank" rel="noreferrer">Provider data controls</a> apply.</p>
+      <p>ChatGPT via Codex and Google AI Pro via Antigravity are unavailable pending OS sandbox verification.</p>
+    </div>
   </section>;
 }

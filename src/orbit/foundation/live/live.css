@@ -70,3 +70,63 @@
 @media(prefers-reduced-motion:reduce) {
   .live-fork-bar { transition:none; }
 }
+
+.live-workspace { max-width:1380px; gap:14px; }
+.live-workspace > .screen-heading { margin-bottom:4px; }
+.live-header-tools { display:grid; justify-items:end; gap:5px; }
+.live-header-tools > p { font-size:11px; }
+.live-header-actions [aria-expanded="true"] { background:var(--raise); color:var(--c30); }
+.live-no-trades { display:flex; gap:8px 16px; align-items:center; flex-wrap:wrap; padding-block:12px; }
+.live-no-trades h2, .live-catchup-head h2, .portfolio-risk-head h2 { margin:0; }
+.live-no-trades a { margin-inline-start:auto; color:var(--c30); font-weight:650; }
+.live-catchup-activity { display:grid; grid-template-columns:1.4fr minmax(0,1fr); border-block-start:1px solid var(--edge); }
+.live-catchup-activity section { min-width:0; display:grid; align-content:start; gap:8px; padding:12px 0 4px; }
+.live-catchup-activity section + section { padding-inline-start:20px; margin-inline-start:20px; border-inline-start:1px solid var(--edge); }
+.live-catchup-activity h3, .portfolio-risk-layout h3 { margin:0; }
+.live-catchup-activity h3 { color:var(--ink2); }
+.live-broker-changes { padding-inline-start:18px; }
+.live-workspace .live-catchup-lock {
+  max-width:none; margin-top:12px; padding:10px 12px; border-radius:6px;
+  background:color-mix(in srgb,var(--warn) 11%,var(--card)); color:var(--warn); font-weight:650;
+}
+.portfolio-risk-head { display:flex; align-items:start; justify-content:space-between; gap:10px; margin-bottom:14px; }
+.portfolio-risk-head p { margin-top:4px; }
+.portfolio-risk-layout { display:grid; gap:20px; border-top:1px solid var(--edge); padding-top:14px; }
+.portfolio-risk-layout[data-matrix="true"] { grid-template-columns:minmax(0,2fr) minmax(0,3fr); }
+.portfolio-risk-metrics { display:grid; align-content:start; gap:13px; }
+.portfolio-risk-metrics section { display:grid; justify-items:start; gap:6px; }
+.portfolio-risk-metrics section + section { border-top:1px solid var(--edge); padding-top:12px; }
+.portfolio-risk-value { font-size:18px; }
+.risk-matrix-module { min-width:0; border-inline-start:1px solid var(--edge); padding-inline-start:18px; }
+.risk-matrix-module > p { margin-top:6px; font-size:11px; }
+.risk-matrix-wrap { overflow:auto; margin-top:8px; }
+.risk-matrix-table { width:100%; border-collapse:separate; border-spacing:3px; font-size:12px; }
+.risk-matrix-table th { padding:6px 8px; white-space:nowrap; }
+.risk-matrix-table thead th { background:var(--raise); color:var(--ink2); }
+.risk-matrix-table th:first-child { text-align:start; }
+.risk-matrix-value { display:block; padding:6px 8px; text-align:center; border-radius:4px; background:color-mix(in srgb,var(--c30) 8%,var(--card)); }
+.risk-matrix-value[data-diagonal], .risk-matrix-value[data-high] { background:color-mix(in srgb,var(--c30) 18%,var(--card)); font-weight:650; }
+.live-acct-strip > div { min-width:0; }
+.live-acct-strip > div + div { border-inline-start:1px solid var(--edge); padding-inline-start:10px; }
+.live-acct-strip strong { display:block; font-size:14px; }
+.live-account-pending { color:var(--warn); }
+.live-table tbody th { color:var(--ink); font-size:12px; white-space:normal; }
+.live-table td.num { white-space:nowrap; }
+.live-table tr[data-cancellation-pending] > * { background:color-mix(in srgb,var(--warn) 7%,var(--card)); }
+.live-table .live-cell-detail { display:block; margin-top:3px; color:var(--ink2); font-size:11px; font-weight:400; }
+.live-order-status { display:inline-block; border-radius:6px; padding:3px 7px; background:var(--raise); font-weight:600; }
+.live-order-table { margin-top:10px; }
+.live-order-table th:first-child { width:12%; }
+.live-order-table th:nth-child(2) { width:29%; }
+.live-order-table th:nth-child(3) { width:23%; }
+.live-working-orders > h2 { margin-bottom:4px; }
+.live-order-results { display:grid; gap:6px; margin-top:10px; }
+.live-order-result { padding:8px 10px; border:1px solid var(--edge); border-radius:6px; background:var(--raise); }
+.live-orders-empty { margin-top:14px; }
+@media(max-width:850px) {
+  .live-header-tools { justify-items:start; }
+  .live-catchup-activity, .portfolio-risk-layout[data-matrix="true"] { grid-template-columns:1fr; }
+  .live-catchup-activity section + section, .risk-matrix-module {
+    margin:8px 0 0; padding:10px 0 0; border-inline-start:0; border-block-start:1px solid var(--edge);
+  }
+}

@@ -373,6 +373,7 @@ class MarketAssessmentService:
             symbol=symbol, conid=conid,
             session_date=latest_date.isoformat() if latest_date else None,
             close=close if current else None,
+            previous_close=bars.get(required100[-2]) if is_index and current else None,
             ema21=ema21 if is_index else None,
             sma50=sma50,
             ema21_distance_pct=(close / ema21 - 1) * 100 if is_index and close is not None and ema21 else None,

@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { liveApi, type WorkingOrder } from "./api";
+import { liveApi } from "./api";
 import { LIVE_KEY } from "./liveKeys";
 
 export function useHoldingActions(onProtected: () => void) {
@@ -23,17 +23,6 @@ export function useHoldingActions(onProtected: () => void) {
     },
   });
 
-  const cancelWorking = useMutation({
-    mutationFn: ({ order, hold }: { order: WorkingOrder; hold: boolean }) =>
-      liveApi.cancelWorkingOrder(order.order_id, hold),
-    onSuccess: async (res) => {
-      toast[res.kind === "protect" ? "warning" : "info"](
-        res.kind === "protect" ? "Protective stop removed. This holding has no stop now." : "Working entry order canceled.",
-      );
-      await client.invalidateQueries({ queryKey: LIVE_KEY });
-    },
-  });
-
   const adoptHolding = useMutation({
     mutationFn: ({ conid, stop, target }: { conid: number; stop: string; target: string }) =>
       liveApi.adoptHolding(conid, { stop, targets: [target], horizon: "swing" }),
@@ -44,5 +33,5 @@ export function useHoldingActions(onProtected: () => void) {
     },
   });
 
-  return { closeHolding, protectHolding, adoptHolding, cancelWorking };
+  return { closeHolding, protectHolding, adoptHolding };
 }

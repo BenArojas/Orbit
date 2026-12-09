@@ -348,13 +348,24 @@ class LiveTradeService:
     async def cancel_working_order(self, order_id: int, *, confirmed_hold: bool = False) -> dict:
         if not self._connected():
             raise IBKRConnectionError("Gateway is disconnected. Working orders remain at IBKR until reconnect.")
-        verify_trading_identity(self.adapter)
+        account = verify_trading_identity(self.adapter)
         snapshot = await self.live_snapshot()
+        if verify_trading_identity(self.adapter) != account:
+            raise PlanConflict("Broker account changed while checking the working order")
         order = next((o for o in snapshot["working_orders"] if o["order_id"] == order_id), None)
         if order is None:
             raise KeyError("Working order not found")
         is_protect = order["kind"] == "protect"
         if is_protect and not confirmed_hold:
             raise PlanConflict("Removing a protective stop adds risk and requires a 400 ms human hold")
-        result = self.adapter.cancel_working_order(order_id, reducing=not is_protect)
+        if str(order["status"]).casefold() == "pendingcancel":
+            result = {"order_id": order_id, "status": order["status"]}
+        else:
+            result = self.adapter.cancel_working_order(order_id, reducing=not is_protect)
         return {"order_id": order_id, "kind": order["kind"], "result": result}
+
+    async def working_order_cancellation_status(self, order_id: int) -> dict:
+        if not self._connected():
+            return {"order_id": order_id, "status": None}
+        verify_trading_identity(self.adapter)
+        return {"order_id": order_id, "status": self.adapter.working_order_status(order_id)}

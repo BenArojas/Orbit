@@ -1,7 +1,6 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Eye, EyeOff, Maximize, MousePointer2, Slash } from "lucide-react";
-import type { IChartApi } from "lightweight-charts";
 import { useDrawingsStore } from "@/store/drawings";
 import type { useDeleteDrawing } from "@/hooks/useDrawings";
 
@@ -26,7 +25,7 @@ function moveToolbarFocus(event: KeyboardEvent<HTMLDivElement>) {
   buttons[next].focus();
 }
 
-export function ChartToolbar({ chart, remove }: { chart: IChartApi | null; remove: ReturnType<typeof useDeleteDrawing> }) {
+export function ChartToolbar({ onFit, remove }: { onFit: () => void; remove: ReturnType<typeof useDeleteDrawing> }) {
   const tool = useDrawingsStore((state) => state.activeTool);
   const setTool = useDrawingsStore((state) => state.setActiveTool);
   const selected = useDrawingsStore((state) => state.selectedDrawingId);
@@ -57,7 +56,7 @@ export function ChartToolbar({ chart, remove }: { chart: IChartApi | null; remov
           {hidden ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
         </Button>
         <Button type="button" aria-label="Fit chart" title="Fit chart" {...focusProps(4)}
-          onClick={() => chart?.timeScale().fitContent()}><Maximize size={15} aria-hidden="true" /></Button>
+          onClick={onFit}><Maximize size={15} aria-hidden="true" /></Button>
       </div>
     </div>
     {selected !== null && !hidden && <Button type="button" onClick={() => remove.mutate(selected)} disabled={remove.isPending}>

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
+import type { HoldingProtectionUpdate } from "@/types/workingOrderCancellation";
 import { liveError, type LiveSnapshot } from "./api";
 import { layoutTreemap } from "./treemapLayout";
 import { sortLeaders, type LeaderSort, type ViewMode } from "./holdingsDisplay";
@@ -9,12 +10,13 @@ import { HoldingsTable, type HoldingActionProps } from "./HoldingsTable";
 import { HoldingsTreemap } from "./HoldingsTreemap";
 import { HoldingsLeaders } from "./HoldingsLeaders";
 import { WorkingOrdersPanel } from "./WorkingOrdersPanel";
+import { useWorkingOrderCancellation, type WorkingOrderCancellation } from "./useWorkingOrderCancellation";
 
 function HoldingsViewHeader({ view, setView }: { view: ViewMode; setView: (view: ViewMode) => void }) {
   return <div className="live-header">
     <div>
       <h2>Everything else you hold</h2>
-      <p>Positions Orbit did not open, from IB Gateway. Flatten Orbit trades never closes these; close them individually.</p>
+      <p>IBKR holdings opened outside Orbit. To close one, use the action on its row.</p>
     </div>
     <div className="live-seg" role="group" aria-label="Holdings view">
       {(["list", "treemap", "leaders"] as const).map((mode) => (
@@ -26,16 +28,32 @@ function HoldingsViewHeader({ view, setView }: { view: ViewMode; setView: (view:
   </div>;
 }
 
-export function HoldingsPanel({ snapshot }: { snapshot: LiveSnapshot }) {
+function holdingProtectionUpdates(snapshot: LiveSnapshot, cancellation: WorkingOrderCancellation) {
+  const protections = new Map<number, HoldingProtectionUpdate>();
+  for (const order of cancellation.pending) {
+    if (order.kind === "protect") protections.set(order.conid, { phase: "pending", price: order.stop_price });
+  }
+  const openIds = new Set(snapshot.working_orders.map(({ order_id }) => order_id));
+  for (const { order, outcome } of cancellation.resolved) {
+    if (order.kind === "protect" && outcome === "cancelled" && openIds.has(order.order_id) && !protections.has(order.conid)) {
+      protections.set(order.conid, { phase: "refreshing", price: order.stop_price });
+    }
+  }
+  return protections;
+}
+
+export function HoldingsPanel({ snapshot, scope }: { snapshot: LiveSnapshot; scope?: string }) {
   const [view, setView] = useState<ViewMode>("list");
   const [sort, setSort] = useState<LeaderSort>("pct");
   const [protectingConid, setProtectingConid] = useState<number | null>(null);
   const [protectStop, setProtectStop] = useState("");
 
-  const { closeHolding, protectHolding, adoptHolding, cancelWorking } = useHoldingActions(() => {
+  const { closeHolding, protectHolding, adoptHolding } = useHoldingActions(() => {
     setProtectingConid(null);
     setProtectStop("");
   });
+  const cancellation = useWorkingOrderCancellation(snapshot, scope);
+  const protectionUpdates = holdingProtectionUpdates(snapshot, cancellation);
 
   const otherHoldings = useMemo(() => snapshot.holdings.filter((h) => !h.is_orbit), [snapshot.holdings]);
   const treeBoxes = useMemo(() => layoutTreemap(snapshot.holdings, 640, 260), [snapshot.holdings]);
@@ -46,13 +64,16 @@ export function HoldingsPanel({ snapshot }: { snapshot: LiveSnapshot }) {
 
   const tableActions: HoldingActionProps = {
     connected: snapshot.connected, protectingConid, protectStop,
-    setProtectingConid, setProtectStop, closeHolding, protectHolding, adoptHolding,
+    setProtectingConid, setProtectStop, closeHolding, protectHolding, adoptHolding, protectionUpdates,
   };
+  const covered = snapshot.holdings.some((holding) => holding.protection_status !== "no_stop")
+    || snapshot.orbit_trades.some((trade) => trade.current_stop != null);
+  const uncovered = snapshot.holdings.some((holding) => holding.protection_status === "no_stop");
 
   return <>
     <section className="foundation-card" aria-label="Everything else you hold">
       <HoldingsViewHeader view={view} setView={setView} />
-      <AccountStrip acct={acct} />
+      <AccountStrip acct={acct} covered={covered} uncovered={uncovered} protectionUpdating={protectionUpdates.size > 0} />
       {view === "list" && <HoldingsTable holdings={otherHoldings} {...tableActions} />}
       {view === "treemap" && <HoldingsTreemap treeBoxes={treeBoxes} holdings={snapshot.holdings} totalValue={totalValue} />}
       {view === "leaders" && <HoldingsLeaders sort={sort} setSort={setSort} sortedLeaders={sortedLeaders} />}
@@ -60,6 +81,6 @@ export function HoldingsPanel({ snapshot }: { snapshot: LiveSnapshot }) {
       {protectHolding.error && <p role="alert">{liveError(protectHolding.error)}</p>}
       {adoptHolding.error && <p role="alert">{liveError(adoptHolding.error)}</p>}
     </section>
-    <WorkingOrdersPanel workingOrders={snapshot.working_orders} connected={snapshot.connected} cancelWorking={cancelWorking} />
+    <WorkingOrdersPanel workingOrders={snapshot.working_orders} connected={snapshot.connected} cancellation={cancellation} />
   </>;
 }

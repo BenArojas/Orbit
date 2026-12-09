@@ -40,6 +40,7 @@ export interface MarketInstrumentEvidence {
     conid: number | null;
     session_date: string | null;
     close: number | null;
+    previous_close?: number | null;
     ema21: number | null;
     sma50: number | null;
     ema21_distance_pct: number | null;

@@ -4,9 +4,11 @@ import { isIntradayTimeframe } from "@/types/chartTimeframe";
 import type { ChartStreamBar } from "@/types/chartStream";
 import type { ChartEvidence } from "./api";
 import { chartIndicatorIds, type ChartIndicatorId } from "./chartIndicators";
+import { chartLogicalRange, defaultChartRange, type ChartViewportPreset } from "./chartRange";
 import type { createPriceChart } from "./ideasPriceChartFactory";
 
 type Chart = ReturnType<typeof createPriceChart>;
+type LoadedFrame = { timeframe: ChartEvidence["timeframe"]; preset: ChartViewportPreset | null };
 
 function styleChart(chart: Chart, node: HTMLDivElement, theme: string) {
   const css = getComputedStyle(node);
@@ -21,9 +23,12 @@ function styleChart(chart: Chart, node: HTMLDivElement, theme: string) {
   chart.volume.applyOptions({ color: theme === "light" ? "#2459C455" : "#4B83F255" });
 }
 
-function replaceChartData(chart: Chart, data: ChartEvidence, fit: boolean) {
+function replaceChartData(chart: Chart, data: ChartEvidence, preset: ChartViewportPreset, loaded: LoadedFrame | null) {
   const timeScale = chart.api.timeScale();
-  const range = fit ? null : timeScale.getVisibleLogicalRange();
+  const matching = data.timeframe === preset.timeframe;
+  const reset = !loaded || loaded.timeframe !== data.timeframe || (matching && loaded.preset !== preset);
+  const range = reset ? chartLogicalRange(matching ? preset.range : defaultChartRange(data.timeframe), data.timeframe, data.candles)
+    : timeScale.getVisibleLogicalRange();
   timeScale.applyOptions({ timeVisible: isIntradayTimeframe(data.timeframe) });
   chart.candles.setData(data.candles.map((bar) => ({ ...bar, time: bar.time as UTCTimestamp })));
   chart.volume.setData(data.candles.map((bar) => ({ time: bar.time as UTCTimestamp, value: bar.volume })));
@@ -32,6 +37,7 @@ function replaceChartData(chart: Chart, data: ChartEvidence, fit: boolean) {
   }
   if (range) timeScale.setVisibleLogicalRange(range);
   else timeScale.fitContent();
+  return { timeframe: data.timeframe, preset: matching ? preset : null };
 }
 
 function applyLiveBars(chart: Chart, data: ChartEvidence, bars: readonly ChartStreamBar[], lastTime: number) {
@@ -46,10 +52,10 @@ function applyLiveBars(chart: Chart, data: ChartEvidence, bars: readonly ChartSt
   return lastTime;
 }
 
-export function useIdeasChartData({ chart, host, data, theme, active, liveBars, loadedFrame, lastTime, setHoverTime }: {
+export function useIdeasChartData({ chart, host, data, theme, active, liveBars, preset, loadedFrame, lastTime, setHoverTime }: {
   chart: Chart | null; host: RefObject<HTMLDivElement | null>; data?: ChartEvidence; theme: string;
   active: readonly ChartIndicatorId[]; liveBars: readonly ChartStreamBar[];
-  loadedFrame: RefObject<string | null>; lastTime: RefObject<number>;
+  preset: ChartViewportPreset; loadedFrame: RefObject<LoadedFrame | null>; lastTime: RefObject<number>;
   setHoverTime: (value: number | null) => void;
 }) {
   useLayoutEffect(() => {
@@ -58,10 +64,9 @@ export function useIdeasChartData({ chart, host, data, theme, active, liveBars, 
   useLayoutEffect(() => {
     if (!chart || !data) return;
     setHoverTime(null);
-    replaceChartData(chart, data, loadedFrame.current !== data.timeframe);
-    loadedFrame.current = data.timeframe;
+    loadedFrame.current = replaceChartData(chart, data, preset, loadedFrame.current);
     lastTime.current = 0;
-  }, [chart, data, loadedFrame, lastTime, setHoverTime]);
+  }, [chart, data, preset, loadedFrame, lastTime, setHoverTime]);
   useLayoutEffect(() => {
     if (chart && data) lastTime.current = applyLiveBars(chart, data, liveBars, lastTime.current);
   }, [chart, data, liveBars, lastTime]);

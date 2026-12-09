@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from ib_async import Contract, Order, TimeCondition, Trade
+from services.tws_account_scope import verify_trading_identity
 from services.tws_errors import EngineSubmissionInterruptedError, TwsPlaceOrderGuardError
 from services.latency_trace import mark_place_order
 
@@ -376,8 +377,19 @@ class TwsEngineOrders:
             raise TwsPlaceOrderGuardError("order_not_found")
         if trade.order.account and trade.order.account != account:
             raise TwsPlaceOrderGuardError("account_mismatch")
+        status = trade.orderStatus.status.casefold()
+        if status in {"pendingcancel", "cancelled", "apicancelled", "filled", "inactive"}:
+            return {"order_id": order_id, "status": trade.orderStatus.status}
+        if status == "pendingsubmit" and not trade.order.transmit:
+            raise TwsPlaceOrderGuardError("order_not_transmitted")
         self._a._ib.cancelOrder(trade.order)
         return {
             "order_id": order_id,
             "status": trade.orderStatus.status or "cancel_requested",
         }
+
+    def working_order_status(self, order_id: int) -> str | None:
+        account = verify_trading_identity(self._a)
+        trade = next((trade for trade in self._a._ib.trades()
+                      if trade.order.orderId == order_id and trade.order.account == account), None)
+        return (trade.orderStatus.status or None) if trade is not None else None

@@ -1,4 +1,5 @@
 import { sidecarRequest } from "@/lib/sidecarClient";
+import type { WorkingOrderCancellationStatus } from "@/types/workingOrderCancellation";
 import { planError } from "../plans/api";
 
 export interface LiveEvent {
@@ -231,8 +232,12 @@ export const liveApi = {
   adoptHolding: (conid: number, payload: { stop: string; targets: string[]; horizon?: "intraday" | "swing" }) =>
     sidecarRequest<{ plan: unknown; stop_order: unknown }>("POST", `/engine/live/holdings/${conid}/adopt`, payload),
   cancelWorkingOrder: (orderId: number, confirmedHold: boolean) =>
-    sidecarRequest<{ order_id: number; kind: string }>(
+    sidecarRequest<{ order_id: number; kind: string; result: WorkingOrderCancellationStatus }>(
       "POST", `/engine/live/working-orders/${orderId}/cancel`, { confirmed_hold: confirmedHold },
+    ),
+  workingOrderCancellationStatus: (orderId: number, signal?: AbortSignal) =>
+    sidecarRequest<WorkingOrderCancellationStatus>(
+      "GET", `/engine/live/working-orders/${orderId}/cancellation`, undefined, signal,
     ),
 };
 

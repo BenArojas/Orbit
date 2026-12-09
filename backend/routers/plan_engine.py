@@ -579,6 +579,11 @@ async def live_cancel_working(order_id: int, request: WorkingOrderCancelRequest 
     )
 
 
+@router.get("/live/working-orders/{order_id}/cancellation")
+async def live_working_order_cancellation(order_id: int, service=Depends(live_service)):
+    return await _live_action(lambda: service.working_order_cancellation_status(order_id))
+
+
 @router.get("/live/trades/{plan_id}/stop-presets")
 async def live_stop_presets(plan_id: str, service=Depends(live_service)):
     from services.plan_live_actions import trade_stop_presets

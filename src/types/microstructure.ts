@@ -9,6 +9,7 @@ export interface DepthBookState {
   bids: DepthLevel[];
   asks: DepthLevel[];
   connected: boolean;
+  status: "idle" | "connecting" | "open" | "unavailable";
   updatedAt: string | null;
 }
 

@@ -1,10 +1,13 @@
 import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
+import type { BrokerStatus } from "@/types/brokerConnection";
+import { PaperWorkspaceNotice } from "../components/PaperWorkspaceNotice";
 import { AccountStrip } from "./AccountStrip";
 import { HoldingProtectRow } from "./HoldingProtectRow";
 import { PartialTrimControls } from "./PartialTrimControls";
-import type { LiveHolding, LiveOrbitTrade } from "./api";
+import type { LiveHolding, LiveOrbitTrade, LiveSnapshot } from "./api";
 
 function wrap(ui: React.ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -12,6 +15,20 @@ function wrap(ui: React.ReactNode) {
 }
 
 describe("Track 3 Live trade management UI", () => {
+  it("distinguishes a connected broker from a cached account snapshot", () => {
+    const connection = { connected: true, adapter_state: "connected" } as BrokerStatus;
+    const snapshot = { checked_at: "2026-12-08T16:22:00Z", account_summary: { freshness: "fresh" } } as LiveSnapshot;
+    const view = (observedAt: number) => <MemoryRouter><PaperWorkspaceNotice connection={connection}
+      statusUnavailable={false} snapshot={snapshot} observedAt={observedAt} /></MemoryRouter>;
+    const displayed = render(view(Date.parse("2026-12-08T16:22:04Z")));
+    expect(screen.getByText("IBKR connected")).toBeVisible();
+    expect(screen.getByText(/account snapshot checked/i)).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Broker settings" })).toBeNull();
+    displayed.rerender(view(Date.parse("2026-12-08T16:23:00Z")));
+    expect(screen.getByText("IBKR connected")).toBeVisible();
+    expect(screen.getByText(/cached account snapshot/i)).toBeVisible();
+  });
+
   it("shows Total Open Risk at Stops in AccountStrip", () => {
     render(
       <AccountStrip
@@ -29,6 +46,12 @@ describe("Track 3 Live trade management UI", () => {
     );
     expect(screen.getByText("Open risk at stops")).toBeTruthy();
     expect(screen.getByText("$700.00 (1.40%)")).toBeTruthy();
+  });
+
+  it("reports unavailable risk when no positions are covered", () => {
+    render(<AccountStrip covered={false} uncovered acct={{ account_value: "50000", invested: "20000", cash: "30000",
+      buying_power: "60000", day_pnl: null, total_open_risk_at_stops: "0.00", total_open_risk_pct: 0, freshness: "fresh" }} />);
+    expect(screen.getByText("Risk at covered stops").nextElementSibling).toHaveTextContent("Unavailable");
   });
 
   it("renders quick stop presets and Adopt into Orbit on HoldingProtectRow", () => {

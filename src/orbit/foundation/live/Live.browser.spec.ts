@@ -48,6 +48,15 @@ test.afterAll(async () => {
 test("Live covers Scenarios 11-16 and 20: partial fill, stop edits, Target 1 fork, catch-up, holdings, and Orbit-only Flatten all", async ({ page, request }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript((session) => {
+    Object.defineProperty(window, "isTauri", { value: true });
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      value: { invoke: async (command: string) => {
+        if (command === "sidecar_session") return session;
+        throw new Error(`Unsupported fixture command: ${command}`);
+      } },
+    });
+  }, headers["X-Orbit-Session"]);
   await expect.poll(async () => {
     try { return (await request.get(`${apiURL}/settings`, { headers })).status(); } catch { return 0; }
   }).toBe(200);
@@ -68,7 +77,8 @@ test("Live covers Scenarios 11-16 and 20: partial fill, stop edits, Target 1 for
   }
 
   await page.goto(`${baseURL}/live`);
-  await expect(page.getByRole("heading", { name: "Manage with a plan." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Live", exact: true })).toBeVisible();
+  await expect(page.getByText("IBKR connected", { exact: true })).toBeVisible();
 
   // Scenario 14: Partial fill card shows actual risk and one-click Cancel the rest.
   const partialCard = page.getByRole("region", { name: "Partial fill" });
@@ -78,7 +88,7 @@ test("Live covers Scenarios 11-16 and 20: partial fill, stop edits, Target 1 for
   await expect(partialCard).toHaveCount(0);
 
   // Scenario 12: Keyboard T tightens stop immediately.
-  await page.getByRole("heading", { name: "Manage with a plan." }).click();
+  await page.getByRole("heading", { name: "Live", exact: true }).click();
   await page.keyboard.press("t");
   await expect(page.getByRole("region", { name: "Trade timeline" })).toContainText("Stop tightened");
 
@@ -135,7 +145,8 @@ test("Live covers Scenarios 11-16 and 20: partial fill, stop edits, Target 1 for
   await request.post(`${apiURL}/fixture/live/control`, { headers, data: { unmatched: true } });
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   const catchUp = page.getByRole("region", { name: "While you were away" });
-  await expect(catchUp).toContainText("Changes outside Orbit's log detected");
+  await expect(catchUp.getByRole("region", { name: "IBKR activity" })).toContainText("unmatched execution");
+  await expect(catchUp.getByRole("region", { name: "Orbit activity log" })).toBeVisible();
   await catchUp.getByRole("button", { name: /Got it/ }).click();
   await expect(catchUp).toHaveCount(0);
 
@@ -143,8 +154,11 @@ test("Live covers Scenarios 11-16 and 20: partial fill, stop edits, Target 1 for
   await request.post(`${apiURL}/fixture/live/control`, { headers, data: { connected: false } });
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(page.getByRole("alert", { name: "Gateway disconnected" })).toContainText("Stops and targets already at IBKR keep working");
+  await expect(page.getByText("IBKR disconnected", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Flatten Orbit trades", exact: true })).toBeDisabled();
   await request.post(`${apiURL}/fixture/live/control`, { headers, data: { connected: true } });
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Flatten Orbit trades", exact: true })).toBeEnabled();
   await expect(page.getByRole("alert", { name: "Gateway disconnected" })).toHaveCount(0);
 
   // D45: Flatten Orbit trades exits IREN while leaving NVDA and PLTR untouched!

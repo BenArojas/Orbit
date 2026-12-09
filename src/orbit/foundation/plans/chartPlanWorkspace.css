@@ -4,8 +4,9 @@
 
 @container (min-width: 720px) {
   .chart-plan-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 0%); column-gap: 0; }
-  .chart-plan-layout[data-drafting="true"] { grid-template-columns: minmax(0, 1fr) minmax(0, clamp(295px, 35%, 400px)); column-gap: 18px; }
-  .chart-plan-layout > .chart-draft-editor { overflow: hidden; }
+  .chart-plan-layout[data-drafting="true"] { grid-template-columns: minmax(0, 1fr) minmax(0, clamp(310px, 34%, 430px)); column-gap: 18px; }
+  .chart-plan-layout > .chart-draft-editor { max-block-size: max(360px, calc(100dvh - 230px)); }
+  .chart-draft-editor .chart-draft-body { overflow-y: auto; overscroll-behavior-y: contain; }
 }
 
 .chart-draft-editor {
@@ -13,16 +14,24 @@
   border: 1px solid var(--edge);
   border-radius: 12px;
   background: var(--card);
-  padding: 16px;
   display: grid;
-  gap: 14px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  --draft-label-width: minmax(102px, 34%);
 }
+.chart-draft-editor > header { padding: 14px 16px; border-bottom: 1px solid var(--edge); }
 .chart-draft-editor header h2 { margin: 0; }
 .chart-draft-editor p { margin: 0; color: var(--ink2); font-size: 13px; }
 .chart-draft-editor header p { margin-top: 4px; }
+.chart-draft-body { display: grid; gap: 10px; min-block-size: 0; padding: 12px 16px; scroll-padding-block: 12px; }
 .chart-draft-editor fieldset { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; gap: 10px; }
-.chart-draft-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.chart-draft-field { min-width: 0; display: grid; align-content: start; gap: 5px; color: var(--ink2); font-size: 12px; }
+.chart-draft-fields { display: grid; gap: 7px; }
+.chart-draft-editor :is(.chart-draft-field, .workspace-picker) {
+  min-width: 0; display: grid; grid-template-columns: var(--draft-label-width) minmax(0, 1fr);
+  align-items: center; gap: 8px; color: var(--ink2); font-size: 12px;
+}
+.chart-draft-editor :is(.chart-draft-field, .workspace-picker) > label { margin: 0; color: var(--ink2); font: inherit; }
+.chart-draft-field-control { display: flex; align-items: center; min-width: 0; gap: 6px; }
+.chart-draft-field-control > input { flex: 1 1 0; }
 .chart-draft-field small { display: block; color: var(--ink2); font-size: 11px; }
 .chart-draft-editor .chart-draft-field :is(input, select) {
   width: 100%;
@@ -37,8 +46,7 @@
   font: inherit;
 }
 .chart-draft-editor .chart-draft-field input { font-variant-numeric: tabular-nums; }
-.chart-draft-editor .chart-draft-field[data-complete="true"] input:not(:focus) { border-color: transparent; }
-.chart-draft-editor .chart-draft-field[data-complete="true"] input:hover:not(:focus) { border-color: var(--edge); }
+.chart-draft-editor .chart-draft-field[data-complete="true"] input:hover:not(:focus, [aria-invalid="true"]) { border-color: var(--ink3); }
 .chart-draft-editor .chart-draft-field input[aria-invalid="true"] { border-color: var(--down); }
 .chart-draft-editor .chart-draft-field :is(input, select):focus-visible { outline: 2px solid var(--c30); outline-offset: 1px; }
 
@@ -46,8 +54,7 @@
   .chart-draft-editor .chart-draft-field input:not(:focus) { transition: border-color 120ms ease-out; }
 }
 
-.chart-draft-field-heading { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 32px; }
-.chart-draft-targets { display: grid; gap: 8px; min-width: 0; }
+.chart-draft-targets { display: grid; gap: 7px; min-width: 0; }
 .chart-draft-editor button.chart-draft-target-action {
   display: inline-flex;
   align-items: center;
@@ -56,27 +63,40 @@
   min-width: 36px;
   min-height: 32px;
   justify-content: center;
-  padding: 1px 4px;
-  border: 0;
+  padding: 3px 6px;
+  flex: none;
+  white-space: nowrap;
+  border: 1px solid var(--edge);
   background: transparent;
   color: var(--ink2);
   font-size: 12px;
 }
 .chart-draft-target-action::after { content: ""; position: absolute; inset: -4px -2px; }
 .chart-draft-editor button.chart-draft-target-action:hover { color: var(--ink); background: var(--raise); }
-.chart-draft-size { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; border-block: 1px solid var(--edge); padding: 10px 0; }
+.chart-draft-editor .risk-presets-bar { display: flex; flex-wrap: wrap; gap: 4px; }
+.chart-draft-editor .risk-presets-bar > span { flex-basis: 100%; color: var(--ink2); font-size: 11px; }
+.chart-draft-editor .risk-presets-bar button {
+  flex: 1 0 auto; min-height: 28px; padding: 3px 5px; border: 1px solid var(--edge);
+  font-size: 11px; font-variant-numeric: tabular-nums;
+}
+.chart-draft-editor .execution-style-picker select { width: 100%; }
+.chart-draft-editor .execution-style-note { margin: 4px 0 0; font-size: 11px; }
+.chart-draft-size { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; border-radius: 8px; background: var(--raise); padding: 8px; }
 .chart-draft-size > div { display: grid; gap: 2px; }
 .chart-draft-size span { color: var(--ink2); font-size: 12px; }
 .chart-draft-size strong { color: var(--ink); font-variant-numeric: tabular-nums; }
 .chart-draft-editor .chart-draft-options { border: 0; padding: 0; }
 .chart-draft-options summary { cursor: pointer; color: var(--ink2); padding: 6px 0; }
 .chart-draft-watch { display: flex; align-items: center; gap: 7px; margin-top: 10px; }
-.chart-draft-editor footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.chart-draft-editor footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 9px 16px; border-top: 1px solid var(--edge); }
+.chart-draft-editor footer button { min-height: 34px; }
 .chart-draft-editor button.chart-draft-save { background: var(--s30); color: var(--on30); }
 .chart-draft-editor button.chart-draft-save:disabled { opacity: 0.65; }
-.chart-plan-saved { display: grid; gap: 6px; justify-items: start; margin-block: 16px; }
 .new-plan-start { display: grid; justify-items: start; gap: 10px; margin-block: 12px; }
 .new-plan-start h2 { margin: 0; }
+@container (max-width: 360px) {
+  .chart-draft-editor { --draft-label-width: minmax(94px, 36%); }
+}
 @media (prefers-reduced-motion: no-preference) {
   .chart-plan-layout { transition: grid-template-columns 185ms var(--ease), column-gap 185ms var(--ease); }
   .chart-draft-editor, .new-plan-start { transition: opacity 165ms var(--ease), translate 165ms var(--ease); }

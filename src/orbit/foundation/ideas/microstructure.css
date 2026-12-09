@@ -1,0 +1,26 @@
+.microstructure-card { margin-top:12px; padding:12px 16px; box-shadow:none; container-type:inline-size; }
+.microstructure-header { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; padding-bottom:9px; border-bottom:1px solid var(--edge); }
+.microstructure-card .microstructure-header h3 { margin:0; font-size:15px; }
+.microstructure-header [data-verdict=wide] { color:var(--warn); background:color-mix(in srgb,var(--warn) 10%,var(--card)); }
+.microstructure-symbol { margin-inline-start:auto; color:var(--ink2); font-size:11px; }
+.microstructure-content { display:grid; grid-template-columns:minmax(13rem,1fr) minmax(0,3fr); align-items:start; gap:14px; padding-top:8px; }
+.microstructure-metrics { margin:0; display:grid; gap:6px; padding-inline-end:14px; border-inline-end:1px solid var(--edge); }
+.microstructure-metrics > div { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:2px 12px; }
+.microstructure-metrics dt { color:var(--ink2); font-size:12px; }
+.microstructure-metrics dd { margin:0; color:var(--ink); font-size:12px; font-weight:650; font-variant-numeric:tabular-nums; }
+.depth-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:14px; }
+.depth-side { width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums; --depth-color:var(--up); }
+.depth-side[data-side=asks] { --depth-color:var(--down); }
+.depth-side :is(th,td) { padding:3px 6px; text-align:end; }
+.depth-side th { border-bottom:1px solid var(--edge); color:var(--ink2); font-size:11px; }
+.depth-side th:first-child { text-align:start; color:var(--depth-color); width:54%; }
+.depth-side tbody td:first-child {
+  background:linear-gradient(to right,color-mix(in srgb,var(--depth-color) 16%,transparent) var(--depth-fill,0%),transparent var(--depth-fill,0%));
+  background-clip:padding-box;
+  border-block:3px solid transparent;
+}
+.microstructure-card .depth-status { margin:6px 0 0; color:var(--ink2); font-size:11px; }
+@container (max-width:630px) {
+  .microstructure-content { grid-template-columns:minmax(0,1fr); gap:8px; }
+  .microstructure-metrics { display:flex; flex-wrap:wrap; gap:6px 18px; padding:0 0 6px; border-inline-end:0; border-bottom:1px solid var(--edge); }
+}
