@@ -29,14 +29,13 @@ async def _ledger_or_offline(engine, db, connected):
     }
 
 
-def _paper_verified(adapter, connected):
+def _verified_account(adapter, connected) -> str | None:
     if not connected:
-        return False
+        return None
     try:
-        verify_trading_identity(adapter)
-        return True
+        return verify_trading_identity(adapter)
     except TwsPlaceOrderGuardError:
-        return False
+        return None
 
 
 def _lock_reasons(adapter, connected, ledger, policy, now):
@@ -181,7 +180,7 @@ async def _collect_holdings(engine, data, connected_fn, raw_positions, active_or
         stop_px = protect_stop_by_conid.get(pos.conid)
         presets = (
             compute_holding_protect_presets(market_price=vals["mkt_px"])
-            if (not vals["is_option"] and stop_px is None and vals["mkt_px"] is not None)
+            if (not vals["is_option"] and vals["qty"] > 0 and stop_px is None and vals["mkt_px"] is not None)
             else []
         )
         holdings.append(holding_row(
@@ -202,9 +201,12 @@ def _apply_total_open_risk(account_summary: dict, orbit_trades: list[dict], hold
         if h.get("is_option") and h.get("at_risk_value"):
             total_risk += Decimal(str(h["at_risk_value"]))
         elif h.get("protection_status") == "protected" and h.get("stop_price") and h.get("market_price"):
+            quantity = Decimal(str(h.get("quantity") or 0))
             diff = Decimal(str(h["market_price"])) - Decimal(str(h["stop_price"]))
+            if quantity < 0:
+                diff = -diff
             if diff > 0:
-                total_risk += diff * Decimal(str(abs(h.get("quantity") or 0)))
+                total_risk += diff * abs(quantity)
     account_summary["total_open_risk_at_stops"] = f"{total_risk:.2f}"
     acct_val = account_summary.get("account_value")
     if acct_val and Decimal(str(acct_val)) > 0:
@@ -259,7 +261,7 @@ async def build_live_snapshot(engine, db, adapter, data, connected_fn):
     connected = connected_fn()
     policy = await engine.settings()
     ledger = await _ledger_or_offline(engine, db, connected)
-    paper_verified = _paper_verified(adapter, connected)
+    verified_account = _verified_account(adapter, connected)
     lock_reasons = _lock_reasons(adapter, connected, ledger, policy, now)
     plans = await db.engine_plans()
     orbit_trades, all_orbit_refs, active_orbit_conids, catch_up_events = await _collect_orbit_trades(
@@ -270,8 +272,9 @@ async def build_live_snapshot(engine, db, adapter, data, connected_fn):
     recon = adapter.get_reconciliation() if connected else None
     raw_positions = getattr(recon, "positions", []) if recon else []
     raw_open_orders = getattr(recon, "open_orders", []) if recon else []
-    held_long_conids = {p.conid for p in raw_positions if p.position > 0}
-    working_orders, protect_stop_by_conid = working_orders_view(raw_open_orders, all_orbit_refs, held_long_conids)
+    held_quantities = {p.conid: p.position for p in raw_positions
+                       if verified_account and getattr(p, "account", None) in {None, verified_account}}
+    working_orders, protect_stop_by_conid = working_orders_view(raw_open_orders, all_orbit_refs, held_quantities)
     holdings, unmatched_position_changes, invested_total, day_pnl_total, has_day_pnl = await _collect_holdings(
         engine, data, connected_fn, raw_positions, active_orbit_conids,
         protect_stop_by_conid, now.astimezone(ET).date(),
@@ -282,7 +285,7 @@ async def build_live_snapshot(engine, db, adapter, data, connected_fn):
     _apply_total_open_risk(account_summary, orbit_trades, holdings)
     catch_up_events.sort(key=lambda item: item.get("time") or "", reverse=True)
     return _snapshot_payload(
-        now, connected, paper_verified, policy, ledger, lock_reasons,
+        now, connected, verified_account is not None, policy, ledger, lock_reasons,
         orbit_trades, catch_up_events, unmatched_position_changes,
         holdings, working_orders, account_summary,
     )

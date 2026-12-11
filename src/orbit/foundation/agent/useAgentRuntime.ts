@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { agentApi } from "@/services/agentApi";
 import type { AgentSettings, ProviderId } from "@/types/agent";
+import { agentModelCatalogKey } from "./useAgentModelCatalog";
 
 const STATUS_KEY = ["agent", "status"] as const;
 
@@ -29,6 +30,9 @@ export function useAgentKey(provider: ProviderId) {
     try {
       if (key === undefined) await agentApi.removeKey(provider);
       else await agentApi.saveKey(provider, key);
+      const catalog = { queryKey: agentModelCatalogKey(provider), exact: true };
+      await client.cancelQueries(catalog);
+      client.removeQueries(catalog);
       await client.invalidateQueries({ queryKey: STATUS_KEY });
     } catch {
       setError("Could not update the macOS Keychain. Try again.");

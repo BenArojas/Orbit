@@ -2,7 +2,13 @@ import type { Draft, Plan, Size } from "@/orbit/foundation/plans/api";
 
 export type ProviderId = "openai" | "openrouter" | "vercel";
 export type ProviderSelection = { provider: ProviderId; model: string | null; custom_images: boolean; custom_tools: boolean };
-export type AgentModelOption = { id: string; label: string };
+export type AgentModelOption = {
+  id: string;
+  label: string;
+  compatibility?: "compatible" | "incompatible" | "unknown";
+  reason?: string | null;
+};
+export type AgentModelCatalog = { provider: ProviderId; items: AgentModelOption[] };
 export type AgentModelChoice = { kind: "default" } | { kind: "suggestion"; id: string } | { kind: "custom" };
 export type CredentialStatus = "configured" | "missing" | "unavailable";
 export type AgentSettings = { share_positions: boolean; memory_level: 0 | 1; connection: ProviderSelection };

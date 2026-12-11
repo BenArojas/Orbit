@@ -29,7 +29,7 @@ export function PlanCard({ plan, edit }: { plan: Plan; edit: () => void }) {
   const { draft } = plan;
   const orderState = liveState ?? plan.order_state;
   const hasSubmitted = !!orderState && orderState.status !== "not_submitted";
-  const actionLabel = draft.instrument === "option_spread"
+  const actionLabel = draft.paper_only ? "Submit paper order" : draft.instrument === "option_spread"
     ? "Place vertical spread"
     : draft.instrument === "option" ? "Place long option" : draft.trigger ? "Arm breakout" : "Place stock plan";
   const holdRevision = `${plan.id}:${plan.revision}:${preview.data?.checked_at ?? ""}:${preview.data?.quote.received_at ?? ""}`;

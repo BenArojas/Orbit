@@ -6,11 +6,12 @@ export const PLANS_TOPICS: readonly GuideTopic[] = [
     section: "plans",
     title: "Chart-side stock plan drafting",
     summary: "Sketch trigger, limit, stop, targets, and risk budget directly beside the chart, then promote verified drafts into Plans.",
-    keywords: ["chart", "draft", "plan", "sizing", "entry", "stop", "target", "promote", "revision"],
+    keywords: ["chart", "draft", "discard", "remove", "paper-only", "plan", "sizing", "entry", "stop", "target", "promote", "revision"],
     steps: [
       "Open the plan workspace beside the Ideas chart to enter trigger, limit entry, protective stop, targets, and dollar risk budget.",
       "Inline share count updates using the engine's exact Decimal sizing math before anything is saved as a plan.",
-      "Save the draft locally (even while disconnected), then promote it once verified broker metadata is available to create an immutable Plan revision.",
+      "Save the draft locally (even while disconnected), reopen it anytime from Plans → Working drafts, or click Discard draft (with ticker confirmation) to remove an unneeded saved draft.",
+      "Promote a draft once verified broker metadata is available to create an immutable Plan revision. Drafts created from the first-run guide carry a Paper-only restriction checked before sending.",
     ],
     callouts: [
       {

@@ -39,11 +39,15 @@ export function validDraftPrice(value: string) {
   return /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim());
 }
 
-export function useChartPlanDraft(instrument: ChartPlanInstrument, initialDraft?: ChartPlanDraft, existingPlan?: Plan, onRevised?: () => void) {
+export function useChartPlanDraft(instrument: ChartPlanInstrument, initialDraft?: ChartPlanDraft, existingPlan?: Plan, onRevised?: (plan: Plan) => void, paperOnly = false) {
   const client = useQueryClient();
   const [id] = useState(() => initialDraft?.id ?? crypto.randomUUID());
   const [revision, setRevision] = useState(initialDraft?.revision ?? null);
-  const [fields, setFields] = useState(() => existingPlan ? stockPlanFields(existingPlan, instrument) : initialDraft?.fields ?? initialFields(instrument));
+  const [fields, setFields] = useState(() => {
+    if (existingPlan) return stockPlanFields(existingPlan, instrument);
+    if (initialDraft) return initialDraft.fields;
+    return { ...initialFields(instrument), ...(paperOnly && { paperOnly: true }) };
+  });
   const [reason, setReason] = useState(initialDraft?.reason ?? null);
   const sizing = useDraftSizing(fields);
   const save = useMutation({
@@ -60,7 +64,7 @@ export function useChartPlanDraft(instrument: ChartPlanInstrument, initialDraft?
       void client.invalidateQueries({ queryKey: CHART_PLAN_DRAFTS_KEY });
       if (result.status === "verified") {
         await client.invalidateQueries({ queryKey: PLANS_KEY });
-        if (existingPlan) onRevised?.();
+        if (existingPlan) onRevised?.(result.plan);
       }
     },
   });

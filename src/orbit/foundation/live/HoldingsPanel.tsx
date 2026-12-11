@@ -1,29 +1,28 @@
-import { useMemo, useState } from "react";
+import { useId, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
+import type { HoldingsView } from "@/types/holdingsAnalytics";
 import type { HoldingProtectionUpdate } from "@/types/workingOrderCancellation";
 import { liveError, type LiveSnapshot } from "./api";
-import { layoutTreemap } from "./treemapLayout";
-import { sortLeaders, type LeaderSort, type ViewMode } from "./holdingsDisplay";
 import { useHoldingActions } from "./useHoldingActions";
 import { AccountStrip } from "./AccountStrip";
 import { HoldingsTable, type HoldingActionProps } from "./HoldingsTable";
-import { HoldingsTreemap } from "./HoldingsTreemap";
-import { HoldingsLeaders } from "./HoldingsLeaders";
+import { HoldingsExposure } from "./HoldingsExposure";
+import { HoldingsPnlDrivers } from "./HoldingsPnlDrivers";
 import { WorkingOrdersPanel } from "./WorkingOrdersPanel";
 import { useWorkingOrderCancellation, type WorkingOrderCancellation } from "./useWorkingOrderCancellation";
 
-function HoldingsViewHeader({ view, setView }: { view: ViewMode; setView: (view: ViewMode) => void }) {
+const holdingsViews = [["positions", "Positions"], ["exposure", "Exposure"], ["pnl", "P&L drivers"]] as const;
+
+function HoldingsViewHeader({ titleId, count, view, setView }: {
+  titleId: string; count: number; view: HoldingsView; setView: (view: HoldingsView) => void;
+}) {
   return <div className="live-header">
     <div>
-      <h2>Everything else you hold</h2>
-      <p>IBKR holdings opened outside Orbit. To close one, use the action on its row.</p>
+      <h2 id={titleId}>IBKR holdings</h2>
+      <p>{count} {count === 1 ? "position" : "positions"} opened outside Orbit</p>
     </div>
     <div className="live-seg" role="group" aria-label="Holdings view">
-      {(["list", "treemap", "leaders"] as const).map((mode) => (
-        <Button key={mode} aria-pressed={view === mode} onClick={() => setView(mode)}>
-          {mode === "list" ? "List" : mode === "treemap" ? "Treemap" : "Leaders"}
-        </Button>
-      ))}
+      {holdingsViews.map(([mode, label]) => <Button key={mode} aria-pressed={view === mode} onClick={() => setView(mode)}>{label}</Button>)}
     </div>
   </div>;
 }
@@ -42,44 +41,46 @@ function holdingProtectionUpdates(snapshot: LiveSnapshot, cancellation: WorkingO
   return protections;
 }
 
-export function HoldingsPanel({ snapshot, scope }: { snapshot: LiveSnapshot; scope?: string }) {
-  const [view, setView] = useState<ViewMode>("list");
-  const [sort, setSort] = useState<LeaderSort>("pct");
+function HoldingAccountTotals({ snapshot, protectionUpdating }: { snapshot: LiveSnapshot; protectionUpdating: boolean }) {
+  const covered = snapshot.holdings.some((holding) => holding.protection_status === "protected"
+    || (holding.protection_status === "option_defined_risk" && holding.quantity > 0 && holding.at_risk_value != null))
+    || snapshot.orbit_trades.some((trade) => trade.current_stop != null);
+  const uncovered = snapshot.holdings.some((holding) => holding.protection_status === "no_stop" || (holding.is_option && holding.quantity < 0));
+  return <AccountStrip acct={snapshot.account_summary} covered={covered} uncovered={uncovered} protectionUpdating={protectionUpdating} />;
+}
+
+function usePositionActions(snapshot: LiveSnapshot, cancellation: WorkingOrderCancellation) {
   const [protectingConid, setProtectingConid] = useState<number | null>(null);
   const [protectStop, setProtectStop] = useState("");
-
   const { closeHolding, protectHolding, adoptHolding } = useHoldingActions(() => {
     setProtectingConid(null);
     setProtectStop("");
   });
-  const cancellation = useWorkingOrderCancellation(snapshot, scope);
   const protectionUpdates = holdingProtectionUpdates(snapshot, cancellation);
-
-  const otherHoldings = useMemo(() => snapshot.holdings.filter((h) => !h.is_orbit), [snapshot.holdings]);
-  const treeBoxes = useMemo(() => layoutTreemap(snapshot.holdings, 640, 260), [snapshot.holdings]);
-  const sortedLeaders = useMemo(() => sortLeaders(snapshot.holdings, sort), [snapshot.holdings, sort]);
-
-  const acct = snapshot.account_summary;
-  const totalValue = snapshot.holdings.reduce((sum, h) => sum + Math.max(0, Number(h.market_value ?? "0")), 0);
-
   const tableActions: HoldingActionProps = {
     connected: snapshot.connected, protectingConid, protectStop,
     setProtectingConid, setProtectStop, closeHolding, protectHolding, adoptHolding, protectionUpdates,
   };
-  const covered = snapshot.holdings.some((holding) => holding.protection_status !== "no_stop")
-    || snapshot.orbit_trades.some((trade) => trade.current_stop != null);
-  const uncovered = snapshot.holdings.some((holding) => holding.protection_status === "no_stop");
+  const errors = [["close", closeHolding.error], ["protect", protectHolding.error], ["adopt", adoptHolding.error]] as const;
+  return { tableActions, errors, protectionUpdating: protectionUpdates.size > 0 };
+}
 
+export function HoldingsPanel({ snapshot, scope }: { snapshot: LiveSnapshot; scope?: string }) {
+  const [view, setView] = useState<HoldingsView>("positions");
+  const titleId = useId();
+  const cancellation = useWorkingOrderCancellation(snapshot, scope);
+  const { tableActions, errors, protectionUpdating } = usePositionActions(snapshot, cancellation);
+  const holdings = snapshot.holdings.filter((holding) => !holding.is_orbit);
   return <>
-    <section className="foundation-card" aria-label="Everything else you hold">
-      <HoldingsViewHeader view={view} setView={setView} />
-      <AccountStrip acct={acct} covered={covered} uncovered={uncovered} protectionUpdating={protectionUpdates.size > 0} />
-      {view === "list" && <HoldingsTable holdings={otherHoldings} {...tableActions} />}
-      {view === "treemap" && <HoldingsTreemap treeBoxes={treeBoxes} holdings={snapshot.holdings} totalValue={totalValue} />}
-      {view === "leaders" && <HoldingsLeaders sort={sort} setSort={setSort} sortedLeaders={sortedLeaders} />}
-      {closeHolding.error && <p role="alert">{liveError(closeHolding.error)}</p>}
-      {protectHolding.error && <p role="alert">{liveError(protectHolding.error)}</p>}
-      {adoptHolding.error && <p role="alert">{liveError(adoptHolding.error)}</p>}
+    <section className="foundation-card live-holdings" aria-labelledby={titleId}>
+      <HoldingsViewHeader titleId={titleId} count={holdings.length} view={view} setView={setView} />
+      {view === "positions" && <>
+        <HoldingAccountTotals snapshot={snapshot} protectionUpdating={protectionUpdating} />
+        <HoldingsTable holdings={holdings} {...tableActions} />
+      </>}
+      {view === "exposure" && <HoldingsExposure holdings={holdings} />}
+      {view === "pnl" && <HoldingsPnlDrivers holdings={holdings} />}
+      {errors.map(([action, error]) => error && <p key={action} role="alert">{liveError(error)}</p>)}
     </section>
     <WorkingOrdersPanel workingOrders={snapshot.working_orders} connected={snapshot.connected} cancellation={cancellation} />
   </>;

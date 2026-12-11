@@ -635,6 +635,9 @@ class TwsBrokerAdapter:
     def watch_chart_bars(self, conid: int, *, duration: str, bar_size: str):
         return self._reads.watch_chart_bars(conid, duration=duration, bar_size=bar_size)
 
+    async def extended_intraday_bars(self, conid: int) -> dict:
+        return await self._reads.extended_intraday_bars(conid)
+
 
     async def _earliest_data_at(self, contract: Contract) -> datetime | None:
         return await self._reads._earliest_data_at(contract)

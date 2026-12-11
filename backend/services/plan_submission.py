@@ -30,6 +30,8 @@ async def _replay_existing(engine, plan, plan_id, idempotency_key, existing):
 
 async def _send_claimed(engine, claim, plan, draft, metadata, size, legs, revision, idempotency_key):
     try:
+        if draft.paper_only:
+            metadata = {**metadata, "paper_only": True}
         broker_legs = await engine.adapter.submit_engine_package(conid=draft.conid, metadata=metadata, legs=legs)
     except TwsPlaceOrderGuardError as exc:
         await engine.db.finalize_engine_submission(

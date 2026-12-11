@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useShellShortcuts } from "./useShellShortcuts";
 import { ShellHeader } from "./ShellHeader";
 import { Outlet } from "react-router-dom";
@@ -10,6 +10,7 @@ import { usePaperBrokerStatus } from "@/hooks/usePaperBrokerConnection";
 import { CommandPalette } from "./CommandPalette";
 import { useAgentDockLayout } from "./agent/useAgentDockLayout";
 import type { CoachingTrigger } from "./agent/useAgentCoaching";
+import type { AgentPromptRequest } from "./agent/useAgentPromptDraft";
 import { AgentDock } from "./AgentDock";
 import { DailyRoutineDrawer } from "./routine/DailyRoutineDrawer";
 import { PaperWorkspaceNotice } from "./components/PaperWorkspaceNotice";
@@ -24,11 +25,18 @@ function ShellWorkspace() {
   const [routineOpen, setRoutineOpen] = useState(false);
   const [agentTicker, setAgentTicker] = useState<string | null>(null);
   const [coachingRequest, setCoachingRequest] = useState<{ id: number; trigger: CoachingTrigger } | null>(null);
+  const [promptRequest, setPromptRequest] = useState<AgentPromptRequest | null>(null);
+  const promptId = useRef(0);
   const agent = useAgentDockLayout();
   const openAgentCoaching = useCallback((trigger: CoachingTrigger) => {
     agent.openDock();
     setCoachingRequest({ id: Date.now(), trigger });
   }, [agent]);
+  function openAgentPrompt(prompt: string, options?: { replace?: boolean; ticker?: string | null }) {
+    if (options?.ticker !== undefined) setAgentTicker(options.ticker);
+    agent.openDock();
+    setPromptRequest({ id: ++promptId.current, prompt, replace: options?.replace });
+  }
   const theme = useSettingsStore((state) => state.themeMode);
   const setTheme = useSettingsStore((state) => state.setThemeMode);
   const loadSettings = useSettingsStore((state) => state.loadSettings);
@@ -50,8 +58,9 @@ function ShellWorkspace() {
       : <PaperWorkspaceNotice connection={brokerData} statusUnavailable={broker.isError || sidecar.status === "error"}
         snapshot={accountSnapshot?.snapshot} snapshotIsLive={accountSnapshot?.isLive} observedAt={broker.dataUpdatedAt} />}
     <div className="foundation-body" data-agent-docked={agent.open && !agent.overlay}>
-      <main id="workspace" tabIndex={-1}><Outlet context={{ setAgentTicker, openAgentCoaching }} /></main>
-      <AgentDock open={agent.open} overlay={agent.overlay} pinned={agent.pinned} ticker={agentTicker} brokerScope={brokerScope} coachingRequest={coachingRequest} onClose={agent.close} onTogglePin={agent.togglePin} onRestoreFocus={agent.restoreFocus} />
+      <main id="workspace" tabIndex={-1}><Outlet context={{ setAgentTicker, openAgentCoaching, openAgentPrompt }} /></main>
+      <AgentDock open={agent.open} overlay={agent.overlay} pinned={agent.pinned} ticker={agentTicker} brokerScope={brokerScope}
+        coachingRequest={coachingRequest} promptRequest={promptRequest} onClose={agent.close} onTogglePin={agent.togglePin} onRestoreFocus={agent.restoreFocus} />
     </div>
     <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
     <Toaster theme={theme} style={{

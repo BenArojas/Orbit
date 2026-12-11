@@ -93,18 +93,14 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
   await expect(page.getByRole("article", { name: "NVDA", exact: true })).toHaveCount(1);
   expect(scripts.some((url) => /IdeasChart-|lightweight-charts/.test(url))).toBe(false);
   const nvdaSetup = page.getByRole("article", { name: "NVDA", exact: true });
-  const disclosure = nvdaSetup.getByRole("button", { name: /Evidence|more/ });
-  await disclosure.focus();
-  await page.keyboard.press("Enter");
-  await expect(nvdaSetup.getByRole("button", { name: "Show less" })).toHaveAttribute("aria-expanded", "true");
-  await expect(nvdaSetup.locator(".setup-reference dd")).toHaveText(/^\$/);
-  await expect(nvdaSetup.getByText("Rule checks", { exact: true })).toBeVisible();
-  await page.keyboard.press("Enter");
-  await expect(disclosure).toHaveAttribute("aria-expanded", "false");
-  await expect(nvdaSetup.locator(".setup-evidence")).toBeHidden();
-
-  await page.getByText(/^Scan details/).click();
-  await expect(page.getByText(/^Off in selective · Breakout$/)).toBeVisible();
+  await expect(nvdaSetup.getByRole("columnheader", { name: "Observed", exact: true })).toBeVisible();
+  await expect(nvdaSetup.getByRole("columnheader", { name: "Required", exact: true })).toBeVisible();
+  await expect(nvdaSetup.getByRole("columnheader", { name: "Result", exact: true })).toBeVisible();
+  await expect(nvdaSetup.locator(".setup-rules-table tr").filter({ hasText: "Close" }).locator("td.setup-num").first()).toHaveText(/^\$/);
+  await page.screenshot({ path: `${evidence}/matching-tickers-rendered.png` });
+  await nvdaSetup.getByLabel("Playbook", { exact: true }).selectOption("bo");
+  await expect(nvdaSetup.getByText("Off in this market", { exact: true })).toBeVisible();
+  await nvdaSetup.getByLabel("Playbook", { exact: true }).selectOption("lpb");
 
   await page.getByRole("button", { name: "Playbooks", exact: true }).click();
   await page.getByLabel("Leader pullback: Minimum published RS percentile").fill("85");
@@ -316,7 +312,6 @@ if (gateway) test("Ideas read-only Gateway journeys with isolated local edits an
   });
   await page.goto(`${baseURL}/ideas`);
   await expect(page.locator(".market-stance")).toHaveText(/^(healthy|selective|defensive)$/, { timeout: 120_000 });
-  await page.getByText(/^Scan details/).click();
   await page.screenshot({ path: `${evidence}/gateway-morning.png` });
   await page.getByRole("button", { name: "Watchlists", exact: true }).click();
   const showImport = page.getByRole("button", { name: "Import watchlist", exact: true });
@@ -389,6 +384,11 @@ if (!gateway) test("chart draft keeps the chart mounted and reopens saved work",
   await page.getByRole("button", { name: "Reopen NVDA draft", exact: true }).click();
   await expect(editor.getByLabel("Protective stop ($)", { exact: true })).toHaveValue("96");
   await expect(page.locator(".ideas-chart-host canvas").first()).toBeVisible();
+  await page.goto(`${baseURL}/plans`);
+  await page.getByRole("button", { name: "Discard NVDA draft", exact: true }).click();
+  await expect(page.getByText(/Discard the saved NVDA working draft/)).toBeVisible();
+  await page.getByRole("button", { name: "Confirm discard NVDA", exact: true }).click();
+  await expect(page.getByRole("article", { name: "NVDA working draft", exact: true })).toHaveCount(0);
 });
 
 async function openDraftWithoutResettingChart(page: Page) {
@@ -705,8 +705,8 @@ if (!gateway) test("Ideas pauses offline, keeps published leaders, and resumes m
 
   session.connected = true;
   await expect(market.locator('time[datetime="2026-11-27"]')).toBeVisible({ timeout: 12_000 });
-  await expect(setups.getByText(/^0 matches · 0 of \d+ checked$/)).toBeVisible();
   await expect(setups.getByText("There isn’t enough price data to evaluate these tickers.")).toBeVisible();
+  await expect(setups.getByText("Playbooks for this scan", { exact: true })).toBeVisible();
   await expect(setups.getByText(/No matches among/)).toHaveCount(0);
   await expect(market.getByRole("button", { name: "Refresh market" })).toHaveCount(0);
   await pushMarketFixturePrice(page);

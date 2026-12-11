@@ -5,6 +5,11 @@ import type { BrokerPort, BrokerStatus } from "@/types/brokerConnection";
 
 const statusKey = ["tws-status"] as const;
 
+export function isVerifiedPaperConnection(status?: BrokerStatus) {
+  return status?.connected === true && status.account_mode === "paper"
+    && (status.connected_port === 4002 || status.connected_port === 7497);
+}
+
 export function usePaperBrokerStatus(paused = false) {
   const sidecar = useSidecar();
   const status = useQuery({

@@ -174,7 +174,8 @@ class TwsEngineOrders:
         self, *, conid: int, metadata: dict, legs: list[dict],
     ) -> list[dict]:
         """Submit an engine package (parent-linked stock brackets or single-leg long option)."""
-        account = self._a._ensure_order_mutation_allowed(reducing=False)
+        mode = "paper" if metadata.get("paper_only") else None
+        account = self._a._ensure_order_mutation_allowed(mode=mode, reducing=False)
         sec_type = self._validate_engine_package(metadata, legs)
         contract = self._engine_contract(conid, metadata, sec_type)
 

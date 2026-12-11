@@ -22,6 +22,7 @@ class ChartDraftFields(BaseModel):
     entryExpiresAt: AwareDatetime | None = None
     direction: Direction = "long"
     executionStyle: ExecutionStyle = "standard"
+    paperOnly: bool = False
 
 
 class ChartDraftSave(BaseModel):

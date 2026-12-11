@@ -5,7 +5,8 @@ from typing import Literal
 
 import httpx
 
-from models.agent_runtime import ProviderSelection
+from models.agent_runtime import AgentModelCatalog, ProviderId, ProviderSelection
+from services.agent_model_catalog import list_provider_models
 
 
 class ProviderUnavailable(RuntimeError):
@@ -54,6 +55,9 @@ class Provider:
 
     def __init__(self, *, transport=None):
         self.transport = transport
+
+    async def list_models(self, provider: ProviderId, *, key: str) -> AgentModelCatalog:
+        return await list_provider_models(provider, key, transport=self.transport)
 
     async def run(self, task: Task, context: dict, *, key: str, connection: ProviderSelection) -> ProviderResult:
         direct = connection.provider == "openai"

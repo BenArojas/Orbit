@@ -25,6 +25,7 @@ class RSLeadersResponse(BaseModel):
     source_revision: str | None = None
     source_published_at: datetime | None = None
     fetched_at: datetime | None = None
+    checked_at: datetime | None = None
     evidence_session: str | None = None
     freshness: Literal["stale", "unknown"]
     eligible_count: int = 0
@@ -37,6 +38,7 @@ class RSLeadersSourceResponse(BaseModel):
     source_revision: str | None = None
     source_published_at: datetime | None = None
     fetched_at: datetime | None = None
+    checked_at: datetime | None = None
     freshness: Literal["stale", "unknown"] = "unknown"
     eligible_count: int = 0
     issues: list[str] = Field(default_factory=list)

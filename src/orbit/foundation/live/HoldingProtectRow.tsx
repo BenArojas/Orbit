@@ -25,7 +25,7 @@ export function HoldingProtectRow({
 
   return (
     <tr className="holding-protect-row" data-agent-hidden="">
-      <td colSpan={10}>
+      <td colSpan={11}>
         <div className="holding-protect-bar">
           <div className="holding-protect-meta">
             <strong>Protect {h.symbol}</strong>

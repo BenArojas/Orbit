@@ -3,11 +3,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePaperBrokerStatus } from "@/hooks/usePaperBrokerConnection";
 import { parallaxApi, type MarketAssessmentResponse } from "@/modules/parallax/api";
 import { analysisKey } from "./api";
-import { easternMarketDate, marketIndexReading } from "./marketIndexReading";
+import { easternMarketDate, inExtendedHoursWindow, marketIndexReading } from "./marketIndexReading";
 import { useLiveChart } from "./useLiveChart";
+import { useAutomaticPublishedLeadersRefresh } from "./usePublishedLeadersRefresh";
 
 const marketKey = ["ideas", "market"] as const;
 const recoveryInterval = 60_000;
+let lastObservedConnection: IdeasConnection | undefined;
 
 export type IdeasConnection = "checking" | "connected" | "disconnected" | "unavailable";
 
@@ -15,6 +17,7 @@ function refreshInterval(market?: MarketAssessmentResponse) {
   const due = Date.parse(market?.next_reconcile_at ?? "");
   if (!Number.isFinite(due)) return recoveryInterval;
   const wait = Math.max(5_000, due - Date.now());
+  if (!market?.market_open && inExtendedHoursWindow()) return Math.min(wait, recoveryInterval);
   return market?.status === "complete" ? wait : Math.min(wait, recoveryInterval);
 }
 
@@ -28,19 +31,18 @@ function useMarketIndex(symbol: string, name: string, market: MarketAssessmentRe
   const expectedSession = reconcileBy > now ? market?.expected_session ?? null : null;
   return {
     symbol, name: evidence?.name ?? name, feed: feed.state,
-    reading: marketIndexReading(evidence, latest?.candle, expectedSession, feed.state, today),
+    reading: marketIndexReading(evidence, latest?.candle, expectedSession, feed.state, today, market?.market_open ?? false),
   };
 }
 
 function useMarketReconciliation(connection: IdeasConnection, visible: boolean, market: MarketAssessmentResponse | undefined) {
   const client = useQueryClient();
-  const previous = useRef<IdeasConnection | undefined>(undefined);
   const evidence = useRef<string | undefined>(undefined);
   const signature = market?.evidence_session ? `${market.evidence_session}:${market.posture}:${market.status}` : "";
   useEffect(() => {
     if (!visible && connection === "connected") return;
-    const reconnect = connection === "connected" && previous.current !== "connected";
-    previous.current = connection;
+    const reconnect = connection === "connected" && lastObservedConnection !== undefined && lastObservedConnection !== "connected";
+    lastObservedConnection = connection;
     if (!reconnect) return;
     void client.invalidateQueries({ queryKey: marketKey }, { cancelRefetch: false }).then(() =>
       client.invalidateQueries({ queryKey: analysisKey }, { cancelRefetch: false }));
@@ -60,6 +62,7 @@ export function useIdeasMarket(visible: boolean) {
     : sidecar.status === "starting" || status.isPending ? "checking"
     : status.data?.connected ? "connected" : "disconnected";
   const enabled = visible && connection === "connected";
+  useAutomaticPublishedLeadersRefresh(enabled);
   const assessment = useQuery({
     queryKey: marketKey, queryFn: ({ signal }) => parallaxApi.marketAssessment(signal), enabled,
     staleTime: 60_000, retry: false,

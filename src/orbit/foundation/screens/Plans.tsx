@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
 import { planError, plansApi, type Plan } from "../plans/api";
 import { SharedRisk } from "../plans/SharedRisk";
@@ -52,8 +52,13 @@ function NewPlanStart({ candidates, onStock, onOption, onCopilot, close }: {
 }
 
 export default function Plans() {
+  const queryClient = useQueryClient();
   const plans = useQuery({ queryKey: PLANS_KEY, queryFn: plansApi.list, retry: false });
   const drafts = useWorkingDrafts();
+  const discardDraft = useMutation({
+    mutationFn: (draft: ChartPlanDraft) => chartPlanDrafts.discard(draft.id, draft.revision),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: CHART_PLAN_DRAFTS_KEY }),
+  });
   const guardCheck = useMutation({
     mutationFn: plansApi.checkArmedGuardrails,
     onSuccess: () => void plans.refetch(),
@@ -96,7 +101,7 @@ export default function Plans() {
     {empty && !editing && <PlansEmptyState onStock={() => setEditing("new")} onOption={() => setEditing("option")} />}
     <ScenarioTreePanel plans={plans.data?.items ?? []} />
     {drafts.error && <p role="alert">Couldn’t load working drafts. <Button onClick={() => void drafts.refetch()}>Retry</Button></p>}
-    <WorkingDrafts drafts={drafts.data?.items ?? []} reopen={setWorkingDraft} compact={editing === "copilot"} />
+    <WorkingDrafts drafts={drafts.data?.items ?? []} reopen={setWorkingDraft} onDiscard={(draft) => discardDraft.mutateAsync(draft)} compact={editing === "copilot"} />
     <PlanLists plans={plans} edit={setEditing} />
   </div>;
 }

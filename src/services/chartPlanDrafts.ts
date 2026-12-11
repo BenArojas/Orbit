@@ -14,4 +14,6 @@ export const chartPlanDrafts = {
     sidecarRequest<ChartPlanDraftResult>("PUT", `${path}/${id}`, request),
   size: (request: ChartPlanSizeRequest, signal: AbortSignal) =>
     sidecarRequest<Size>("POST", `${path}/size`, request, signal),
+  discard: (id: string, revision: number) =>
+    sidecarRequest<void>("DELETE", `${path}/${encodeURIComponent(id)}?revision=${revision}`),
 };

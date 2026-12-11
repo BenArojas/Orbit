@@ -54,13 +54,14 @@ async def get_leaders(
 @router.post("/leaders/refresh", response_model=RSLeadersResponse)
 async def refresh_leaders(
     request: Request,
+    automatic: bool = False,
     _ibkr: TwsDataService = Depends(require_product_data),
     service: RSLeadersService = Depends(get_rs_leaders),
 ) -> RSLeadersResponse:
     """Recheck Fred's latest file revision, pin its CSV fetch, and resolve leaders."""
     try:
         return await run_cancelling_on_disconnect(
-            request, service.refresh(), label="rs/leaders/refresh"
+            request, service.refresh(automatic=automatic), label="rs/leaders/refresh"
         )
     except ClientDisconnected:
         raise HTTPException(status_code=499, detail="client disconnected")

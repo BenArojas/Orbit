@@ -24,3 +24,15 @@ export interface SetupEvidence {
   reason: string;
   metrics: SetupMetric[];
 }
+
+export type SetupResultFilter = "matches" | "near" | "scanned";
+export type SetupScanOutcome = "matched" | "near" | "no-match" | "needs-data" | "off";
+
+export interface SetupScanRow {
+  candidate: Candidate;
+  analysis?: Analysis;
+  match?: SetupEvaluation;
+  near?: NearMissResult;
+  complete: boolean;
+  issue?: string;
+}

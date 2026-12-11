@@ -44,6 +44,7 @@ export interface Draft {
   execution_style?: ExecutionStyle;
   spread?: OptionSpreadSpec | null;
   option_anchor?: OptionAnchorSpec | null;
+  paper_only?: boolean;
 }
 export interface OpenOrderRef {
   order_id: number; order_ref: string; status: string; side: string; quantity: number; order_type: string;

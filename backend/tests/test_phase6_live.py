@@ -141,6 +141,38 @@ async def test_working_stop_removal_waits_for_broker_terminal_status(tmp_path, t
         await db.close()
 
 
+async def test_external_short_actions_fail_closed_and_cover_stop_requires_hold(tmp_path):
+    db = DatabaseService(str(tmp_path / "short-holding.db"))
+    await db.initialize()
+    broker = LiveBroker()
+    broker.positions = [NS(conid=10, symbol="NVDA", position=-20, avg_cost=200., market_price=182.40,
+                           market_value=-3648.0, unrealized_pnl=None, daily_pnl=-51., sec_type="STK",
+                           multiplier="1", expiry=None, right=None, strike=None, account="DU123456")]
+    cover = NS(order_id=802, conid=10, symbol="NVDA", side="BUY", quantity=20, order_type="STP",
+               lmt_price=None, stop_price=200., status="Submitted", parent_id=None, oca_group=None, order_ref="MANUAL:STOP")
+    broker.open_orders = [cover]
+    service = PlanEngine(db, broker, now=lambda: NOW)
+    try:
+        async with client(service) as api:
+            snapshot = (await api.get("/engine/live")).json()
+            assert snapshot["holdings"][0]["protection_status"] == "protected"
+            assert snapshot["holdings"][0]["unrealized_pct"] == 8.8
+            assert snapshot["account_summary"]["total_open_risk_at_stops"] == "352.00"
+            assert snapshot["working_orders"][0]["requires_hold"] is True
+            for endpoint in ["close", "protect"]:
+                result = await api.post(f"/engine/live/holdings/10/{endpoint}", json={"stop_price": "170.00"})
+                assert result.status_code == 409
+                assert "Manage short holdings at IBKR" in result.json()["detail"]["message"]
+            assert not broker.exited and not broker.protected
+            cancel = "/engine/live/working-orders/802/cancel"
+            assert (await api.post(cancel, json={"confirmed_hold": False})).status_code == 409
+            assert not broker.working_canceled
+            assert (await api.post(cancel, json={"confirmed_hold": True})).status_code == 200
+            assert broker.working_canceled == [(802, False)]
+    finally:
+        await db.close()
+
+
 async def test_phase6_live_stop_edits_forks_partial_catchup_and_orbit_only_flatten(tmp_path):
     db = DatabaseService(str(tmp_path / "live.db"))
     await db.initialize()

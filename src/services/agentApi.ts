@@ -1,12 +1,14 @@
 import { sidecarRequest } from "@/lib/sidecarClient";
 import type {
-  AgentReply, AgentSettings, AgentStatus, CheckIn, CritiqueRequest, CritiqueResponse,
+  AgentModelCatalog, AgentReply, AgentSettings, AgentStatus, CheckIn, CritiqueRequest, CritiqueResponse,
   DebriefRequest, DebriefResponse, ProviderId, ProviderSelection, SavedThesis,
   Screenshot, ScreenshotCheck, ThesisInput, ThesisProposal,
 } from "@/types/agent";
 
 export const agentApi = {
   status: (signal?: AbortSignal) => sidecarRequest<AgentStatus>("GET", "/agent/status", undefined, signal),
+  models: (provider: ProviderId, signal?: AbortSignal) =>
+    sidecarRequest<AgentModelCatalog>("GET", `/agent/models?provider=${provider}`, undefined, signal),
   settings: (value: AgentSettings) => sidecarRequest<AgentSettings>("PUT", "/agent/settings", value),
   saveKey: (provider: ProviderId, key: string) => sidecarRequest<void>("PUT", `/agent/key?provider=${provider}`, { key }),
   removeKey: (provider: ProviderId) => sidecarRequest<void>("DELETE", `/agent/key?provider=${provider}`),

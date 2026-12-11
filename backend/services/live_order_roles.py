@@ -1,4 +1,5 @@
 """Pure live order-role classification and tick rounding."""
+from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -25,10 +26,12 @@ def parse_dte(expiry: str | None, today: date) -> int | None:
     return (exp_date - today).days
 
 
-def classify_working_order(order, held_long_conids: set[int]) -> str:
-    if order.side == "SELL" and order.order_type in {"STP", "STP LMT", "TRAIL", "TRAIL LIMIT"} and order.conid in held_long_conids:
-        return "protect"
-    return "entry"
+def classify_working_order(order, held_quantities: Mapping[int, float]) -> str:
+    if order.order_type not in {"STP", "STP LMT", "TRAIL", "TRAIL LIMIT"}:
+        return "entry"
+    quantity = held_quantities.get(order.conid, 0)
+    closing_side = "SELL" if quantity > 0 else "BUY" if quantity < 0 else None
+    return "protect" if closing_side is not None and order.side == closing_side else "entry"
 
 
 def describe_order(order) -> str:

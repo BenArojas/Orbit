@@ -138,6 +138,13 @@ class TwsDataService:
 
     history_fresh = history
 
+    async def extended_intraday_bars(self, conid: int) -> dict:
+        """Display-only 5-min extended-hours bars for Market overview quotes."""
+        try:
+            return await self.adapter.extended_intraday_bars(conid)
+        except (TimeoutError, OSError, RuntimeError) as exc:
+            raise IBKRConnectionError("TWS extended-hours data unavailable") from exc
+
     async def history_bundled(self, conids: list[int], period: str = "1m", bar: str = "30min") -> dict:
         results = await asyncio.gather(
             *(self.history(c, period, bar) for c in conids), return_exceptions=True

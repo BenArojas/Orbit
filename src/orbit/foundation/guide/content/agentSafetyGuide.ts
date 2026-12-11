@@ -6,12 +6,12 @@ export const AGENT_SAFETY_TOPICS: readonly GuideTopic[] = [
     section: "agent",
     title: "Agent providers, models, and macOS Keychain",
     summary: "Orbit works fully without an AI provider. Optional API keys live strictly in macOS Keychain, isolated per provider.",
-    keywords: ["agent", "openai", "openrouter", "vercel", "gateway", "api key", "keychain", "model", "offline", "fallback"],
+    keywords: ["agent", "openai", "openrouter", "vercel", "gateway", "api key", "keychain", "model", "catalog", "search", "ask agent", "offline", "fallback"],
     steps: [
-      "Open Settings → Agent and privacy, pick OpenAI, OpenRouter, or Vercel AI Gateway, and click Save provider and model first.",
-      "Optionally enter a custom model ID and opt in to Screenshots or Market quote tool capabilities.",
-      "Paste that provider's API key and click Save key. Keys are stored in dedicated macOS Keychain entries and never returned to the UI.",
-      "Open the Agent dock from the top bar anytime; if a key is missing or quota fails, Plans, Live, guardrails, and alerts continue working without falling back to another provider.",
+      "Open Settings → Agent and privacy (or the first-run Get started card in Ideas), pick OpenAI, OpenRouter, or Vercel AI Gateway, and save that provider's API key in macOS Keychain.",
+      "Open the Model picker to search the provider's full live model catalog loaded through the local backend; models incompatible with Orbit text conversations are visibly marked and disabled, and you can still enter a custom model ID.",
+      "Open the Agent dock from the top bar—or click Ask Agent inside Matching tickers to pre-fill the selected ticker's playbook rules and price history coverage—anytime.",
+      "If a key is missing or quota fails, Plans, Live, guardrails, and alerts continue working without falling back to another provider.",
     ],
     callouts: [
       {

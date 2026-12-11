@@ -50,6 +50,8 @@
   border: 1px solid var(--edge); border-radius: 9px; background: var(--card); color: var(--ink); box-shadow: var(--shadow);
 }
 .agent-model-popup [role="status"] { padding: 1px 7px; color: var(--ink2); font-size: 11px; }
+.agent-model-catalog-status { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.agent-model-catalog-status button { min-height: 28px; padding: 2px 6px; font-size: 11px; white-space: nowrap; }
 .agent-model-search { display: flex; align-items: center; gap: 8px; padding-inline: 8px; border: 1px solid var(--edge); border-radius: 6px; color: var(--ink2); }
 .agent-model-search:focus-within { outline: 2px solid var(--c30); outline-offset: -1px; }
 .agent-model-search input { min-inline-size: 0; inline-size: 100%; padding-block: 8px; border: 0; background: transparent; color: var(--ink); font: inherit; }
@@ -60,6 +62,8 @@
 .agent-model-option[data-highlighted] { outline: 1px solid var(--c30); outline-offset: -1px; background: var(--raise); }
 .agent-model-option strong, .agent-model-option small { display: block; overflow-wrap: anywhere; }
 .agent-model-option small { color: var(--ink2); }
+.agent-model-option[aria-disabled="true"] { cursor: default; }
+.agent-model-option small.agent-model-incompatible { color: var(--warn); }
 @media (max-width: 850px) {
   .agent-connection-grid { grid-template-columns: minmax(0, 1fr); }
   .agent-active-model { border-inline-start: 0; border-block-start: 1px solid var(--edge); padding: 12px 0 0; }

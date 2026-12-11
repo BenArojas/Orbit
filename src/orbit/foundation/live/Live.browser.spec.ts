@@ -114,16 +114,25 @@ test("Live covers Scenarios 11-16 and 20: partial fill, stop edits, Target 1 for
   await expect(fork).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Trade timeline" })).toContainText("Stop moved to entry");
 
-  // Scenario 16: Holdings (List, Treemap with striped option, Leaders) + Working orders (1-click entry cancel vs 400 ms hold remove stop).
-  const holdings = page.getByRole("region", { name: "Everything else you hold" });
+  // Scenario 16: Consistent external holdings scope alongside the working-order controls.
+  const holdings = page.getByRole("region", { name: "IBKR holdings" });
+  await expect(holdings.getByRole("button", { name: "Positions", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(holdings.getByRole("region", { name: "Account totals" })).toContainText("including Orbit trades");
   await expect(holdings).toContainText("PLTR $80 call");
   await expect(holdings).toContainText("At risk: $370.00");
   await expect(holdings).toContainText("Stop at $160.00");
-  await holdings.getByRole("button", { name: "Treemap", exact: true }).click();
-  await expect(holdings.locator('rect[fill="url(#orbit-opt-hatch)"]')).toHaveCount(1);
-  await holdings.getByRole("button", { name: "Leaders", exact: true }).click();
-  await expect(holdings.getByRole("button", { name: "$ gain", exact: true })).toBeVisible();
-  await holdings.getByRole("button", { name: "List", exact: true }).click();
+  await holdings.getByRole("button", { name: "Exposure", exact: true }).click();
+  const concentration = holdings.getByRole("table", { name: "Concentration by position" });
+  await expect(concentration).toContainText("PLTR $80 call");
+  await expect(concentration).toContainText("NVDA");
+  await expect(concentration).not.toContainText("IREN");
+  await holdings.getByRole("button", { name: "P&L drivers", exact: true }).click();
+  await expect(holdings.getByRole("table", { name: "Gains" })).toContainText("NVDA");
+  await expect(holdings.getByRole("table", { name: "Losses" })).toContainText("PLTR $80 call");
+  await holdings.getByRole("button", { name: "Unrealized", exact: true }).click();
+  await expect(holdings).toContainText("Net unrealized P&L");
+  await expect(holdings).not.toContainText("IREN");
+  await holdings.getByRole("button", { name: "Positions", exact: true }).click();
 
   const working = page.getByRole("region", { name: "Working orders" });
   await working.getByRole("button", { name: "Cancel entry #801", exact: true }).click();

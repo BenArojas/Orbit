@@ -8,6 +8,18 @@ DEFAULT_MODELS: dict[ProviderId, str] = {
 }
 
 
+class CatalogModel(BaseModel):
+    id: str
+    label: str
+    compatibility: Literal["compatible", "incompatible", "unknown"]
+    reason: str | None = None
+
+
+class AgentModelCatalog(BaseModel):
+    provider: ProviderId
+    items: list[CatalogModel]
+
+
 class ProviderSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

@@ -181,23 +181,25 @@ function DraftBody({ fields, update, save, sizing, reason, conid }:
   </div>;
 }
 
-export function ChartPlanDraftEditor({ instrument, initialDraft, existingPlan, close, onSaved, onLevelsChange }: {
+export function ChartPlanDraftEditor({ instrument, initialDraft, existingPlan, close, onSaved, onLevelsChange, paperOnly }: {
   instrument: ChartPlanInstrument;
   initialDraft?: ChartPlanDraft;
   existingPlan?: Plan;
   close: () => void;
-  onSaved?: () => void;
+  onSaved?: (plan: Plan) => void;
   onLevelsChange?: (levels: ChartPlanLevelDraft) => void;
+  paperOnly?: boolean;
 }) {
-  const draft = useChartPlanDraft(instrument, initialDraft, existingPlan, onSaved);
+  const draft = useChartPlanDraft(instrument, initialDraft, existingPlan, onSaved, paperOnly);
   const { fields, update, save, sizing } = draft;
+  const guided = fields.paperOnly === true || existingPlan?.draft.paper_only === true;
   useDraftLevels(fields, update, sizing.size?.quantity ?? null, onLevelsChange);
   const verified = save.data?.status === "verified";
   function submit(event: FormEvent) {
     event.preventDefault();
     if (verified || save.isPending) return;
     save.mutate(undefined, { onSuccess: (result) => {
-      if (!existingPlan && result.status === "verified") onSaved?.();
+      if (!existingPlan && result.status === "verified") onSaved?.(result.plan);
     } });
   }
 
@@ -205,13 +207,14 @@ export function ChartPlanDraftEditor({ instrument, initialDraft, existingPlan, c
     <header>
       <h2>{existingPlan ? "Edit plan" : "Draft a plan"}</h2>
       <p>{instrument.symbol}{instrument.name ? ` · ${instrument.name}` : ""}</p>
+      {guided && <p>IBKR Paper only</p>}
       <CatalystBadge conid={instrument.conid} symbol={instrument.symbol} />
     </header>
     <DraftBody {...draft} conid={instrument.conid} />
     <footer>
       <Button type="button" disabled={save.isPending} onClick={close}>Close</Button>
       <Button className="chart-draft-save" type="submit" disabled={save.isPending || verified}>
-        {save.isPending ? "Saving…" : existingPlan ? "Save changes" : "Save draft"}
+        {save.isPending ? "Saving…" : existingPlan ? "Save changes" : guided && onSaved ? "Save and review" : "Save draft"}
       </Button>
     </footer>
   </form>;

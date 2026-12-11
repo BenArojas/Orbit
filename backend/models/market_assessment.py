@@ -5,6 +5,14 @@ from typing import Literal
 from pydantic import BaseModel
 
 
+class MarketExtendedQuote(BaseModel):
+    session: Literal["pre_market", "after_hours"]
+    price: float
+    timestamp: int
+    change: float | None = None
+    change_percent: float | None = None
+
+
 class MarketInstrumentEvidence(BaseModel):
     symbol: str
     name: str | None = None
@@ -20,6 +28,7 @@ class MarketInstrumentEvidence(BaseModel):
     trend: Literal["constructive", "weak", "mixed"] | None = None
     above_sma50: bool | None = None
     unavailable_reason: str | None = None
+    extended: MarketExtendedQuote | None = None
 
 
 class MarketParticipation(BaseModel):

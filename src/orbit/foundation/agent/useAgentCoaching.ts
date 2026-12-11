@@ -15,6 +15,7 @@ export type CoachingResult =
 export interface AgentShellOutletContext {
   setAgentTicker?: (ticker: string | null) => void;
   openAgentCoaching?: (trigger: CoachingTrigger) => void;
+  openAgentPrompt?: (prompt: string, options?: { replace?: boolean; ticker?: string | null }) => void;
 }
 
 export function useAgentCoachingTrigger() {

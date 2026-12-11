@@ -17,6 +17,7 @@ export interface ChartPlanDraftFields {
   entryExpiresAt: string | null;
   direction?: "long" | "short";
   executionStyle?: "standard" | "adaptive_normal" | "adaptive_urgent" | "midprice";
+  paperOnly?: boolean;
 }
 
 export interface ChartPlanDraft {

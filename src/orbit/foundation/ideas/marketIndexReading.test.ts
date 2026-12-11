@@ -41,4 +41,17 @@ describe("benchmark session readings", () => {
   it("uses the Eastern trading date near midnight UTC", () => {
     expect(easternMarketDate(Date.parse("2026-12-01T00:30:00Z") / 1000)).toBe("2026-11-30");
   });
+
+  it("holds prior close while regular-hours feed is connecting and surfaces extended quotes outside RTH", () => {
+    const pending = marketIndexReading(evidence, undefined, "2026-11-27", "connecting", "2026-11-30", true);
+    expect(pending).toMatchObject({ source: "pending", value: null, extended: null });
+
+    const withExt: MarketInstrumentEvidence = {
+      ...evidence,
+      extended: { session: "after_hours", price: 101.25, timestamp: Date.parse("2026-11-27T22:15:00Z") / 1000, change: 1.25, change_percent: 0.0125 },
+    };
+    const closed = marketIndexReading(withExt, undefined, "2026-11-27", "closed", "2026-11-27", false);
+    expect(closed.source).toBe("close");
+    expect(closed.extended).toEqual(withExt.extended);
+  });
 });

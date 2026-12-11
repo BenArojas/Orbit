@@ -1,9 +1,9 @@
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { ChevronRight } from "lucide-react";
 import type { ChartPlanDraft, ChartPlanDraftFields } from "@/types/chartPlanDraft";
 import { playbookNames } from "../ideas/api";
-import type { ExecutionStyle } from "./api";
+import { planError, type ExecutionStyle } from "./api";
 import { validDraftPrice } from "./useChartPlanDraft";
 
 const executionLabels: Record<ExecutionStyle, string> = {
@@ -76,18 +76,57 @@ function DraftPriceTrack({ markers, settings }: {
   </div>;
 }
 
-function DraftPreview({ draft, reopen, compact }: { draft: ChartPlanDraft; reopen: () => void; compact: boolean }) {
+function DiscardConfirmation({ symbol, pending, error, onCancel, onConfirm }: {
+  symbol: string; pending: boolean; error: string | null; onCancel: () => void; onConfirm: () => void;
+}) {
+  return <div className="working-draft-confirm" role="group" aria-label={`Confirm discarding ${symbol} draft`}>
+    <p>Discard the saved {symbol} working draft? This removes the saved draft only.</p>
+    <div className="working-draft-actions">
+      <Button type="button" className="working-draft-discard-confirm" disabled={pending} onClick={onConfirm}>
+        {pending ? "Discarding…" : `Confirm discard ${symbol}`}
+      </Button>
+      <Button type="button" disabled={pending} onClick={onCancel}>Cancel</Button>
+    </div>
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
+function DraftPreview({ draft, reopen, onDiscard, compact }: {
+  draft: ChartPlanDraft; reopen: () => void; onDiscard?: () => Promise<void>; compact: boolean;
+}) {
   const { symbol, direction, horizon } = draft.fields;
+  const [confirming, setConfirming] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const levels = savedLevels(draft.fields);
   const settings = persistedPlanSettings(draft.fields);
   const markers = compact ? null : priceMarkers(levels);
+  async function confirmDiscard() {
+    if (!onDiscard) return;
+    setPending(true);
+    setError(null);
+    try {
+      await onDiscard();
+    } catch (err) {
+      setError(planError(err));
+      setPending(false);
+    }
+  }
   return <article className="working-draft foundation-card" aria-label={`${symbol} working draft`}>
     <header className="working-draft-heading">
       <div><h3>{symbol}</h3><span>{direction === "short" ? "Short" : "Long"} · {horizon === "intraday" ? "Intraday" : "Swing"}</span></div>
-      <Button className="working-draft-reopen" onClick={reopen} aria-label={`Reopen ${symbol} draft`}>
-        Reopen draft <ChevronRight size={14} aria-hidden="true" />
-      </Button>
+      <div className="working-draft-actions">
+        {onDiscard && !confirming && <Button type="button" className="working-draft-discard"
+          onClick={() => { setError(null); setConfirming(true); }} aria-label={`Discard ${symbol} draft`}>
+          Discard draft
+        </Button>}
+        <Button className="working-draft-reopen" onClick={reopen} disabled={pending} aria-label={`Reopen ${symbol} draft`}>
+          Reopen draft <ChevronRight size={14} aria-hidden="true" />
+        </Button>
+      </div>
     </header>
+    {confirming && <DiscardConfirmation symbol={symbol} pending={pending} error={error}
+      onCancel={() => { setConfirming(false); setError(null); }} onConfirm={() => void confirmDiscard()} />}
     {markers ? <DraftPriceTrack markers={markers} settings={settings} /> : <dl className="working-draft-fields">
       {levels.map(({ label, value }) => <div key={label} className="working-draft-amount"><dt>{label}</dt><dd>{savedAmount(value)}</dd></div>)}
       {settings.map(({ label, value, amount }) => <div key={label} className={amount ? "working-draft-amount" : undefined}>
@@ -97,12 +136,14 @@ function DraftPreview({ draft, reopen, compact }: { draft: ChartPlanDraft; reope
   </article>;
 }
 
-export function WorkingDrafts({ drafts, reopen, compact = false }: {
-  drafts: readonly ChartPlanDraft[]; reopen: (draft: ChartPlanDraft) => void; compact?: boolean;
+export function WorkingDrafts({ drafts, reopen, onDiscard, compact = false }: {
+  drafts: readonly ChartPlanDraft[]; reopen: (draft: ChartPlanDraft) => void;
+  onDiscard?: (draft: ChartPlanDraft) => Promise<void>; compact?: boolean;
 }) {
   if (!drafts.length) return null;
   return <section className="working-drafts" aria-label="Working drafts">
     <header><h2>Working drafts</h2><p>{drafts.length} {drafts.length === 1 ? "draft" : "drafts"}</p></header>
-    {drafts.map((draft) => <DraftPreview key={draft.id} draft={draft} reopen={() => reopen(draft)} compact={compact} />)}
+    {drafts.map((draft) => <DraftPreview key={`${draft.id}:${draft.revision}`} draft={draft}
+      reopen={() => reopen(draft)} onDiscard={onDiscard ? () => onDiscard(draft) : undefined} compact={compact} />)}
   </section>;
 }

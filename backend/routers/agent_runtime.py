@@ -2,19 +2,20 @@
 import json
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastmcp.exceptions import FastMCPError
 from pydantic import ValidationError
 
 from deps import get_db
 from models.agent_runtime import (
-    AgentReply, AgentSettings, AgentStatus, AgentTurn, CheckInPage,
+    AgentModelCatalog, AgentReply, AgentSettings, AgentStatus, AgentTurn, CheckInPage,
     CritiqueRequest, CritiqueResponse, DebriefRequest, DebriefResponse, KeyInput, ProviderId,
 )
 from services.agent_checkins import list_checkins
 from services.agent_coaching import run_devils_advocate, run_eod_debrief
 from services.agent_keychain import KeychainUnavailable
 from services.agent_memory import memory_preview
+from services.agent_model_catalog import CatalogUnavailable
 from services.agent_privacy import build_model_context, load_settings, save_settings
 from services.agent_provider import ProviderUnavailable
 
@@ -46,6 +47,21 @@ async def status(request: Request, db=Depends(get_db)) -> AgentStatus:
 @router.put("/settings")
 async def settings(value: AgentSettings, db=Depends(get_db)) -> AgentSettings:
     return await save_settings(db, value)
+
+
+@router.get("/models")
+async def model_catalog(provider: ProviderId, request: Request, response: Response) -> AgentModelCatalog:
+    try:
+        key = await request.app.state.agent_keys[provider].load()
+        if not key:
+            raise HTTPException(409, detail={"message": "Save this provider’s API key to load its model list."})
+        catalog = await request.app.state.agent_provider.list_models(provider, key=key)
+    except KeychainUnavailable:
+        raise HTTPException(503, detail={"message": "The provider’s key is unavailable in macOS Keychain."}) from None
+    except CatalogUnavailable:
+        raise HTTPException(503, detail={"message": "The model provider’s catalog is unavailable."}) from None
+    response.headers["Cache-Control"] = "no-store"
+    return catalog
 
 
 @router.put("/key", status_code=204)

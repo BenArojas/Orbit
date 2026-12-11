@@ -314,6 +314,8 @@ class LiveTradeService:
             raise KeyError("Holding not found")
         if holding["is_orbit"]:
             raise PlanConflict("This position belongs to an Orbit trade; use Orbit exit instead")
+        if holding["quantity"] < 0:
+            raise PlanConflict("Manage short holdings at IBKR")
         metadata = await self.adapter.contract_metadata(conid)
         cancel_ids = [o["order_id"] for o in snapshot["working_orders"] if o["conid"] == conid]
         result = await self.adapter.exit_engine_position(
@@ -330,6 +332,8 @@ class LiveTradeService:
         holding = next((h for h in snapshot["holdings"] if h["conid"] == conid), None)
         if holding is None:
             raise KeyError("Holding not found")
+        if holding["quantity"] < 0:
+            raise PlanConflict("Manage short holdings at IBKR")
         if holding["is_option"]:
             raise ValueError("Options have defined premium risk; automatic option stops are not supported")
         if holding["is_orbit"]:

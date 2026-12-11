@@ -12,6 +12,13 @@ from services.plan_store import PlanConflict
 
 class Broker:
     online = False
+    paper = True
+
+    def assert_paper_identity(self):
+        from services.tws_errors import TwsPlaceOrderGuardError
+        if not self.online or not self.paper:
+            raise TwsPlaceOrderGuardError("Paper account required")
+        return "DU123456"
 
     async def contract_metadata(self, conid):
         if not self.online:
@@ -68,3 +75,65 @@ async def test_inline_stock_size_needs_no_target_and_checks_tick():
         await service.size(request.model_copy(update={"stop": request.stop / 3}))
     with pytest.raises(ValueError, match="below the entry"):
         await service.size(request.model_copy(update={"stop": request.entry}))
+
+async def test_discard_working_draft_is_revision_scoped_and_idempotent(tmp_path):
+    from services.plan_store import ChartDraftNotFound
+
+    db = DatabaseService(str(tmp_path / "orbit.db"))
+    await db.initialize()
+    try:
+        broker = Broker()
+        service = ChartPlanDrafts(db, broker)
+        draft_id = str(uuid4())
+        saved = await service.save(draft_id, request())
+        rev = saved["draft"]["revision"]
+
+        with pytest.raises(PlanConflict):
+            await db.discard_chart_plan_draft(draft_id, rev + 1)
+
+        await db.discard_chart_plan_draft(draft_id, rev)
+        await db.discard_chart_plan_draft(draft_id, rev)
+        assert await db.chart_plan_drafts() == []
+
+        with pytest.raises(PlanConflict, match="discarded"):
+            await service.save(draft_id, request(rev, stop="96"))
+
+        with pytest.raises(ChartDraftNotFound):
+            await db.discard_chart_plan_draft(str(uuid4()), 1)
+
+        broker.online = True
+        verified_id = str(uuid4())
+        verified = await service.save(verified_id, request())
+        assert verified["status"] == "verified"
+        with pytest.raises(PlanConflict, match="already been verified"):
+            await db.discard_chart_plan_draft(verified_id, 1)
+    finally:
+        await db.close()
+
+
+async def test_paper_only_draft_cannot_drop_restriction_and_persists_to_plan(tmp_path):
+    db = DatabaseService(str(tmp_path / "orbit.db"))
+    await db.initialize()
+    try:
+        broker = Broker()
+        service = ChartPlanDrafts(db, broker)
+        draft_id = str(uuid4())
+        saved = await service.save(draft_id, request(paperOnly=True))
+        assert saved["status"] == "working"
+        assert saved["draft"]["fields"]["paperOnly"] is True
+
+        with pytest.raises(PlanConflict, match="paper-only"):
+            await service.save(draft_id, request(saved["draft"]["revision"], paperOnly=False))
+
+        broker.online = True
+        broker.paper = False
+        blocked = await service.save(draft_id, request(saved["draft"]["revision"], paperOnly=True, stop="96"))
+        assert blocked["status"] == "working"
+        assert "verified IBKR Paper" in blocked["reason"]
+
+        broker.paper = True
+        verified = await service.save(draft_id, request(blocked["draft"]["revision"], paperOnly=True, stop="96"))
+        assert verified["status"] == "verified"
+        assert verified["plan"]["draft"]["paper_only"] is True
+    finally:
+        await db.close()

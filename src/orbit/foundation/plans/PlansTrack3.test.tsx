@@ -75,4 +75,24 @@ describe("Working draft preview", () => {
     expect(screen.getByText("Protective stop")).toBeVisible();
     expect(screen.getByText("$210.00")).toBeVisible();
   });
+
+  it("confirms and discards a saved working draft by ticker name and surfaces discard errors", async () => {
+    const onDiscard = vi.fn().mockRejectedValueOnce(new Error("This draft changed.")).mockResolvedValueOnce(undefined);
+    render(<WorkingDrafts drafts={[workingDraft]} reopen={vi.fn()} onDiscard={onDiscard} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Discard NVDA draft" }));
+    expect(screen.getByText(/Discard the saved NVDA working draft/)).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByText(/Discard the saved NVDA working draft/)).toBeNull();
+    expect(onDiscard).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Discard NVDA draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm discard NVDA" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("This draft changed.");
+    expect(onDiscard).toHaveBeenCalledWith(workingDraft);
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm discard NVDA" }));
+    expect(onDiscard).toHaveBeenCalledTimes(2);
+  });
 });

@@ -7,6 +7,7 @@ import { AgentCoachingCard } from "./agent/AgentCoachingCard";
 import { useAgentCoaching, type CoachingTrigger } from "./agent/useAgentCoaching";
 import { useAgentRuntime } from "./agent/useAgentRuntime";
 import { useAgentDockConversation } from "./agent/useAgentDockConversation";
+import { useAgentPromptDraft, type AgentPromptRequest } from "./agent/useAgentPromptDraft";
 import { providerDisplay } from "./agent/providerDisplay";
 import "./agent/agent.css";
 
@@ -17,6 +18,7 @@ interface AgentDockProps {
   ticker: string | null;
   brokerScope?: string;
   coachingRequest?: { id: number; trigger: CoachingTrigger } | null;
+  promptRequest?: AgentPromptRequest | null;
   onClose: () => void;
   onTogglePin: () => void;
   onRestoreFocus: () => void;
@@ -129,7 +131,7 @@ function DockComposer({ ticker, connected, sending, message, setMessage, input, 
   </form>;
 }
 
-export function AgentDock({ open, overlay, pinned, ticker, brokerScope, coachingRequest, onClose, onTogglePin, onRestoreFocus }: AgentDockProps) {
+export function AgentDock({ open, overlay, pinned, ticker, brokerScope, coachingRequest, promptRequest, onClose, onTogglePin, onRestoreFocus }: AgentDockProps) {
   const { data, isPending, isError } = useAgentRuntime();
   const [privacy, setPrivacy] = useState(false);
   const { message, setMessage, thread, send, sending } = useAgentDockConversation();
@@ -137,6 +139,7 @@ export function AgentDock({ open, overlay, pinned, ticker, brokerScope, coaching
   const lastHandledRef = useRef<number | null>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  useAgentPromptDraft(open, promptRequest, setMessage, input);
   const connected = data?.credential === "configured";
   const provider = connected ? providerDisplay[data.settings.connection.provider].name : "No provider connected";
 

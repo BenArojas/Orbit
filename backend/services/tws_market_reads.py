@@ -196,14 +196,23 @@ class TwsMarketReads:
                 break
         return sector_etf
 
-    async def _history_request(self, contract, duration, bar_size):
+    async def _history_request(self, contract, duration, bar_size, *, use_rth: bool = True):
         async def _call():
             return await self._a._ib.reqHistoricalDataAsync(
                 contract, endDateTime="", durationStr=duration,
-                barSizeSetting=bar_size, whatToShow="TRADES", useRTH=True,
-                formatDate=2, keepUpToDate=False, timeout=30,
+                barSizeSetting=bar_size, whatToShow="TRADES", useRTH=use_rth,
+                formatDate=2, keepUpToDate=False, timeout=30 if use_rth else 12,
             )
-        return await self._a._coalescer.run(("raw_hist", contract.conId, duration, bar_size), _call)
+        key = ("raw_hist", contract.conId, duration, bar_size, use_rth)
+        return await self._a._coalescer.run(key, _call)
+
+    async def extended_intraday_bars(self, conid: int) -> dict:
+        """Display-only 5-min extended-hours TRADES bars for benchmark quotes."""
+        self._a._require_data_connection()
+        contract = self._quote_contract(conid, await self.contract_metadata(conid))
+        async with self._a._data_semaphore:
+            raw = await self._history_request(contract, "2 D", "5 mins", use_rth=False)
+        return {"data": self._bars_from_history(raw), "source": "tws", "outside_rth": True}
 
     def _request_chart_bars(self, ib, contract, bars, duration, bar_size):
         pending = ib.wrapper.startReq(bars.reqId, contract, container=bars)

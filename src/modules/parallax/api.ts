@@ -27,11 +27,20 @@ export interface RSLeadersResponse {
   source_revision: string | null;
   source_published_at: string | null;
   fetched_at: string | null;
+  checked_at?: string | null;
   evidence_session: string | null;
   freshness: "stale" | "unknown";
   eligible_count: number;
   items: RSLeader[];
   issues: string[];
+}
+
+export interface MarketExtendedQuote {
+    session: "pre_market" | "after_hours";
+    price: number;
+    timestamp: number;
+    change: number | null;
+    change_percent: number | null;
 }
 
 export interface MarketInstrumentEvidence {
@@ -49,6 +58,7 @@ export interface MarketInstrumentEvidence {
     trend: "constructive" | "weak" | "mixed" | null;
     above_sma50: boolean | null;
     unavailable_reason: string | null;
+    extended?: MarketExtendedQuote | null;
 }
 
 export interface MarketAssessmentResponse {
@@ -208,8 +218,8 @@ export type TriggerHit = {
 };
 
 export const parallaxApi = {
-    refreshRSLeaders: (signal?: AbortSignal) =>
-        sidecarRequest<RSLeadersResponse>("POST", "/rs/leaders/refresh", undefined, signal),
+    refreshRSLeaders: (signal?: AbortSignal, automatic = false) =>
+        sidecarRequest<RSLeadersResponse>("POST", automatic ? "/rs/leaders/refresh?automatic=true" : "/rs/leaders/refresh", undefined, signal),
 
     marketAssessment: (signal?: AbortSignal) =>
         sidecarRequest<MarketAssessmentResponse>("GET", "/market/assessment", undefined, signal),

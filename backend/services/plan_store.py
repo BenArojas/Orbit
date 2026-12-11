@@ -9,6 +9,10 @@ class PlanConflict(ValueError):
     pass
 
 
+class ChartDraftNotFound(ValueError):
+    pass
+
+
 class PlanStore:
     async def save_engine_plan(self, draft: dict, *, plan_id=None, based_on=None, now=None):
         return (await self.save_engine_plans_atomic([(plan_id or str(uuid4()), based_on, draft)], now=now))[0]
@@ -30,6 +34,8 @@ class PlanStore:
                         original = json.loads(previous["payload"])["draft"]
                         if any(original.get(key) != draft.get(key) for key in ("conid", "instrument")):
                             raise PlanConflict("Create a new plan to change its instrument")
+                        if original.get("paper_only"):
+                            draft = {**draft, "paper_only": True}
                     if previous and self._fetchone("SELECT 1 FROM engine_orders WHERE plan_id=? AND submitted=1", (plan_id,)):
                         raise PlanConflict("Submitted plans require a validated live-change workflow")
                     revision = previous["revision"] + 1 if previous else 1
@@ -46,6 +52,29 @@ class PlanStore:
             "SELECT payload FROM chart_plan_drafts WHERE finalized=0 ORDER BY rowid DESC"
         ))
         return [json.loads(row["payload"])["draft"] for row in rows]
+
+    async def discard_chart_plan_draft(self, draft_id: str, revision: int) -> None:
+        def write():
+            with self._conn:
+                self._conn.execute("BEGIN IMMEDIATE")
+                self._discard_chart_plan_draft(draft_id, revision)
+
+        await self._run_write(write)
+
+    def _discard_chart_plan_draft(self, draft_id: str, revision: int) -> None:
+        row = self._fetchone("SELECT revision, payload, finalized FROM chart_plan_drafts WHERE id=?", (draft_id,))
+        if row is None:
+            raise ChartDraftNotFound("This working draft no longer exists.")
+        if row["revision"] != revision:
+            raise PlanConflict("This draft changed. Review the latest version before discarding it.")
+        if row["finalized"]:
+            if json.loads(row["payload"]).get("status") == "discarded":
+                return
+            raise PlanConflict("This plan has already been verified and cannot be discarded as a working draft.")
+        self._conn.execute(
+            "UPDATE chart_plan_drafts SET payload=?, finalized=1 WHERE id=? AND revision=? AND finalized=0",
+            (json.dumps({"status": "discarded"}), draft_id, revision),
+        )
 
     async def save_chart_plan_draft(self, draft_id, based_on, fields, verified_plan, reason) -> dict:
         def write():
@@ -65,11 +94,17 @@ class PlanStore:
         row = self._fetchone("SELECT revision, payload, finalized FROM chart_plan_drafts WHERE id=?", (draft_id,))
         if row:
             previous = json.loads(row["payload"])
+            if previous.get("status") == "discarded":
+                raise PlanConflict("This working draft was discarded. Start a new draft to save again.")
+            original_fields = {"paperOnly": False, **previous["draft"]["fields"]}
+            fields = {"paperOnly": False, **fields}
+            if original_fields["paperOnly"] != fields["paperOnly"]:
+                raise PlanConflict("Start a new draft to change its paper-only setting.")
             if row["finalized"] or row["revision"] != based_on:
-                if previous["draft"]["fields"] == fields:
+                if original_fields == fields:
                     return {key: value for key, value in previous.items() if key != "draft" or not row["finalized"]}
                 raise PlanConflict("This draft changed. Reopen it from Plans before saving again.")
-            if previous["draft"]["fields"]["conid"] != fields["conid"]:
+            if original_fields["conid"] != fields["conid"]:
                 raise PlanConflict("Start a new draft to change stocks.")
         elif based_on is not None or self._fetchone("SELECT 1 FROM engine_plans WHERE id=?", (draft_id,)):
             raise PlanConflict("This draft is no longer available.")

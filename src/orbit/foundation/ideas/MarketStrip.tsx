@@ -1,7 +1,8 @@
 import { Link } from "react-router-dom";
 import { Button } from "@ui-sdk/react/button";
 import { Info } from "lucide-react";
-import type { MarketAssessmentResponse } from "@/modules/parallax/api";
+import type { MarketAssessmentResponse, MarketExtendedQuote } from "@/modules/parallax/api";
+import { easternMarketDate } from "./marketIndexReading";
 import type { IdeasMarket } from "./useIdeasMarket";
 
 const price = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -46,12 +47,32 @@ function MarketConnection({ connection, hasEvidence }: { connection: IdeasMarket
     {!checking && <Link to="/settings">Broker connection</Link>}
   </div>;
 }
+
+function ExtendedPriceRow({ extended }: { extended: MarketExtendedQuote }) {
+  const label = extended.session === "pre_market" ? "Pre-market" : "After-hours";
+  const today = easternMarketDate(Date.now() / 1000);
+  const sameDay = easternMarketDate(extended.timestamp) === today;
+  const timeText = (sameDay ? clock : datedClock).format(extended.timestamp * 1000);
+  const direction = extended.change == null || extended.change === 0 ? "flat" : extended.change > 0 ? "up" : "down";
+  return <dd className="market-quote-extended">
+    <span className="market-ext-label">{label}</span>
+    <strong>{price.format(extended.price)}</strong>
+    {extended.change != null && extended.change_percent != null && (
+      <span className="market-ext-move" data-direction={direction}>
+        {dollarMove.format(extended.change)} ({percentMove.format(extended.change_percent)})
+      </span>
+    )}
+    <span className="market-ext-time">· {timeText} ET</span>
+  </dd>;
+}
+
 function IndexPrice({ index, connected }: { index: IdeasMarket["liveIndices"][number]; connected: boolean }) {
-  const { value, change, live, timestamp, session } = index.reading;
-  const status = timestamp !== null
-    ? `${live ? "Updated" : "Last bar"} ${(live ? clock : datedClock).format(timestamp * 1000)} ET`
-    : value !== null ? `Close${session ? ` · ${session}` : ""}`
-      : index.feed === "closed" ? "Market closed" : connected ? "Awaiting price" : "Price unavailable";
+  const { value, source, change, live, timestamp, session, extended } = index.reading;
+  const status = source === "pending" ? "Updating…"
+    : timestamp !== null
+      ? `${live ? "Updated" : "Last bar"} ${(live ? clock : datedClock).format(timestamp * 1000)} ET`
+      : value !== null ? `Close${session ? ` · ${session}` : ""}`
+        : index.feed === "closed" ? "Market closed" : connected ? "Awaiting price" : "Price unavailable";
   const direction = !change || change.amount === 0 ? "flat" : change.amount > 0 ? "up" : "down";
   return <div className="market-quote">
     <dt><strong>{index.symbol}</strong><span>{index.name}</span></dt>
@@ -60,6 +81,7 @@ function IndexPrice({ index, connected }: { index: IdeasMarket["liveIndices"][nu
       {change ? <><span>{dollarMove.format(change.amount)}</span><span className="market-change-pct">{percentMove.format(change.percent)}</span></>
         : <span title="Daily change unavailable">—<span className="sr-only"> Daily change unavailable</span></span>}
     </dd>
+    {extended && <ExtendedPriceRow extended={extended} />}
   </div>;
 }
 

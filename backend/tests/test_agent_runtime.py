@@ -362,3 +362,54 @@ async def test_checkins_reconcile_fresh_fill_with_broker_clock_skew(runtime, mon
     items = (await client.get("/agent/check-ins")).json()["items"]
     assert [item["kind"] for item in items] == ["fill"]
 
+
+async def test_model_catalog_returns_full_list_and_marks_incompatible_models(runtime):
+    client, app, _, _ = runtime
+
+    missing = await client.get("/agent/models", params={"provider": "openai"})
+    assert missing.status_code == 409
+
+    for name, key in PROVIDER_KEYS.items():
+        assert (await client.put("/agent/key", params={"provider": name}, json={"key": key})).status_code == 204
+
+    def catalog_transport(request):
+        url = str(request.url)
+        if "api.openai.com/v1/models" in url:
+            assert request.headers["authorization"] == f"Bearer {PROVIDER_KEYS['openai']}"
+            return httpx.Response(200, json={"data": [
+                {"id": "gpt-4.1-mini"},
+                {"id": "text-embedding-3-large"},
+                {"id": "gpt-image-1"},
+                {"id": f"leak-{PROVIDER_KEYS['openai']}"},
+            ]})
+        if "openrouter.ai/api/v1/models" in url:
+            assert request.headers["authorization"] == f"Bearer {PROVIDER_KEYS['openrouter']}"
+            return httpx.Response(200, json={"data": [
+                {"id": "anthropic/claude-sonnet-4", "name": "Claude Sonnet 4", "endpoints": ["/api/v1/chat/completions"]},
+                {"id": "acme/embed-v1", "name": "Embed v1", "architecture": {"output_modalities": ["embeddings"]}},
+                {"id": "acme/completions-only", "name": "Legacy", "endpoints": ["/api/v1/completions"]},
+            ]})
+        return httpx.Response(503, json={"error": "down"})
+
+    app.state.agent_provider = Provider(transport=httpx.MockTransport(catalog_transport))
+
+    openai_resp = await client.get("/agent/models", params={"provider": "openai"})
+    assert openai_resp.status_code == 200
+    assert openai_resp.headers["cache-control"] == "no-store"
+    assert PROVIDER_KEYS["openai"] not in openai_resp.text
+    openai_items = {item["id"]: item for item in openai_resp.json()["items"]}
+    assert set(openai_items) == {"gpt-4.1-mini", "text-embedding-3-large", "gpt-image-1"}
+    assert openai_items["gpt-4.1-mini"]["compatibility"] == "unknown"
+    assert openai_items["text-embedding-3-large"]["compatibility"] == "incompatible"
+    assert openai_items["gpt-image-1"]["compatibility"] == "incompatible"
+
+    or_resp = await client.get("/agent/models", params={"provider": "openrouter"})
+    assert or_resp.status_code == 200
+    or_items = {item["id"]: item for item in or_resp.json()["items"]}
+    assert or_items["anthropic/claude-sonnet-4"]["compatibility"] == "compatible"
+    assert or_items["acme/embed-v1"]["compatibility"] == "incompatible"
+    assert or_items["acme/completions-only"]["compatibility"] == "incompatible"
+
+    vercel_resp = await client.get("/agent/models", params={"provider": "vercel"})
+    assert vercel_resp.status_code == 503
+

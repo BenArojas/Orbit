@@ -7,6 +7,7 @@ import { ideasApi, ideasChartKey, type ChartEvidence } from "./api";
 
 type Display = { key: string; state: ChartFeedState; bars: ChartStreamBar[] };
 const EMPTY_BARS: ChartStreamBar[] = [];
+const latestBarsCache = new Map<string, ChartStreamBar[]>();
 const terminalCodes = [401, 403, 404, 422];
 const chartKey = (conid: number, timeframe: ChartTimeframe) => `${conid}:${timeframe}`;
 
@@ -70,19 +71,24 @@ function subscribeToChart(conid: number, timeframe: LiveChartTimeframe, client: 
 
 export function useLiveChart(conid: number, timeframe: ChartTimeframe, refreshOnUpdate = true) {
   const client = useQueryClient();
-  const [display, setDisplay] = useState<Display>();
-  const [attempt, setAttempt] = useState(0);
   const key = chartKey(conid, timeframe);
+  const [display, setDisplay] = useState<Display | undefined>(() => {
+    const cached = conid > 0 ? latestBarsCache.get(key) : undefined;
+    return cached ? { key, state: "connecting", bars: cached } : undefined;
+  });
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (conid <= 0 || !supportsChartStream(timeframe)) return;
-    setDisplay((prior) => ({ key, state: "connecting", bars: prior?.key === key ? prior.bars : EMPTY_BARS }));
+    setDisplay((prior) => ({ key, state: "connecting", bars: prior?.key === key ? prior.bars : (latestBarsCache.get(key) ?? EMPTY_BARS) }));
     return subscribeToChart(conid, timeframe, client, (state, bar) => {
       setDisplay((prior) => {
-        const bars = prior?.key === key ? prior.bars : EMPTY_BARS;
-        return { key, state, bars: bar ? mergeBar(bars, bar) : bars };
+        const bars = prior?.key === key ? prior.bars : (latestBarsCache.get(key) ?? EMPTY_BARS);
+        const nextBars = bar ? mergeBar(bars, bar) : bars;
+        if (nextBars.length) latestBarsCache.set(key, nextBars);
+        return { key, state, bars: nextBars };
       });
     }, refreshOnUpdate);
   }, [client, conid, timeframe, key, refreshOnUpdate, attempt]);
-  const current = display?.key === key ? display : { state: "connecting" as const, bars: EMPTY_BARS };
+  const current = display?.key === key ? display : { state: "connecting" as const, bars: (conid > 0 ? latestBarsCache.get(key) : undefined) ?? EMPTY_BARS };
   return { ...current, retry: () => setAttempt((value) => value + 1) };
 }

@@ -24,20 +24,26 @@ class ChartPlanDrafts:
     async def save(self, draft_id: str, request: ChartDraftSave) -> dict:
         fields = request.fields
         ready, reason = await self._verified_plan(fields)
+        payload = fields.model_dump(mode="json", exclude=None if fields.paperOnly else {"paperOnly"})
         return await self.db.save_chart_plan_draft(
-            draft_id, request.basedOn, fields.model_dump(mode="json"), ready, reason
+            draft_id, request.basedOn, payload, ready, reason
         )
 
     async def _verified_plan(self, fields) -> tuple[dict | None, str | None]:
         if not all((fields.entry, fields.stop, fields.riskBudget, any(fields.targets))):
             return None, "Add an entry, stop, target and risk budget to complete this plan."
+        if fields.paperOnly:
+            try:
+                self.adapter.assert_paper_identity()
+            except TwsPlaceOrderGuardError:
+                return None, "Connect a verified IBKR Paper account and save again to finish this plan."
         try:
             draft = PlanDraft(
                 conid=fields.conid, entry=fields.entry, stop=fields.stop,
                 risk_budget=fields.riskBudget, targets=[value for value in fields.targets if value],
                 trigger=fields.trigger or None, horizon=fields.horizon, watching=fields.watching,
                 playbook=fields.playbook, entry_expires_at=fields.entryExpiresAt,
-                direction=fields.direction, execution_style=fields.executionStyle,
+                direction=fields.direction, execution_style=fields.executionStyle, paper_only=fields.paperOnly,
             )
             metadata = await self.adapter.contract_metadata(draft.conid)
             verify_engine_contract(metadata, draft)

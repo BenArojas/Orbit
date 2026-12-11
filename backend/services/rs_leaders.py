@@ -33,6 +33,8 @@ REQUIRED_COLUMNS = {
 }
 SCHEMA_VERSION = 2
 STALE_AFTER = dt.timedelta(days=4)
+AUTO_PUBLISHED_AGE = dt.timedelta(days=1)
+AUTO_CHECK_INTERVAL = dt.timedelta(hours=6)
 SOURCE_TIMEOUT_SECONDS = 10.0
 MAX_LEADERS = 30
 MAX_RESOLUTION_ATTEMPTS = 120
@@ -197,6 +199,7 @@ class RSLeadersService:
         self._source_revision: str | None = None
         self._source_published_at: dt.datetime | None = None
         self._source_fetched_at: dt.datetime | None = None
+        self._source_checked_at: dt.datetime | None = None
         self._source_issue: str | None = None
         self._loaded = False
         self._flights: dict[str, _RefreshFlight] = {}
@@ -204,23 +207,54 @@ class RSLeadersService:
     def get_snapshot(self) -> RSLeadersResponse:
         self._load_cache()
         if self._records and (self._snapshot is None or self._snapshot.source_revision != self._source_revision):
+            message = self._source_issue or "Verifying US listings for the saved published ranking."
+            if self._snapshot is not None and self._snapshot.items:
+                snapshot = self._with_current_freshness(self._snapshot)
+                return snapshot.model_copy(update={
+                    "status": "stale" if self._source_issue else "verifying",
+                    "issues": list(dict.fromkeys([*snapshot.issues, message])),
+                })
             return RSLeadersResponse(
                 status="verifying", source_revision=self._source_revision,
                 source_published_at=self._source_published_at,
-                fetched_at=self._source_fetched_at,
+                fetched_at=self._source_fetched_at, checked_at=self._source_checked_at,
                 freshness=self._freshness(self._source_published_at, self._now().astimezone(dt.UTC)) if self._source_published_at else "unknown",
                 eligible_count=sum(_qualifies(row) for row in self._records),
-                issues=[self._source_issue or "Verifying US listings for the saved published ranking."],
+                issues=[message],
             )
         if self._snapshot is None:
             return RSLeadersResponse(
                 status="unavailable", freshness="unknown",
-                issues=["No saved Fred RS snapshot is available."],
+                checked_at=self._source_checked_at,
+                issues=[self._source_issue or "No saved Fred RS snapshot is available."],
             )
         return self._with_current_freshness(self._snapshot)
 
-    async def refresh(self) -> RSLeadersResponse:
-        await self.refresh_source()
+    async def refresh(self, *, automatic: bool = False) -> RSLeadersResponse:
+        self._load_cache()
+        if automatic and not self._auto_check_due():
+            return self.get_snapshot()
+        return await self._run_shared("refresh", self._refresh)
+
+    def _auto_check_due(self) -> bool:
+        now = self._now().astimezone(dt.UTC)
+        if self._source_checked_at is not None and now - self._source_checked_at < AUTO_CHECK_INTERVAL:
+            return False
+        snapshot = self._snapshot
+        if snapshot is None or snapshot.source_revision != self._source_revision or self._source_issue:
+            return True
+        return self._source_published_at is None or now - self._source_published_at >= AUTO_PUBLISHED_AGE
+
+    async def _refresh(self) -> RSLeadersResponse:
+        source = await self.refresh_source()
+        if source.issues:
+            return self.get_snapshot()
+        snapshot = self._snapshot
+        if (
+            snapshot is not None and snapshot.source_revision == source.source_revision
+            and len(snapshot.items) >= min(MAX_LEADERS, snapshot.eligible_count)
+        ):
+            return self.get_snapshot()
         return await self.resolve_leaders()
 
     async def refresh_source(self) -> RSLeadersSourceResponse:
@@ -313,6 +347,7 @@ class RSLeadersService:
         )
 
     async def _refresh_source(self) -> RSLeadersSourceResponse:
+        checked_at = self._now().astimezone(dt.UTC)
         try:
             metadata, csv_text = await self._fetch_pinned_csv()
             revision, published_at = metadata
@@ -322,6 +357,7 @@ class RSLeadersService:
             self._records = records
             self._source_revision = revision
             self._source_published_at = published_at
+            self._source_checked_at = checked_at
             if csv_text is not None:
                 self._source_fetched_at = self._now().astimezone(dt.UTC)
             self._source_issue = None
@@ -332,15 +368,18 @@ class RSLeadersService:
             self._persist_cache()
             issues = []
         except (httpx.HTTPError, ValueError, csv.Error, OSError, KeyError, TypeError) as exc:
+            self._source_checked_at = checked_at
             self._source_issue = f"Fred source check failed; retaining the last validated revision: {exc}"
             log.warning("Fred source metadata/download/validation failed: %s", exc)
             issues = [self._source_issue]
+            self._persist_cache()
             if not self._records:
-                return RSLeadersSourceResponse(phase="unavailable", issues=issues)
+                return RSLeadersSourceResponse(phase="unavailable", checked_at=checked_at, issues=issues)
         return RSLeadersSourceResponse(
             phase="verifying", source_revision=self._source_revision,
             source_published_at=self._source_published_at,
             fetched_at=self._source_fetched_at,
+            checked_at=checked_at,
             freshness=self._freshness(self._source_published_at, self._now().astimezone(dt.UTC)) if self._source_published_at else "unknown",
             eligible_count=sum(_qualifies(row) for row in self._records),
             issues=issues,
@@ -482,6 +521,13 @@ class RSLeadersService:
         expected = min(MAX_LEADERS, eligible_count)
         if len(selected) < expected:
             issues.append(f"{len(selected)} of {expected} eligible leaders currently have verified US listings.")
+        if self._snapshot and unresolved and len(selected) < min(expected, len(self._snapshot.items)):
+            issues.append("Keeping the last validated leaders while the new list is verified.")
+            self._snapshot = self._snapshot.model_copy(update={
+                "issues": list(dict.fromkeys([*self._snapshot.issues, *issues])),
+            })
+            self._persist_cache()
+            return self.get_snapshot()
         fetched_at = self._source_fetched_at or (self._now().astimezone(dt.UTC) if published_at else None)
         freshness = self._freshness(published_at, self._now().astimezone(dt.UTC)) if published_at else "unknown"
         self._snapshot = RSLeadersResponse(
@@ -489,6 +535,7 @@ class RSLeadersService:
             source_revision=revision,
             source_published_at=published_at,
             fetched_at=fetched_at,
+            checked_at=self._source_checked_at,
             evidence_session=None,
             freshness=freshness,
             eligible_count=eligible_count,
@@ -526,7 +573,7 @@ class RSLeadersService:
 
     def _with_current_freshness(self, snapshot: RSLeadersResponse) -> RSLeadersResponse:
         if snapshot.source_published_at is None:
-            return snapshot
+            return snapshot.model_copy(update={"checked_at": self._source_checked_at or snapshot.checked_at})
         freshness = self._freshness(snapshot.source_published_at, self._now().astimezone(dt.UTC))
         issues = list(snapshot.issues)
         source_issue = self._source_issue or next((issue for issue in issues if issue.startswith("Fred source check failed")), None)
@@ -537,6 +584,7 @@ class RSLeadersService:
             "freshness": freshness,
             "status": "stale" if freshness == "stale" or source_failed else snapshot.status if snapshot.status in {"unavailable", "verifying"} else "available",
             "issues": issues,
+            "checked_at": self._source_checked_at or snapshot.checked_at,
         })
 
     @staticmethod
@@ -564,6 +612,7 @@ class RSLeadersService:
             self._source_revision = cached_revision if isinstance(cached_revision, str) and re.fullmatch(r"[0-9a-fA-F]{40}", cached_revision) else fallback_revision
             self._source_published_at = self._cached_time(envelope.get("source_published_at")) or (snapshot.source_published_at if snapshot else None)
             self._source_fetched_at = self._cached_time(envelope.get("source_fetched_at")) or (snapshot.fetched_at if snapshot else None)
+            self._source_checked_at = self._cached_time(envelope.get("source_checked_at")) or (snapshot.checked_at if snapshot else None)
             source_issue = envelope.get("source_issue")
             self._source_issue = source_issue if isinstance(source_issue, str) and source_issue else None
         except FileNotFoundError:
@@ -616,7 +665,7 @@ class RSLeadersService:
         return record
 
     def _persist_cache(self) -> None:
-        if self._snapshot is None and not self._records:
+        if self._snapshot is None and not self._records and self._source_checked_at is None:
             return
         try:
             self.cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -626,6 +675,7 @@ class RSLeadersService:
                 "source_revision": self._source_revision,
                 "source_published_at": self._source_published_at.isoformat() if self._source_published_at else None,
                 "source_fetched_at": self._source_fetched_at.isoformat() if self._source_fetched_at else None,
+                "source_checked_at": self._source_checked_at.isoformat() if self._source_checked_at else None,
                 "source_issue": self._source_issue,
                 "records": self._records,
             }

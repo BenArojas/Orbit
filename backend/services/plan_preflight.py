@@ -166,11 +166,15 @@ async def _entry_reads(adapter, conid, metadata, *, experiment: bool = True):
     return tuple(results)
 
 
+def _verify_plan_account(adapter, draft: PlanDraft) -> str:
+    return adapter.assert_paper_identity() if draft.paper_only else verify_trading_identity(adapter)
+
+
 async def prewarm_plan(engine, plan_id: str, revision: int) -> dict:
     """Read-only prefetch triggered during the 400 ms Arm hold to warm quote + margin."""
     plan = await engine.plan(plan_id, revision)
     draft = PlanDraft.model_validate(plan["draft"])
-    verify_trading_identity(engine.adapter)
+    _verify_plan_account(engine.adapter, draft)
     metadata = await engine.adapter.contract_metadata(draft.conid)
     quote_res, acct_res = await asyncio.gather(
         engine.adapter.get_quote(draft.conid, contract_info=metadata),
@@ -259,7 +263,7 @@ def _tag_legs_for_ledger(legs: list[dict], draft: PlanDraft) -> None:
 async def evaluate_plan(engine, plan_id, revision, *, register_orders: bool):
     plan = await engine.plan(plan_id, revision)
     draft = PlanDraft.model_validate(plan["draft"])
-    verify_trading_identity(engine.adapter)
+    _verify_plan_account(engine.adapter, draft)
     metadata, short_meta = await _load_plan_metadata(engine.adapter, draft)
     tick = number("0.01") if draft.instrument == "option_spread" else number(metadata.get("min_tick"))
     size = sizing(draft, tick)
@@ -280,7 +284,7 @@ async def evaluate_plan(engine, plan_id, revision, *, register_orders: bool):
         shortability = await read_shortable_shares(engine.adapter, draft.conid, metadata, size["quantity"])
         if not shortability["eligible"]:
             reasons.append("not_shortable")
-    account_id = verify_trading_identity(engine.adapter)
+    account_id = _verify_plan_account(engine.adapter, draft)
     await engine.plan(plan_id, revision)
     bounds = session_bounds(now)
     legs = package(plan, size, now=now) if bounds or draft.horizon == "swing" else []

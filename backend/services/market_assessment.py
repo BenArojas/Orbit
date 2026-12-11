@@ -23,6 +23,7 @@ from models.market_assessment import (
     PreviousMarketAssessment,
 )
 from services.indicators import IndicatorService
+from services.market_extended_quotes import fetch_index_extended_quotes
 from services.tws_data import TwsDataService
 
 log = logging.getLogger("parallax.services.market_assessment")
@@ -31,6 +32,7 @@ INDEX_SYMBOLS = ("SPY", "QQQ", "IWM")
 ALL_SYMBOLS = (*INDEX_SYMBOLS, *(item["symbol"] for item in SECTOR_ETFS))
 RETRY_SECONDS = 300
 RETRY_CACHE_SECONDS = 240
+EXTENDED_QUOTE_CACHE_SECONDS = 45
 POST_CLOSE_BUFFER = dt.timedelta(minutes=5)
 EASTERN = ZoneInfo("America/New_York")
 
@@ -94,6 +96,7 @@ class MarketAssessmentService:
         self._now = now or (lambda: dt.datetime.now(EASTERN))
         self._calendar = calendar or xcals.get_calendar("XNYS")
         self._cache: dict[str, tuple[float, MarketAssessmentResponse]] = {}
+        self._extended_cache: tuple[float, dict[str, Any]] | None = None
         self._inflight: dict[str, _AssessmentFlight] = {}
         self._previous: PreviousMarketAssessment | None = None
 
@@ -150,7 +153,9 @@ class MarketAssessmentService:
         cache_key = expected.isoformat()
         hit = self._cache.get(cache_key)
         if hit and hit[0] > now.timestamp():
+            indices = await self._with_extended_quotes(hit[1].indices, expected, market_open, now)
             return hit[1].model_copy(update={
+                "indices": indices,
                 "next_reconcile_at": _iso_utc(next_reconcile),
                 "market_open": market_open,
             })
@@ -174,6 +179,25 @@ class MarketAssessmentService:
                 self._inflight.pop(cache_key, None)
                 if not flight.task.done():
                     flight.task.cancel()
+
+    async def _with_extended_quotes(
+        self,
+        indices: list[MarketInstrumentEvidence],
+        expected: dt.date,
+        market_open: bool,
+        now: dt.datetime,
+    ) -> list[MarketInstrumentEvidence]:
+        if market_open:
+            return [item.model_copy(update={"extended": None}) for item in indices]
+        now_ts = now.timestamp()
+        if self._extended_cache and self._extended_cache[0] > now_ts:
+            quotes = self._extended_cache[1]
+        else:
+            quotes = await fetch_index_extended_quotes(
+                self.ibkr, indices, expected, market_open, now, self._calendar
+            )
+            self._extended_cache = (now_ts + EXTENDED_QUOTE_CACHE_SECONDS, quotes)
+        return [item.model_copy(update={"extended": quotes.get(item.symbol)}) for item in indices]
 
     def _finish_flight(
         self,
@@ -261,6 +285,7 @@ class MarketAssessmentService:
                 symbol, conids.get(symbol), bars_by_symbol.get(symbol, {}), required100,
                 required200, expected, fetch_issues.get(symbol), is_index=True,
             ))
+        index_evidence = await self._with_extended_quotes(index_evidence, expected, market_open, self._now())
         for item in SECTOR_ETFS:
             symbol = item["symbol"]
             evidence = self._instrument(

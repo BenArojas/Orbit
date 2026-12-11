@@ -8,7 +8,7 @@ import { chartLogicalRange, defaultChartRange, type ChartViewportPreset } from "
 import type { createPriceChart } from "./ideasPriceChartFactory";
 
 type Chart = ReturnType<typeof createPriceChart>;
-type LoadedFrame = { timeframe: ChartEvidence["timeframe"]; preset: ChartViewportPreset | null };
+type LoadedFrame = { data: ChartEvidence; preset: ChartViewportPreset | null };
 
 function styleChart(chart: Chart, node: HTMLDivElement, theme: string) {
   const css = getComputedStyle(node);
@@ -23,21 +23,34 @@ function styleChart(chart: Chart, node: HTMLDivElement, theme: string) {
   chart.volume.applyOptions({ color: theme === "light" ? "#2459C455" : "#4B83F255" });
 }
 
-function replaceChartData(chart: Chart, data: ChartEvidence, preset: ChartViewportPreset, loaded: LoadedFrame | null) {
-  const timeScale = chart.api.timeScale();
-  const matching = data.timeframe === preset.timeframe;
-  const reset = !loaded || loaded.timeframe !== data.timeframe || (matching && loaded.preset !== preset);
-  const range = reset ? chartLogicalRange(matching ? preset.range : defaultChartRange(data.timeframe), data.timeframe, data.candles)
-    : timeScale.getVisibleLogicalRange();
-  timeScale.applyOptions({ timeVisible: isIntradayTimeframe(data.timeframe) });
+function replaceChartData(chart: Chart, data: ChartEvidence) {
   chart.candles.setData(data.candles.map((bar) => ({ ...bar, time: bar.time as UTCTimestamp })));
   chart.volume.setData(data.candles.map((bar) => ({ time: bar.time as UTCTimestamp, value: bar.volume })));
+  const candleTimes = new Set(data.candles.map(({ time }) => time));
   for (const key of chartIndicatorIds) {
-    chart.lines[key].setData((data.series[key]?.points ?? []).map((point) => ({ ...point, time: point.time as UTCTimestamp })));
+    chart.lines[key].setData((data.series[key]?.points ?? [])
+      .filter(({ time }) => candleTimes.has(time)).map((point) => ({ ...point, time: point.time as UTCTimestamp })));
   }
+}
+
+function syncChartFrame(chart: Chart, data: ChartEvidence, preset: ChartViewportPreset, loaded: LoadedFrame | null) {
+  const timeScale = chart.api.timeScale();
+  const matching = data.timeframe === preset.timeframe;
+  const frameChanged = loaded?.data.timeframe !== data.timeframe;
+  const changed = loaded?.data !== data;
+  const reset = frameChanged || (matching && loaded?.preset !== preset);
+  if (!changed && !reset) return loaded;
+  const previousRange = timeScale.getVisibleLogicalRange();
+  if (frameChanged) timeScale.applyOptions({ timeVisible: isIntradayTimeframe(data.timeframe) });
+  if (changed) replaceChartData(chart, data);
+  const candleTimes = changed ? data.candles
+    : chart.candles.data().flatMap(({ time }) => typeof time === "number" ? [{ time }] : []);
+  const range = reset
+    ? chartLogicalRange(matching ? preset.range : defaultChartRange(data.timeframe), data.timeframe, candleTimes)
+    : previousRange;
   if (range) timeScale.setVisibleLogicalRange(range);
   else timeScale.fitContent();
-  return { timeframe: data.timeframe, preset: matching ? preset : null };
+  return { data, preset: matching ? preset : loaded?.preset ?? null };
 }
 
 function applyLiveBars(chart: Chart, data: ChartEvidence, bars: readonly ChartStreamBar[], lastTime: number) {
@@ -63,9 +76,11 @@ export function useIdeasChartData({ chart, host, data, theme, active, liveBars, 
   }, [chart, host, theme]);
   useLayoutEffect(() => {
     if (!chart || !data) return;
-    setHoverTime(null);
-    loadedFrame.current = replaceChartData(chart, data, preset, loadedFrame.current);
-    lastTime.current = 0;
+    if (loadedFrame.current?.data !== data) {
+      setHoverTime(null);
+      lastTime.current = 0;
+    }
+    loadedFrame.current = syncChartFrame(chart, data, preset, loadedFrame.current);
   }, [chart, data, preset, loadedFrame, lastTime, setHoverTime]);
   useLayoutEffect(() => {
     if (chart && data) lastTime.current = applyLiveBars(chart, data, liveBars, lastTime.current);

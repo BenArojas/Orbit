@@ -1,0 +1,39 @@
+.first-run-setup { max-width: 1320px; margin: 0 auto; padding: 12px 0; }
+.first-run-setup > header h1 { margin-bottom: 4px; }
+.first-run-steps { display: grid; grid-template-columns: repeat(3, 1fr); list-style: none; padding: 12px 0; margin: 18px 0 22px; border-block: 1px solid var(--edge); }
+.first-run-steps li { display: flex; align-items: center; gap: 8px; color: var(--ink2); }
+.first-run-steps li[aria-current] { color: var(--c30); font-weight: 700; }
+.first-run-steps li[data-complete="true"] { color: var(--up); }
+.first-run-steps li span { width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-inline: 3px 4px; flex: none; }
+.first-run-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 16px; }
+.first-run-aside { display: grid; gap: 16px; align-content: start; }
+.first-run-card h2, .first-run-invite h2, .first-run-explore h2 { margin: 0 0 6px; }
+.first-run-card p, .first-run-invite p, .first-run-explore p { margin: 0 0 8px; }
+.first-run-card p strong { color: var(--ink); }
+.first-run-card header, .first-run-invite, .first-run-explore > header, .first-run-key-note { display: flex; gap: 12px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.first-run-status { border: 1px solid var(--edge); border-radius: 100px; color: var(--ink2); padding: 3px 10px; font-weight: 600; }
+.first-run-status[data-ready="true"] { color: var(--up); }
+.first-run-form { margin-top: 17px; }
+.first-run-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
+.first-run-card label, .first-run-model { display: grid; gap: 4px; font-size: 13px; color: var(--ink2); margin: 0 0 12px; }
+.first-run-card input, .first-run-card select, .first-run-model strong { display: block; min-width: 0; width: 100%; min-height: 38px; border: 1px solid var(--edge); border-radius: 7px; background: var(--card); color: var(--ink); padding: 8px; font: inherit; }
+.first-run-model strong { background: var(--raise); }
+.first-run-key-note { color: var(--ink2); }
+.first-run-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.first-run-form > .first-run-actions { border-top: 1px solid var(--edge); padding-top: 14px; margin-block: 16px 6px; }
+.plan-agent-shell button.first-run-primary { background: var(--s30); border-color: var(--s30edge); color: var(--on30); }
+.plan-agent-shell button.first-run-link { border-color: transparent; background: transparent; color: var(--c30); }
+.first-run-action { color: var(--ink); display: inline-flex; align-items: center; padding: 8px 12px; min-height: 38px; border: 1px solid var(--edge); border-radius: 8px; text-decoration: none; margin-block: 4px; }
+.first-run-action:hover { background: var(--raise); }
+.first-run-card button, .first-run-explore button, .first-run-invite button { display: inline-flex; align-items: center; gap: 6px; }
+.first-run-invite, .first-run-explore, .first-run-chart { margin-bottom: 16px; }
+.first-run-explore .first-run-steps { margin-block: 10px; }
+.first-run-demo { max-width: 740px; margin-inline: auto; }
+.first-run-demo table, .first-run-review { width: 100%; margin-bottom: 16px; }
+.first-run-demo :is(th, td), .first-run-review > div { padding: 10px; border-bottom: 1px solid var(--edge); text-align: start; }
+.first-run-review > div { display: flex; justify-content: space-between; gap: 12px; }
+.first-run-review dd { margin: 0; font-variant-numeric: tabular-nums; }
+@media (max-width: 700px) {
+  .first-run-grid, .first-run-fields { grid-template-columns: 1fr; }
+  .first-run-steps { gap: 6px; }
+}

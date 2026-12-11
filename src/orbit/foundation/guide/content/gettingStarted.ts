@@ -7,11 +7,12 @@ export const GETTING_STARTED_TOPICS: readonly GuideTopic[] = [
     visual: "workflow-loop",
     title: "The Orbit workflow: Ideas → Plans → Live → Review",
     summary: "Orbit keeps research, risk-sized planning, trade management, and journaling in one deterministic desktop loop.",
-    keywords: ["workflow", "overview", "start", "paper", "sidecar", "math", "python"],
+    keywords: ["workflow", "overview", "start", "paper", "sidecar", "math", "python", "onboarding", "guided", "demo"],
     steps: [
-      "Start in Ideas to check market stance, scan setups, compare relative strength, inspect charts, and set alerts.",
-      "Move to Plans (or draft right beside the chart) to size shares or single-leg options to your exact dollar risk budget.",
-      "Use Live after arming or filling a plan to manage stops, partial fills, target forks, and other IBKR holdings.",
+      "Use Get started on Ideas to connect an Agent provider (or try the interactive demo), check your IBKR Paper connection, and walk through your first paper plan step by step.",
+      "Start in Ideas to check market stance, inspect Matching tickers side by side, consult the Agent on scan evidence, compare relative strength, inspect charts, and set alerts.",
+      "Move to Plans (or draft right beside the chart) to size shares or single-leg options to your exact dollar risk budget, with guided drafts locked to Paper-only accounts.",
+      "Use Live after arming or filling a plan to manage stops, partial fills, target forks, and non-Orbit IBKR holdings across Positions, Exposure, and P&L drivers.",
       "Finish in Review to inspect closed trade stories, playbook R-multiples, and what the Agent sees in memory.",
     ],
     callouts: [
@@ -26,7 +27,7 @@ export const GETTING_STARTED_TOPICS: readonly GuideTopic[] = [
         body: "Paper ports (4002/7497) require a single DU account, and live ports (4001/7496) require a single U account. Paper and live plans stay isolated by account binding.",
       },
     ],
-    openIn: { label: "Open Ideas", to: "/ideas" },
+    openIn: { label: "Start the guided setup", to: "/ideas?gettingStarted=1" },
   },
   {
     id: "paper-broker-connection",

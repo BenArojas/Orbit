@@ -51,10 +51,11 @@ export const LIVE_TOPICS: readonly GuideTopic[] = [
     section: "live",
     title: "Holdings, While you were away catch-up, and Orbit-only Flatten",
     summary: "See non-Orbit holdings alongside Orbit trades, review missed fills after reconnect, and flatten only Orbit-managed positions.",
-    keywords: ["holdings", "protect", "flatten", "orbit only", "catch up", "away", "unmatched", "working orders"],
+    keywords: ["holdings", "positions", "exposure", "pnl drivers", "short", "long", "protect", "flatten", "orbit only", "catch up", "away", "unmatched", "working orders"],
     steps: [
       "Click While you were away to inspect events that occurred while disconnected and any unmatched broker fills or position changes.",
-      "Review non-Orbit holdings below your active trades (including 3M performance vs SPY, option DTE/risk, and a Protect it control for unprotected stock holdings).",
+      "Review non-Orbit holdings across three consistent views: Positions (Long/Short side badges, 3M vs SPY, and Protect it controls), Exposure (signed market value, long/short totals, and each position's share of gross exposure including shorts), and P&L drivers (Today and Unrealized contributors and detractors).",
+      "Account-wide totals stay labeled separately from non-Orbit holdings totals so unmanaged and Orbit-managed positions are never mixed.",
       "Press Shift+F or click Flatten Orbit trades to close active Orbit trades and cancel Orbit-armed entries only.",
     ],
     callouts: [

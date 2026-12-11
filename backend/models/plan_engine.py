@@ -61,6 +61,7 @@ class PlanDraft(BaseModel):
     execution_style: ExecutionStyle = "standard"
     spread: OptionSpreadSpec | None = None
     option_anchor: OptionAnchorSpec | None = None
+    paper_only: bool = False
 
     @model_validator(mode="after")
     def price_order(self):

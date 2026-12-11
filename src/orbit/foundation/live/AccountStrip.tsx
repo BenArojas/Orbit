@@ -5,7 +5,9 @@ export function AccountStrip({ acct, covered = true, uncovered = false, protecti
 }) {
   const openRisk = covered ? acct.total_open_risk_at_stops ?? null : null;
   const openRiskPct = acct.total_open_risk_pct;
-  return <div className="live-acct-strip live-mono" aria-label="Account summary">
+  return <section className="holdings-account-totals" aria-label="Account totals">
+    <h3>Account totals <small>All account positions, including Orbit trades</small></h3>
+    <div className="live-acct-strip live-mono">
     <div><span>Account value</span><strong>{fmtMoney(acct.account_value)}</strong></div>
     <div><span>Invested</span><strong>{fmtMoney(acct.invested)}</strong></div>
     <div><span>Cash</span><strong>{fmtMoney(acct.cash)}</strong></div>
@@ -21,5 +23,6 @@ export function AccountStrip({ acct, covered = true, uncovered = false, protecti
       <span>Today</span>
       <strong className={Number(acct.day_pnl ?? "0") >= 0 ? "live-up" : "live-down"}>{fmtSignedMoney(acct.day_pnl)}</strong>
     </div>
-  </div>;
+    </div>
+  </section>;
 }

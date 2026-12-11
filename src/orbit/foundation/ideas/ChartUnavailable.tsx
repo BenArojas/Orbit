@@ -1,23 +1,33 @@
 import { Button } from "@ui-sdk/react/button";
-import { ChartNoAxesCombined, Unplug } from "lucide-react";
 import { Link } from "react-router-dom";
+import { chartCandleLabel, type ChartTimeframe } from "@/types/chartTimeframe";
 
-export function ChartUnavailable({ symbol, reason, onRetry }: {
+export type ChartUnavailableReason = "loading" | "disconnected" | "connection-unavailable" | "history-unavailable" | "renderer-unavailable";
+
+function ChartLoading({ timeframe }: { timeframe: ChartTimeframe }) {
+  return <section className="chart-empty-plot chart-loading" aria-label="Chart status">
+    <div className="chart-loading-grid" aria-hidden="true" />
+    <div className="chart-loading-ticks" aria-hidden="true">{Array.from({ length: 6 }, (_, index) => <span key={index} />)}</div>
+    <p role="status" className="chart-loading-status">Loading {chartCandleLabel(timeframe)} candles…</p>
+  </section>;
+}
+
+export function ChartUnavailable({ symbol, timeframe, reason, onRetry }: {
   symbol: string;
-  reason: "loading" | "disconnected" | "connection-unavailable" | "history-unavailable";
+  timeframe: ChartTimeframe;
+  reason: ChartUnavailableReason;
   onRetry?: () => void;
 }) {
+  if (reason === "loading") return <ChartLoading timeframe={timeframe} />;
   const broker = reason === "disconnected" || reason === "connection-unavailable";
   const title = reason === "disconnected" ? `Connect IBKR to load the ${symbol} chart`
-    : reason === "connection-unavailable" ? "Broker connection unavailable"
-    : reason === "loading" ? `Loading ${symbol} chart…` : "Chart history unavailable";
-  return <section className="chart-unavailable" aria-label="Chart status">
-    <span className="chart-unavailable-icon">{broker ? <Unplug size={20} aria-hidden="true" /> : <ChartNoAxesCombined size={20} aria-hidden="true" />}</span>
+    : reason === "connection-unavailable" ? "Broker connection unavailable" : "Chart couldn’t open";
+  return <section className="chart-empty-plot chart-unavailable" aria-label="Chart status">
     <div role="status"><h3>{title}</h3>
       {broker && <p>Check the paper broker connection. The chart will reload when the connection returns.</p>}
-      {reason === "history-unavailable" && <p>Retry or choose another timeframe.</p>}
+      {!broker && <p>Retry {symbol} or choose another timeframe.</p>}
     </div>
     {broker ? <Link className="chart-recovery-link" to="/settings#paper-broker">Paper broker settings</Link>
-      : onRetry && <Button type="button" onClick={onRetry}>Retry chart updates</Button>}
+      : onRetry && <Button type="button" className="ideas-primary" onClick={onRetry}>Retry chart</Button>}
   </section>;
 }

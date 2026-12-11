@@ -1,17 +1,18 @@
 """Pure holdings and working-order views for the Phase 6 Live snapshot."""
+from collections.abc import Mapping
 from decimal import Decimal
 
 from services.live_order_roles import classify_working_order, describe_order, parse_dte
 from services.plan_values import number
 
 
-def working_orders_view(raw_open_orders, all_orbit_refs, held_long_conids):
+def working_orders_view(raw_open_orders, all_orbit_refs, held_quantities: Mapping[int, float]):
     working_orders = []
     protect_stop_by_conid: dict[int, float] = {}
     for o in raw_open_orders:
         if o.order_ref in all_orbit_refs:
             continue
-        kind = classify_working_order(o, held_long_conids)
+        kind = classify_working_order(o, held_quantities)
         if kind == "protect" and o.stop_price is not None:
             protect_stop_by_conid[o.conid] = o.stop_price
         working_orders.append({
@@ -55,7 +56,7 @@ def holding_values(pos):
     unreal = Decimal(str(pos.unrealized_pnl)) if pos.unrealized_pnl is not None else (
         ((mkt_px - avg) * qty * mult) if mkt_px is not None else None
     )
-    cost_basis = avg * qty * mult
+    cost_basis = abs(avg * qty * mult)
     unreal_pct = float((unreal / cost_basis) * 100) if (unreal is not None and cost_basis > 0) else None
     return {"sec_type": sec_type, "is_option": is_option, "mult": mult, "qty": qty, "avg": avg,
             "mkt_px": mkt_px, "mkt_val": mkt_val, "unreal": unreal, "unreal_pct": unreal_pct}
@@ -96,7 +97,7 @@ def holding_row(pos, vals, *, is_orbit, stop_px, vs_spy, today_et, protect_prese
         "right": pos.right,
         "strike": pos.strike,
         "multiplier": str(mult),
-        "at_risk_value": f"{mkt_val:.2f}" if (is_option and mkt_val is not None) else None,
+        "at_risk_value": f"{mkt_val:.2f}" if (is_option and vals["qty"] > 0 and mkt_val is not None) else None,
         "protection_status": protection_status,
         "stop_price": f"{Decimal(str(stop_px)):.2f}" if stop_px is not None else None,
         "protect_presets": protect_presets or [],
