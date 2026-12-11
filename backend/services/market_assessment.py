@@ -32,7 +32,9 @@ INDEX_SYMBOLS = ("SPY", "QQQ", "IWM")
 ALL_SYMBOLS = (*INDEX_SYMBOLS, *(item["symbol"] for item in SECTOR_ETFS))
 RETRY_SECONDS = 300
 RETRY_CACHE_SECONDS = 240
-EXTENDED_QUOTE_CACHE_SECONDS = 45
+EXTENDED_QUOTE_ACTIVE_TTL = 55
+EXTENDED_QUOTE_IDLE_TTL = 300
+EXTENDED_QUOTE_INLINE_TIMEOUT = 2.5
 POST_CLOSE_BUFFER = dt.timedelta(minutes=5)
 EASTERN = ZoneInfo("America/New_York")
 
@@ -97,6 +99,7 @@ class MarketAssessmentService:
         self._calendar = calendar or xcals.get_calendar("XNYS")
         self._cache: dict[str, tuple[float, MarketAssessmentResponse]] = {}
         self._extended_cache: tuple[float, dict[str, Any]] | None = None
+        self._extended_task: asyncio.Task[None] | None = None
         self._inflight: dict[str, _AssessmentFlight] = {}
         self._previous: PreviousMarketAssessment | None = None
 
@@ -153,7 +156,7 @@ class MarketAssessmentService:
         cache_key = expected.isoformat()
         hit = self._cache.get(cache_key)
         if hit and hit[0] > now.timestamp():
-            indices = await self._with_extended_quotes(hit[1].indices, expected, market_open, now)
+            indices = self._cached_extended_indices(hit[1].indices, expected, market_open, now)
             return hit[1].model_copy(update={
                 "indices": indices,
                 "next_reconcile_at": _iso_utc(next_reconcile),
@@ -180,7 +183,16 @@ class MarketAssessmentService:
                 if not flight.task.done():
                     flight.task.cancel()
 
-    async def _with_extended_quotes(
+    @staticmethod
+    def _extended_ttl(now: dt.datetime) -> int:
+        now_et = now.astimezone(EASTERN)
+        if now_et.weekday() >= 5:
+            return EXTENDED_QUOTE_IDLE_TTL
+        minutes = now_et.hour * 60 + now_et.minute
+        active = (240 <= minutes < 570) or (960 <= minutes < 1200)
+        return EXTENDED_QUOTE_ACTIVE_TTL if active else EXTENDED_QUOTE_IDLE_TTL
+
+    def _cached_extended_indices(
         self,
         indices: list[MarketInstrumentEvidence],
         expected: dt.date,
@@ -190,13 +202,57 @@ class MarketAssessmentService:
         if market_open:
             return [item.model_copy(update={"extended": None}) for item in indices]
         now_ts = now.timestamp()
-        if self._extended_cache and self._extended_cache[0] > now_ts:
-            quotes = self._extended_cache[1]
+        quotes = self._extended_cache[1] if self._extended_cache else {}
+        if not self._extended_cache or self._extended_cache[0] <= now_ts:
+            self._schedule_extended_refresh(indices, expected, now)
+        return [item.model_copy(update={"extended": quotes.get(item.symbol)}) for item in indices]
+
+    def _schedule_extended_refresh(
+        self,
+        indices: list[MarketInstrumentEvidence],
+        expected: dt.date,
+        now: dt.datetime,
+    ) -> None:
+        if self._extended_task is not None and not self._extended_task.done():
+            return
+
+        async def _refresh() -> None:
+            try:
+                quotes = await fetch_index_extended_quotes(
+                    self.ibkr, indices, expected, False, self._now(), self._calendar
+                )
+                self._extended_cache = (self._now().timestamp() + self._extended_ttl(self._now()), quotes)
+            except Exception as exc:
+                log.debug("Background extended-hours refresh failed: %s", exc)
+                self._extended_cache = (self._now().timestamp() + EXTENDED_QUOTE_ACTIVE_TTL, self._extended_cache[1] if self._extended_cache else {})
+
+        self._extended_task = asyncio.create_task(_refresh())
+
+    async def _attach_extended_from_task(
+        self,
+        indices: list[MarketInstrumentEvidence],
+        ext_task: asyncio.Task[Any] | None,
+        expected: dt.date,
+        market_open: bool,
+        now: dt.datetime,
+    ) -> list[MarketInstrumentEvidence]:
+        if market_open or ext_task is None:
+            return [item.model_copy(update={"extended": None}) for item in indices]
+        from services.market_extended_quotes import classify_extended_bar
+        try:
+            raw_list = await asyncio.wait_for(ext_task, timeout=EXTENDED_QUOTE_INLINE_TIMEOUT)
+        except TimeoutError:
+            raw_list = None
+        if raw_list is not None:
+            quotes = {}
+            for item, raw in zip(indices, raw_list):
+                if isinstance(raw, dict) and isinstance(raw.get("data"), list):
+                    quote = classify_extended_bar(raw["data"], expected, item.close, now, self._calendar)
+                    if quote is not None:
+                        quotes[item.symbol] = quote
+            self._extended_cache = (now.timestamp() + self._extended_ttl(now), quotes)
         else:
-            quotes = await fetch_index_extended_quotes(
-                self.ibkr, indices, expected, market_open, now, self._calendar
-            )
-            self._extended_cache = (now_ts + EXTENDED_QUOTE_CACHE_SECONDS, quotes)
+            quotes = self._extended_cache[1] if self._extended_cache else {}
         return [item.model_copy(update={"extended": quotes.get(item.symbol)}) for item in indices]
 
     def _finish_flight(
@@ -241,6 +297,14 @@ class MarketAssessmentService:
             if isinstance(result, int)
         }
         fetch_history = getattr(self.ibkr, "history_bars", self.ibkr.history_fresh)
+        ext_fetch = getattr(self.ibkr, "extended_intraday_bars", None) if not market_open else None
+        ext_task = (
+            asyncio.create_task(asyncio.gather(
+                *(ext_fetch(conids[symbol]) if symbol in conids else asyncio.sleep(0, result=None) for symbol in INDEX_SYMBOLS),
+                return_exceptions=True,
+            ))
+            if ext_fetch is not None else None
+        )
         histories = await asyncio.gather(
             *(
                 fetch_history(conids[symbol], period="1y", bar="1d", outside_rth=False)
@@ -285,7 +349,7 @@ class MarketAssessmentService:
                 symbol, conids.get(symbol), bars_by_symbol.get(symbol, {}), required100,
                 required200, expected, fetch_issues.get(symbol), is_index=True,
             ))
-        index_evidence = await self._with_extended_quotes(index_evidence, expected, market_open, self._now())
+        index_evidence = await self._attach_extended_from_task(index_evidence, ext_task, expected, market_open, self._now())
         for item in SECTOR_ETFS:
             symbol = item["symbol"]
             evidence = self._instrument(

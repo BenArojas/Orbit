@@ -233,8 +233,17 @@ class RSLeadersService:
     async def refresh(self, *, automatic: bool = False) -> RSLeadersResponse:
         self._load_cache()
         if automatic and not self._auto_check_due():
+            if self._needs_resolution():
+                return await self.resolve_leaders()
             return self.get_snapshot()
         return await self._run_shared("refresh", self._refresh)
+
+    def _needs_resolution(self) -> bool:
+        return (
+            bool(self._source_records)
+            and not self._source_issue
+            and (self._snapshot is None or self._snapshot.source_revision != self._source_revision)
+        )
 
     def _auto_check_due(self) -> bool:
         now = self._now().astimezone(dt.UTC)

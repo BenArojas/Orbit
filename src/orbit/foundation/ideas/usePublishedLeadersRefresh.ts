@@ -18,7 +18,7 @@ async function refreshPublishedLeaders(client: QueryClient, automatic: boolean, 
 export function useAutomaticPublishedLeadersRefresh(enabled: boolean) {
   const client = useQueryClient();
   useQuery({
-    queryKey: ["ideas", "automatic-leader-check"], queryFn: ({ signal }) => refreshPublishedLeaders(client, true, signal),
+    queryKey: ["ideas", "automatic-leader-check"], queryFn: () => refreshPublishedLeaders(client, true),
     enabled, staleTime: 5 * 60_000, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
   });
 }

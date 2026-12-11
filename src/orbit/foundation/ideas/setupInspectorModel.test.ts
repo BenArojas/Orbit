@@ -68,11 +68,25 @@ describe("setupInspectorModel", () => {
       label: "Close",
       observed: "$182.00",
       required: "Above 50-day SMA $175.00",
+      prose: false,
     });
     expect(formatSetupRule({ rule: "published_rs", pass: false, value: 88, required: 90, coverage: "available" })).toEqual({
       label: "Published RS",
       observed: "88",
       required: "At least 90",
+      prose: false,
+    });
+    expect(formatSetupRule({
+      rule: "news_or_earnings_gap",
+      pass: true,
+      value: "{A:800015:L:en}Stock Market Today: Nasdaq Reverses Higher",
+      required: true,
+      coverage: "available",
+    })).toEqual({
+      label: "Qualifying news or earnings gap",
+      observed: "Stock Market Today: Nasdaq Reverses Higher",
+      required: "Yes",
+      prose: true,
     });
     expect(setupPlaybookOutcome(nvdaAnalysis.playbooks[1], false)).toBe("off");
     expect(setupOutcomeLabel("off")).toBe("Off in this market");

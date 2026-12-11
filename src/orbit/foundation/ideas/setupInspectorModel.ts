@@ -68,7 +68,7 @@ function displayValue(value: unknown, format: Format = "plain"): string {
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (Array.isArray(value)) return value.length ? value.map((item) => words(String(item))).join(", ") : "None";
   if (typeof value === "object") return Object.entries(value).map(([key, item]) => `${words(key)} ${displayValue(item)}`).join(", ");
-  return String(value);
+  return String(value).replace(/^\{[^}]*\}\s*/, "").trim() || "Unavailable";
 }
 
 export function formatSetupRule(rule: Rule) {
@@ -77,7 +77,8 @@ export function formatSetupRule(rule: Rule) {
   const observed = displayValue(rawObserved, display?.observed);
   const required = [display?.condition, rule.required != null ? displayValue(rule.required, display?.required) : null]
     .filter(Boolean).join(" ") || "Unavailable";
-  return { label: display?.label ?? words(rule.rule), observed, required };
+  const prose = typeof rule.value === "string" && observed.length > 24;
+  return { label: display?.label ?? words(rule.rule), observed, required, prose };
 }
 
 export function setupAgentEvidence(row: SetupScanRow, chosen: PlaybookId, outcome: SetupScanOutcome, posture?: Posture | null) {

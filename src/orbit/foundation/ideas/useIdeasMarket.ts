@@ -31,7 +31,7 @@ function useMarketIndex(symbol: string, name: string, market: MarketAssessmentRe
   const expectedSession = reconcileBy > now ? market?.expected_session ?? null : null;
   return {
     symbol, name: evidence?.name ?? name, feed: feed.state,
-    reading: marketIndexReading(evidence, latest?.candle, expectedSession, feed.state, today, market?.market_open ?? false),
+    reading: marketIndexReading(evidence, latest?.candle, expectedSession, feed.state, today, enabled && !!evidence?.conid && (market?.market_open ?? false)),
   };
 }
 

@@ -42,7 +42,7 @@ function SetupRulesTable({ rules, off }: { rules: readonly Rule[]; off: boolean 
         const status = ruleResult(rule, off);
         return <tr key={rule.rule}>
           <th scope="row">{formatted.label}</th>
-          <td className="setup-num">{formatted.observed}</td>
+          <td className={formatted.prose ? "setup-prose" : "setup-num"}>{formatted.observed}</td>
           <td>{formatted.required}</td>
           <td className="setup-result-col"><span className="setup-pill" data-tone={status.tone}>{status.label}</span></td>
         </tr>;
