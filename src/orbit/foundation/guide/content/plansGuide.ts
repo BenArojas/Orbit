@@ -62,11 +62,12 @@ export const PLANS_TOPICS: readonly GuideTopic[] = [
     section: "plans",
     title: "Long single-leg Options picker",
     summary: "Select exact USD 100-share call or put contracts sized strictly by full premium risk.",
-    keywords: ["options", "call", "put", "expiry", "strike", "greeks", "premium", "single-leg", "manual exit"],
+    keywords: ["options", "call", "put", "expiry", "strike", "mini-chain", "copilot", "greeks", "premium", "single-leg", "manual exit", "ask agent"],
     steps: [
-      "Choose an underlying stock, expiration date, strike, and Call or Put in the Plans Option Picker.",
-      "Enter your limit premium; Python calculates contracts = floor(risk_budget / (premium * 100)) and returns 0 if one contract exceeds your budget.",
-      "Changing underlying, expiry, strike, or right clears the previous contract and invalidates prior sizing until reviewed again.",
+      "Choose an underlying stock, expiration date, strike, and Call or Put in Plan an option, or open the ±5 ATM mini-chain to compare listed strikes and click any quoted leg (or Use mid / Use ask) to populate your limit premium.",
+      "Enter your limit premium and risk budget; Python calculates contracts = floor(risk_budget / (premium * 100)), shows Planned risk, Cost per contract, and Budget left, and returns 0 if one contract exceeds your budget.",
+      "Set an optional entry expiry (No expiry, Today 4:00 PM ET, or Custom) or click Ask Agent to review liquidity, breakeven, and theta risk with full contract context.",
+      "Or launch Options Copilot (Guided) to compare up to three capped-risk structures (Steady debit spread, Balanced, and High-Leverage); unquoted legs never fabricate profit estimates or allow staging.",
     ],
     callouts: [
       {

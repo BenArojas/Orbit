@@ -1,52 +1,103 @@
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
+import { useOutletContext } from "react-router-dom";
 import { Button } from "@ui-sdk/react/button";
-import { GitFork } from "lucide-react";
+import { GitFork, MessageSquare } from "lucide-react";
+import type { OptionContract } from "@/types/optionPicker";
+import type { AgentShellOutletContext } from "../agent/useAgentCoaching";
 import { CatalystBadge } from "../components/CatalystBadge";
 import { Picker } from "../components/Picker";
 import { playbookNames, type PlaybookId } from "../ideas/api";
 import { PlanCorrelationWarning } from "./PlanCorrelationWarning";
 import { planError, type Plan } from "./api";
 import { OptionContractSection } from "./OptionContractSection";
+import { OptionEntryExpiry } from "./OptionEntryExpiry";
+import { buildOptionAgentPrompt, formatUsd } from "./optionDisplay";
 import { usePlanDraft } from "./usePlanDraft";
 
 type State = ReturnType<typeof usePlanDraft>;
 
 export function PlanEditor({ plan, close }: { plan?: Plan; close: () => void }) {
   const state = usePlanDraft(plan, close);
+  const { openAgentPrompt } = useOutletContext<AgentShellOutletContext | undefined>() ?? {};
+  const [picked, setPicked] = useState<OptionContract | undefined>(undefined);
   const { draft, save, update, sizingCurrent } = state;
   const select = useCallback((conid: number) => update({ conid }), [update]);
+  const fillPremium = useCallback((entry: string) => update({ entry }), [update]);
   const contract = state.size.data;
+  const askAgent = () => {
+    const ticker = picked?.symbol || contract?.symbol || null;
+    openAgentPrompt?.(buildOptionAgentPrompt(draft, picked, contract), { replace: true, ticker });
+  };
+
   return <form className="foundation-card option-editor" data-agent-hidden="" aria-label="Option plan"
     onSubmit={(event) => { event.preventDefault(); if (sizingCurrent && !save.isPending) save.mutate(); }}>
-    <header className="option-editor-heading"><h2><span className="plan-type-icon option"><GitFork aria-hidden="true" size={18} /></span>
-      {plan ? "Edit option plan" : "Plan an option"}</h2><Button type="button" disabled={save.isPending} onClick={close}>Close editor</Button></header>
-    {draft.conid > 0 && <><CatalystBadge conid={draft.conid} symbol={contract?.symbol ?? undefined} /><PlanCorrelationWarning conid={draft.conid} /></>}
-    <fieldset disabled={save.isPending} className="option-editor-grid">
-      <OptionContractSection plan={plan} conid={draft.conid} contract={contract} select={select} />
-      <section className="option-editor-section"><h3>Premium and risk</h3>
-        <div className="option-premium-fields">
-          <label>Option premium limit<input aria-label="Option premium limit" inputMode="decimal" placeholder="e.g. 4.20" value={draft.entry} onChange={(event) => update({ entry: event.target.value })} /></label>
-          <label>Risk budget ($)<input aria-label="Risk budget" inputMode="decimal" placeholder="500" value={draft.risk_budget}
-            onChange={(event) => update({ risk_budget: event.target.value })} /></label>
+    <header className="option-editor-heading">
+      <div className="option-editor-title">
+        <span className="plan-type-icon option"><GitFork aria-hidden="true" size={18} /></span>
+        <div>
+          <h2>{plan ? "Edit option plan" : "Plan an option"}</h2>
+          <p>Long single-leg call or put, sized strictly to your dollar risk budget.</p>
         </div>
-        <OptionEstimate state={state} />
-        <OptionPlanSettings state={state} />
+      </div>
+      <div className="option-editor-head-actions">
+        {openAgentPrompt && draft.conid > 0 && <Button type="button" onClick={askAgent}>
+          <MessageSquare size={14} aria-hidden="true" /> Ask Agent
+        </Button>}
+        <Button type="button" disabled={save.isPending} onClick={close}>Close editor</Button>
+      </div>
+    </header>
+    {draft.conid > 0 && <div className="option-editor-badges">
+      <CatalystBadge conid={draft.conid} symbol={picked?.symbol ?? contract?.symbol ?? undefined} />
+      <PlanCorrelationWarning conid={draft.conid} />
+    </div>}
+    <fieldset disabled={save.isPending} className="option-editor-grid">
+      <OptionContractSection plan={plan} conid={draft.conid} contract={contract} select={select}
+        onFillPremium={fillPremium} onPickedChange={setPicked} />
+      <section className="option-editor-section option-right-column">
+        <div className="option-right-body">
+          <h3>Premium and risk</h3>
+          <div className="option-premium-fields">
+            <label>Option premium limit ($)<input aria-label="Option premium limit" inputMode="decimal" placeholder="e.g. 4.20"
+              value={draft.entry} onChange={(event) => update({ entry: event.target.value })} /></label>
+            <label>Risk budget ($)<input aria-label="Risk budget" inputMode="decimal" placeholder="500" value={draft.risk_budget}
+              onChange={(event) => update({ risk_budget: event.target.value })} /></label>
+          </div>
+          <OptionEstimate state={state} />
+          <OptionPlanSettings state={state} />
+        </div>
+        <footer className="option-editor-footer">
+          {save.error ? <p role="alert">{planError(save.error)}</p>
+            : <span className="option-footer-note">Saved locally · Sends no broker orders</span>}
+          <Button type="submit" className="plans-new" disabled={!sizingCurrent || save.isPending}>
+            {save.isPending ? "Saving…" : plan ? "Save changes" : "Save draft"}
+          </Button>
+        </footer>
       </section>
     </fieldset>
-    {save.error && <p role="alert">{planError(save.error)}</p>}
-    <footer><Button type="submit" className="plans-new" disabled={!sizingCurrent || save.isPending}>
-      {save.isPending ? "Saving…" : plan ? "Save changes" : "Save draft"}</Button></footer>
   </form>;
 }
 
 function OptionEstimate({ state }: { state: State }) {
   const { draft, size, sizingCurrent } = state;
   const sizing = sizingCurrent ? size.data?.sizing : undefined;
-  return <div className="option-summary" role="status">
-    {sizing ? <strong>{sizing.quantity} {sizing.quantity === 1 ? "contract" : "contracts"} · ${sizing.planned_risk} at risk</strong>
-      : size.error ? <span role="alert">{planError(size.error)}</span>
+  const unitCost = draft.entry && Number.isFinite(Number(draft.entry)) && Number(draft.entry) > 0 ? Number(draft.entry) * 100 : null;
+  if (sizing) {
+    return <div className="option-sizing-card" data-zero={sizing.quantity === 0 || undefined} role="status">
+      <div className="option-sizing-headline">
+        <strong>{sizing.quantity} {sizing.quantity === 1 ? "contract" : "contracts"} · ${sizing.planned_risk} at risk</strong>
+        <span>Full premium at risk. Close manually.</span>
+      </div>
+      <dl className="option-sizing-metrics">
+        <div><dt>Planned risk</dt><dd>{formatUsd(sizing.planned_risk)}</dd></div>
+        <div><dt>Cost / contract</dt><dd>{unitCost != null ? formatUsd(unitCost) : "—"}</dd></div>
+        <div><dt>Budget left</dt><dd>{formatUsd(Math.max(0, Number(draft.risk_budget || 0) - Number(sizing.planned_risk || 0)))}</dd></div>
+      </dl>
+    </div>;
+  }
+  return <div className="option-sizing-card option-sizing-empty" role="status">
+    {size.error ? <span role="alert">{planError(size.error)}</span>
       : <span>{draft.conid && draft.entry ? "Calculating size…" : "Select a contract and enter your premium to calculate size."}</span>}
-    <span>Full premium at risk. Close manually.</span>
+    <small>Full premium at risk. Manual exit only.</small>
   </div>;
 }
 
@@ -59,9 +110,10 @@ function OptionPlanSettings({ state: { draft, update } }: { state: State }) {
       <Picker label="Playbook" value={draft.playbook ?? ""} onChange={(value) => update({ playbook: value || null })}
         groups={[{ items: [{ value: "", label: "No playbook" }, ...Object.entries(playbookNames).map(([value, label]) => ({ value: value as PlaybookId, label }))] }]} />
     </div>
-    <label>Entry expiry (optional, UTC)<input placeholder="YYYY-MM-DDTHH:MM:SSZ" value={draft.entry_expires_at ?? ""}
-      onChange={(event) => update({ entry_expires_at: event.target.value || null })} /></label>
-    <label className="option-watch"><input type="checkbox" checked={draft.watching}
-      onChange={(event) => update({ watching: event.target.checked })} /><span>Watch plan live while Plans is open</span></label>
+    <OptionEntryExpiry value={draft.entry_expires_at} onChange={(entry_expires_at) => update({ entry_expires_at })} />
+    <label className="option-watch">
+      <input type="checkbox" checked={draft.watching} onChange={(event) => update({ watching: event.target.checked })} />
+      <span>Watch plan live while Plans is open</span>
+    </label>
   </div>;
 }

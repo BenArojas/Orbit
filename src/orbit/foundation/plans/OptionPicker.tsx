@@ -1,25 +1,55 @@
 import { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
+import type { OptionContract } from "@/types/optionPicker";
 import { Picker } from "../components/Picker";
 import { MiniOptionChain } from "./MiniOptionChain";
 import { useOptionPicker } from "./useOptionPicker";
 import { planError } from "./api";
+import { formatOptionDate, legFillPrice, optionMidPrice } from "./optionDisplay";
 
 const optionTypes = [{ items: [{ value: "call", label: "Call" }, { value: "put", label: "Put" }] }] as const;
 
-function optionDate(value: string) {
-  return /^\d{8}$/.test(value) ? `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6)}` : value;
+function SelectedContractCard({ picked, right, onFillPremium }: {
+  picked: OptionContract; right: "call" | "put"; onFillPremium?: (price: string) => void;
+}) {
+  const mid = optionMidPrice(picked.bid, picked.ask);
+  const hasBidAsk = picked.bid != null && picked.ask != null && picked.ask > 0;
+  return <div className="option-quote-card" role="status">
+    <div className="option-quote-top">
+      <strong>{picked.symbol} · {formatOptionDate(picked.expiration)} · ${picked.strike} {right}</strong>
+      <span className="option-verified-pill">Verified · 100×</span>
+    </div>
+    {hasBidAsk ? <div className="option-quote-metrics">
+      <div className="option-quote-stats">
+        <span>Bid <strong>${picked.bid!.toFixed(2)}</strong></span>
+        <span className="option-quote-sep" aria-hidden="true">·</span>
+        <span>Ask <strong>${picked.ask!.toFixed(2)}</strong></span>
+        {mid != null && <><span className="option-quote-sep" aria-hidden="true">·</span><span>Mid <strong>${mid.toFixed(2)}</strong></span></>}
+        {picked.delta != null && <><span className="option-quote-sep" aria-hidden="true">·</span><span>Δ <strong>{picked.delta.toFixed(2)}</strong></span></>}
+        {picked.greeks?.impliedVol != null && <><span className="option-quote-sep" aria-hidden="true">·</span><span>IV <strong>{(picked.greeks.impliedVol * 100).toFixed(1)}%</strong></span></>}
+      </div>
+      {onFillPremium && <div className="option-quote-fill">
+        {mid != null && <button type="button" onClick={() => onFillPremium(mid.toFixed(2))}>Use mid</button>}
+        <button type="button" onClick={() => onFillPremium(picked.ask!.toFixed(2))}>Use ask</button>
+      </div>}
+    </div> : <p className="option-quote-note">
+      {picked.lastPrice != null && picked.lastPrice > 0
+        ? `Last traded $${picked.lastPrice.toFixed(2)} · Live bid/ask unavailable.`
+        : "Live bid/ask unavailable · Enter your option premium limit on the right."}
+    </p>}
+  </div>;
 }
 
-function OptionPickerStatus({ state, pending }: { state: ReturnType<typeof useOptionPicker>; pending: boolean }) {
+function OptionPickerStatus({ state, pending, onFillPremium }: {
+  state: ReturnType<typeof useOptionPicker>; pending: boolean; onFillPremium?: (price: string) => void;
+}) {
   const { picked, error, strike, right, expirations } = state;
   return <>
-    {picked && <div className="option-summary" role="status"><strong>{picked.symbol} · {optionDate(picked.expiration)} · ${picked.strike} {right}</strong>
-      <span>Verified contract · 100-share multiplier</span></div>}
-    {pending && <p role="status">Finding contract…</p>}
+    {picked && <SelectedContractCard picked={picked} right={right} onFillPremium={onFillPremium} />}
+    {pending && <p className="option-status-note" role="status">Finding contract…</p>}
     {error && <p role="alert">{planError(error)}</p>}
-    {!pending && !error && strike && !picked && <p>This contract is unavailable.</p>}
-    {expirations.isSuccess && !expirations.data.expirations.length && <p>No option expiries available.</p>}
+    {!pending && !error && strike && !picked && <p className="option-status-note">This contract is unavailable.</p>}
+    {expirations.isSuccess && !expirations.data.expirations.length && <p className="option-status-note">No option expiries available.</p>}
   </>;
 }
 
@@ -27,7 +57,7 @@ function OptionContractFields({ state, invalidate }: { state: ReturnType<typeof 
   const { expiration, setExpiration, strike, setStrike, right, setRight, expirations, chain } = state;
   return <div className="option-contract-fields">
     <Picker label="Expiry" accessibleLabel="Option expiry" value={expiration} disabled={!expirations.isSuccess || expirations.isFetching}
-      groups={[{ items: [{ value: "", label: "Choose expiry" }, ...(expirations.data?.expirations ?? []).map((v) => ({ value: v, label: optionDate(v) }))] }]}
+      groups={[{ items: [{ value: "", label: "Choose expiry" }, ...(expirations.data?.expirations ?? []).map((v) => ({ value: v, label: formatOptionDate(v) }))] }]}
       onChange={(v) => { setExpiration(v); setStrike(""); invalidate(); }} />
     <Picker label="Type" accessibleLabel="Option right" value={right} groups={optionTypes}
       onChange={(v) => { if (v !== right) { setRight(v); invalidate(); } }} />
@@ -37,17 +67,22 @@ function OptionContractFields({ state, invalidate }: { state: ReturnType<typeof 
   </div>;
 }
 
-export function OptionPicker({ select, invalidate }: { select: (conid: number) => void; invalidate: () => void }) {
+export function OptionPicker({ selectedConid, select, invalidate, onFillPremium, onPickedChange }: {
+  selectedConid?: number; select: (conid: number) => void; invalidate: () => void;
+  onFillPremium?: (price: string) => void; onPickedChange?: (picked: OptionContract | undefined) => void;
+}) {
   const [showMiniChain, setShowMiniChain] = useState(false);
   const state = useOptionPicker();
   const { ticker, setTicker, lookup, setLookup, expiration, setExpiration, setStrike, setRight,
     underlying, cid, expirations, chain, contract, picked } = state;
   const match = picked?.contractId;
   useEffect(() => { if (match) select(match); }, [match, select]);
+  useEffect(() => { onPickedChange?.(picked); }, [picked, onPickedChange]);
   const pending = [underlying, expirations, chain, contract].some((query) => query.isFetching);
   const load = () => {
     const symbol = ticker.trim().toUpperCase();
     if (!symbol) return;
+    setTicker(symbol);
     if (symbol === lookup) {
       if (underlying.isError) void underlying.refetch();
       else if (expirations.isError) void expirations.refetch();
@@ -56,17 +91,30 @@ export function OptionPicker({ select, invalidate }: { select: (conid: number) =
     setLookup(symbol); setExpiration(""); setStrike(""); invalidate();
   };
   return <div className="option-picker">
-    <div className="option-underlying"><label>Underlying ticker<input aria-label="Option underlying ticker" value={ticker} onChange={(e) => {
-      setTicker(e.target.value); setLookup(""); setExpiration(""); setStrike(""); invalidate();
-    }} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); load(); } }} /></label>
-      <Button type="button" disabled={!ticker.trim() || underlying.isFetching || expirations.isFetching} onClick={load}>Find expiries</Button></div>
+    <div className="option-underlying">
+      <label>Underlying ticker
+        <input aria-label="Option underlying ticker" placeholder="e.g. NVDA, IREN, SPY" value={ticker}
+          onChange={(e) => { setTicker(e.target.value.toUpperCase()); setLookup(""); setExpiration(""); setStrike(""); invalidate(); }}
+          onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); load(); } }} />
+      </label>
+      <Button type="button" disabled={!ticker.trim() || underlying.isFetching || expirations.isFetching} onClick={load}>
+        {underlying.isFetching || expirations.isFetching ? "Loading…" : "Find expiries"}
+      </Button>
+    </div>
     <OptionContractFields state={state} invalidate={invalidate} />
-    {cid && expiration && <div className="plan-actions">
-      <Button type="button" onClick={() => setShowMiniChain((v) => !v)}>{showMiniChain ? "Hide ATM mini-chain" : "Show ±5 ATM mini-chain"}</Button>
+    <OptionPickerStatus state={state} pending={pending} onFillPremium={onFillPremium} />
+    {cid && expiration && !showMiniChain && <div className="option-chain-bar">
+      <Button type="button" className="option-secondary-btn" aria-expanded={false}
+        onClick={() => setShowMiniChain(true)}>Show ±5 ATM mini-chain</Button>
     </div>}
-    {showMiniChain && <MiniOptionChain underlyingConid={cid} expiration={expiration} onSelectLeg={(leg, pickedStrike) => {
-      setRight(leg.right === "C" ? "call" : "put"); setStrike(String(pickedStrike)); select(leg.conid);
-    }} />}
-    <OptionPickerStatus state={state} pending={pending} />
+    {showMiniChain && <MiniOptionChain underlyingConid={cid} expiration={expiration} selectedConid={selectedConid}
+      onHide={() => setShowMiniChain(false)}
+      onSelectLeg={(leg, pickedStrike) => {
+        setRight(leg.right === "C" ? "call" : "put");
+        setStrike(String(pickedStrike));
+        select(leg.conid);
+        const fill = legFillPrice(leg);
+        if (fill && onFillPremium) onFillPremium(fill);
+      }} />}
   </div>;
 }

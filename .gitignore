@@ -57,3 +57,6 @@ backend/dev_samples/*.json
 
 # Claude Code worktrees (transient — created by brainstorming/planning agents)
 .claude/worktrees/
+
+# Cook Loop local working state
+cook/

@@ -90,7 +90,7 @@ export default function Plans() {
     draft={workingDraft ?? undefined} plan={revision ?? undefined} close={close} />;
   const empty = plans.isSuccess && drafts.isSuccess && !plans.data.items.length && !drafts.data.items.length;
   return <div className="workspace-content plans-workspace">
-    <PlansHeader onNew={empty && !editing ? undefined : () => setEditing("new")} checking={guardCheck.isPending}
+    <PlansHeader onNew={empty || editing ? undefined : () => setEditing("new")} checking={guardCheck.isPending}
       onReload={() => { setEditing(null); void plans.refetch(); }} onCheckGuards={() => guardCheck.mutate()} />
     <p id="hold-help" className="sr-only">Hold the mouse button, Space, or Enter for 400 milliseconds to confirm a risk-adding paper order. Releasing, losing focus, or changing the plan cancels the hold.</p>
     {guardCheck.error && <p role="alert">{planError(guardCheck.error)}</p>}

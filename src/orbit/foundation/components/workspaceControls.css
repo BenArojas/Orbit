@@ -10,8 +10,8 @@
 .plan-agent-shell .workspace-picker select:focus-visible { outline: 2px solid var(--c30); outline-offset: 2px; }
 @supports (appearance: base-select) and selector(::picker(select)) {
   .plan-agent-shell .workspace-picker select, .workspace-picker select::picker(select) { appearance: base-select; }
-  .plan-agent-shell .workspace-picker select { padding-inline-end: 10px; }
-  .workspace-picker-control > svg { display: none; }
+  .plan-agent-shell .workspace-picker select { padding-inline-end: 28px; }
+  .workspace-picker select::picker-icon { display: none; }
   .workspace-picker select::picker(select) {
     background: var(--card); color: var(--ink); border: 1px solid var(--edge); border-radius: 8px;
     padding: 4px; margin-block-start: 4px; box-shadow: var(--shadow);

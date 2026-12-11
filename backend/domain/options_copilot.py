@@ -113,26 +113,31 @@ def _anchor_payload(ctx: dict) -> dict:
     }
 
 
-def _single_headline(symbol: str, target: float, contracts: int, max_loss: Decimal, est_profit: float, budget: Decimal, unit_risk: Decimal) -> str:
+def _single_headline(symbol: str, target: float, contracts: int, max_loss: Decimal, est_profit: float, budget: Decimal, unit_risk: Decimal, quoted: bool) -> str:
+    if not quoted:
+        return "Live bid/ask quote unavailable. Connect live option quotes or open Plan an option to set a manual limit."
     if contracts > 0:
-        return f"Max you can lose: ${max_loss:.0f}. Needs {symbol} to reach {target:.2f} to estimate ~${est_profit:.0f} profit."
-    return f"Budget ${budget:.0f} is below 1 contract (${unit_risk:.0f})."
+        return f"Max you can lose: ${max_loss:,.0f}. Needs {symbol} to reach {target:,.2f} to estimate ~${est_profit:,.0f} profit."
+    return f"Budget ${budget:,.0f} is below 1 contract (${unit_risk:,.0f})."
 
 
 def _build_single_choice(tier: Literal["balanced", "high_leverage"], label: str, strike: float, leg: MiniChainLeg, ctx: dict) -> OptionChoiceCard:
     req = ctx["request"]
-    limit_dec = round_tick(_leg_ask_price(leg) or 0.05, 0.05)
-    unit_risk = limit_dec * Decimal(100)
-    contracts = int(req.risk_budget // unit_risk)
-    max_loss = unit_risk * contracts
-    est_val = estimate_single_leg_at_target(
-        spot=ctx["spot"], target_spot=ctx["target"], strike=strike, dte_days=ctx["dte"],
-        right=leg.right, current_price=float(limit_dec), iv=leg.pro_details.iv,
-        delta=leg.pro_details.delta, gamma=leg.pro_details.gamma,
-    )
-    est_profit = max(0.0, (est_val - float(limit_dec)) * 100.0 * max(contracts, 1))
-    breakeven = strike + float(limit_dec) if leg.right == "C" else strike - float(limit_dec)
     liq_status, liq_warn = classify_liquidity(leg.bid, leg.ask, leg.volume)
+    quoted = liq_status != "unavailable"
+    limit_dec = round_tick(_leg_ask_price(leg) or 0.05, 0.05)
+    unit_risk = limit_dec * Decimal(100) if quoted else Decimal("0.00")
+    contracts = int(req.risk_budget // unit_risk) if (quoted and unit_risk > 0) else 0
+    max_loss = unit_risk * contracts
+    est_profit = 0.0
+    if quoted:
+        est_val = estimate_single_leg_at_target(
+            spot=ctx["spot"], target_spot=ctx["target"], strike=strike, dte_days=ctx["dte"],
+            right=leg.right, current_price=float(limit_dec), iv=leg.pro_details.iv,
+            delta=leg.pro_details.delta, gamma=leg.pro_details.gamma,
+        )
+        est_profit = max(0.0, (est_val - float(limit_dec)) * 100.0 * max(contracts, 1))
+    breakeven = strike + float(limit_dec) if leg.right == "C" else strike - float(limit_dec)
     draft = {
         "conid": leg.conid, "instrument": "option", "entry": str(limit_dec),
         "risk_budget": str(req.risk_budget), "horizon": "intraday" if req.timeframe == "today" else "swing",
@@ -142,7 +147,7 @@ def _build_single_choice(tier: Literal["balanced", "high_leverage"], label: str,
         tier=tier, label=label, instrument="option", pro_details=leg.pro_details, suggested_draft=draft,
         strategy_summary=f"{ctx['symbol']} {ctx['expiration']} ${strike:g} {'Call' if leg.right == 'C' else 'Put'} (single leg)",
         risk_card=PlainEnglishRiskCard(
-            headline=_single_headline(ctx["symbol"], ctx["target"], contracts, max_loss, est_profit, req.risk_budget, unit_risk),
+            headline=_single_headline(ctx["symbol"], ctx["target"], contracts, max_loss, est_profit, req.risk_budget, unit_risk, quoted),
             max_loss=str(max_loss), estimated_profit_at_target=f"{est_profit:.2f}", breakeven=f"{breakeven:.2f}",
             contracts=contracts, net_cost_per_contract=str(unit_risk), liquidity_status=liq_status, liquidity_warning=liq_warn,
         ),

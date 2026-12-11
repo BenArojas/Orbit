@@ -23,7 +23,8 @@ export function CopilotMainFields({ symbol, direction, timeframe, riskBudget, on
 }) {
   return <div className="copilot-row-main">
     <label className="copilot-field"><span>Ticker (Stock or Index)</span>
-      <input aria-label="Copilot ticker" placeholder="SPX, XSP, SPY, NVDA…" value={symbol} onChange={(e) => onSymbol(e.target.value)} /></label>
+      <input aria-label="Copilot ticker" placeholder="SPX, XSP, SPY, NVDA" value={symbol}
+        onChange={(e) => onSymbol(e.target.value.toUpperCase())} /></label>
     <Picker label="Direction" accessibleLabel="Copilot direction" value={direction} groups={DIRECTIONS} onChange={onDirection} />
     <Picker label="Timeframe" accessibleLabel="Copilot timeframe" value={timeframe} groups={TIMEFRAMES} onChange={onTimeframe} />
     <label className="copilot-field"><span>Max dollar risk ($)</span>
@@ -36,14 +37,14 @@ export function CopilotLevelFields({ triggerLevel, targetLevel, stopLevel, onTri
   onTrigger: (value: string) => void; onTarget: (value: string) => void; onStop: (value: string) => void;
 }) {
   return <div className="copilot-levels-box">
-    <span className="copilot-section-label">Key price levels (optional — leave blank to auto-detect)</span>
+    <span className="copilot-section-label">Key price levels (optional, leave blank to auto-detect)</span>
     <div className="copilot-row-levels">
       <label className="copilot-field"><span>Trigger level</span>
-        <input inputMode="decimal" placeholder="e.g. 5980" value={triggerLevel} onChange={(e) => onTrigger(e.target.value)} /></label>
+        <input inputMode="decimal" placeholder="Auto from spot" value={triggerLevel} onChange={(e) => onTrigger(e.target.value)} /></label>
       <label className="copilot-field"><span>Target level</span>
-        <input inputMode="decimal" placeholder="e.g. 5950" value={targetLevel} onChange={(e) => onTarget(e.target.value)} /></label>
+        <input inputMode="decimal" placeholder="Auto from expected move" value={targetLevel} onChange={(e) => onTarget(e.target.value)} /></label>
       <label className="copilot-field"><span>Stop alert level</span>
-        <input inputMode="decimal" placeholder="e.g. 5992" value={stopLevel} onChange={(e) => onStop(e.target.value)} /></label>
+        <input inputMode="decimal" placeholder="Optional alert price" value={stopLevel} onChange={(e) => onStop(e.target.value)} /></label>
     </div>
   </div>;
 }

@@ -89,3 +89,34 @@ def test_level_anchored_live_repricing_rejects_frozen_and_flags_stop():
         long_quote=QuoteSnapshot(bid=7.00, ask=7.20), now=now,
     )
     assert stopped["trigger_state"] == "stop_alert" and stopped["stop_alert"] is True
+
+
+def test_guided_copilot_does_not_fabricate_profit_or_size_without_live_quotes():
+    unquoted = [
+        MiniChainStrike(
+            strike=7045.0, is_atm=True,
+            call=MiniChainLeg(
+                conid=9101, right="C", bid=None, ask=None, mid=0.05, last=0.05,
+                liquidity_status="unavailable", liquidity_warning="Live bid/ask quote unavailable.",
+                pro_details=ProGreeksDetails(dte=0),
+            ),
+        ),
+        MiniChainStrike(
+            strike=7095.0, is_atm=False,
+            call=MiniChainLeg(
+                conid=9102, right="C", bid=None, ask=None, mid=0.05, last=0.05,
+                liquidity_status="unavailable", liquidity_warning="Live bid/ask quote unavailable.",
+                pro_details=ProGreeksDetails(dte=0),
+            ),
+        ),
+    ]
+    req = OptionIntentRequest(symbol="SPX", direction="up", timeframe="today", risk_budget="500")
+    choices, _ = build_copilot_choices(
+        request=req, underlying_conid=416904, symbol="SPX", spot=7046.57, expiration="20261211",
+        dte=0, strikes=unquoted, chart_levels={"atr_14": 60.0},
+    )
+    assert len(choices) == 2
+    for choice in choices:
+        assert choice.risk_card.contracts == 0
+        assert choice.risk_card.estimated_profit_at_target == "0.00"
+        assert "Live bid/ask quote unavailable" in choice.risk_card.headline

@@ -119,6 +119,8 @@ class OptionsCopilotService:
                 continue
             call_leg = _to_mini_leg(pair["call"], dte) if "call" in pair else None
             put_leg = _to_mini_leg(pair["put"], dte) if "put" in pair else None
+            if call_leg is None and put_leg is None:
+                continue
             if strike == atm_strike:
                 atm_iv = (call_leg.pro_details.iv if call_leg else None) or (put_leg.pro_details.iv if put_leg else None)
             rows.append(MiniChainStrike(strike=strike, is_atm=(strike == atm_strike), call=call_leg, put=put_leg))
