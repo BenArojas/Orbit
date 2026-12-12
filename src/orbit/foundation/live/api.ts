@@ -1,4 +1,5 @@
 import { sidecarRequest } from "@/lib/sidecarClient";
+import type { OptionPosition } from "@/types/liveOptions";
 import type { WorkingOrderCancellationStatus } from "@/types/workingOrderCancellation";
 import { planError } from "../plans/api";
 
@@ -24,7 +25,7 @@ export interface Target1ForkInfo {
   active: boolean;
   target_price: string;
   sold_quantity: string;
-  realized_pnl: string;
+  realized_pnl: string | null;
   remaining_quantity: string;
   next_target: string;
   can_move_stop_to_entry: boolean;
@@ -53,7 +54,7 @@ export interface LiveOrbitTrade {
   revision: number;
   symbol: string;
   conid: number;
-  instrument: "stock" | "option";
+  instrument: "stock" | "option" | "option_spread";
   direction?: "long" | "short";
   horizon: "intraday" | "swing";
   playbook: string | null;
@@ -86,6 +87,8 @@ export interface LiveOrbitTrade {
   can_stop_to_entry: boolean;
   can_widen: boolean;
   can_exit: boolean;
+  exit_block_reason?: string | null;
+  option_position?: OptionPosition;
   can_partial_trim?: boolean;
   can_pyramid_add?: boolean;
   can_cancel_armed: boolean;
@@ -107,6 +110,8 @@ export interface LiveHolding {
   sec_type: string;
   is_option: boolean;
   is_orbit: boolean;
+  can_exit?: boolean;
+  exit_block_reason?: string | null;
   quantity: number;
   avg_cost: string;
   market_price: string | null;
@@ -172,6 +177,7 @@ export interface LiveSnapshot {
     day_pnl: string | null;
     total_open_risk_at_stops?: string | null;
     total_open_risk_pct?: number | null;
+    open_risk_incomplete?: boolean;
     freshness: string;
   };
 }
@@ -212,7 +218,14 @@ export const liveApi = {
   cancelRemainder: (planId: string) =>
     sidecarRequest<{ plan_id: string; canceled: unknown[] }>("POST", `/engine/live/trades/${planId}/cancel-remainder`),
   flattenOrbit: () =>
-    sidecarRequest<{ scope: "orbit_only"; canceled_armed: unknown[]; exited_trades: unknown[]; untouched_holdings_count: number; untouched_working_orders_count: number }>(
+    sidecarRequest<{
+      scope: "orbit_only";
+      canceled_armed: unknown[];
+      exited_trades: unknown[];
+      skipped_exits: { plan_id: string; symbol: string; reason: string }[];
+      untouched_holdings_count: number;
+      untouched_working_orders_count: number;
+    }>(
       "POST", "/engine/live/flatten-orbit",
     ),
   closeHolding: (conid: number) =>

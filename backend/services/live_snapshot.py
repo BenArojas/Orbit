@@ -3,6 +3,7 @@ import asyncio
 from datetime import datetime
 from decimal import Decimal
 
+from domain.option_exit import exit_block
 from exceptions import IBKRError
 from models.plan_engine import PlanDraft
 from services.live_holdings_view import (
@@ -10,11 +11,13 @@ from services.live_holdings_view import (
     unmatched_position_change, working_orders_view,
 )
 from services.live_market_reads import live_price, load_spy_completed_bars, vs_spy_3m
+from services.live_options import load_exit_scope, read_option_positions
 from services.live_trade_card import (
     build_trade_card, can_lock_to_entry, event_summary, event_time,
     partial_fill_info, target1_fork_info, timeline_items, trade_pnl, worst_case_estimate,
 )
 from services.live_trade_context import build_trade_context
+from services.plan_store import PlanConflict
 from services.plan_values import ET, number
 from services.tws_account_scope import verify_trading_identity
 from services.tws_errors import TwsPlaceOrderGuardError
@@ -104,7 +107,55 @@ async def _plan_metadata(adapter, draft, connected):
     return symbol, metadata
 
 
-async def _collect_orbit_trades(engine, db, adapter, plans, connected, connected_fn, lock_reasons):
+async def _trade_view_state(engine, adapter, plan_id, ctx, option, connected, connected_fn):
+    draft = ctx["draft"]
+    if option is None:
+        symbol, metadata = await _plan_metadata(adapter, draft, connected)
+        current_px, mdt = await live_price(adapter, connected_fn, draft.conid, metadata)
+        return symbol, metadata, current_px, mdt, await engine.plan_order_status(plan_id)
+    contract = option.legs[0]
+    metadata = {"right": contract.right, "expiry": contract.expiry, "strike": contract.strike}
+    if option.state == "closed" and not option.entered:
+        order_state = await engine.plan_order_status(plan_id)
+    else:
+        order_state = {
+            "status": "partially_filled" if option.state == "open" and ctx["open_entries"] else option.state,
+            "open_orders": [
+                {"order_id": o.order_id, "order_ref": o.order_ref, "status": o.status,
+                 "side": o.side, "quantity": o.quantity, "order_type": o.order_type}
+                for o in ctx["open_orders"]
+            ],
+        }
+    return option.symbol, metadata, option.mark, option.quote_source, order_state
+
+
+def _apply_option_position(card, position, active_orbit_conids):
+    card["option_position"] = position.model_dump(mode="json")
+    card["open_risk_at_stop"] = str(position.entry_cost) if position.entry_cost is not None else None
+    if position.kind == "option_spread":
+        card["can_exit"] = False
+    if position.state == "closed":
+        realized = f"{position.realized_pnl:.2f}" if position.realized_pnl is not None else None
+        card.update(realized_pnl=realized, total_pnl=realized, unrealized_pnl=None, unrealized_r=None)
+    if position.state != "closed" and position.open_pnl is None:
+        card.update(unrealized_pnl=None, total_pnl=None, unrealized_r=None, r_multiple=None)
+    if position.state == "check_positions":
+        card.update(can_exit=False, exit_block_reason=position.attention_reason, can_cancel_armed=False)
+    if position.state in {"open", "check_positions"}:
+        for leg in position.legs:
+            if leg.quantity:
+                active_orbit_conids[leg.conid] = leg.quantity
+
+
+def _inactive_plan_events(plan, symbol, events):
+    return [{"plan_id": plan["id"], "symbol": symbol, "kind": event["kind"],
+             "time": event_time(event), "summary": event_summary(symbol, event)} for event in events]
+
+
+async def _collect_orbit_trades(engine, db, adapter, plans, connected, connected_fn, lock_reasons, option_positions=None):
+    if option_positions is None:
+        has_options = any(plan["draft"].get("instrument") in {"option", "option_spread"} for plan in plans)
+        option_positions = await read_option_positions(engine) if has_options else {}
     all_orbit_refs: set[str] = set()
     active_orbit_conids: dict[int, Decimal] = {}
     orbit_trades = []
@@ -113,31 +164,28 @@ async def _collect_orbit_trades(engine, db, adapter, plans, connected, connected
         orders = await db.engine_plan_orders(plan["id"])
         if not any(o["submitted"] for o in orders):
             continue
-        ctx = await build_trade_context(engine, db, adapter, plan["id"], connected_fn)
+        option = option_positions.get(plan["id"])
+        ctx = await build_trade_context(engine, db, adapter, plan["id"], connected_fn, option_position=option)
         all_orbit_refs |= ctx["all_refs"]
         draft: PlanDraft = ctx["draft"]
 
-        symbol, metadata = await _plan_metadata(adapter, draft, connected)
-
-        current_px, mdt = await live_price(adapter, connected_fn, draft.conid, metadata)
-        if ctx["open_qty"] > 0:
+        symbol, metadata, current_px, mdt, order_state = await _trade_view_state(
+            engine, adapter, plan["id"], ctx, option, connected, connected_fn,
+        )
+        if option is None and ctx["open_qty"] > 0:
             active_orbit_conids[draft.conid] = active_orbit_conids.get(draft.conid, Decimal(0)) + ctx["open_qty"]
 
-        order_state = await engine.plan_order_status(plan["id"])
         status = order_state["status"]
-        if status not in {"armed", "partially_filled", "open", "closed", "disconnected_at_broker"}:
+        if status not in {"armed", "partially_filled", "open", "closed", "check_positions", "disconnected_at_broker"}:
             # Include recently canceled/inactive plans in catch-up only, not active trade cards.
-            for ev in ctx["events"]:
-                catch_up_events.append({
-                    "plan_id": plan["id"], "symbol": symbol, "kind": ev["kind"],
-                    "time": event_time(ev),
-                    "summary": event_summary(symbol, ev),
-                })
+            catch_up_events.extend(_inactive_plan_events(plan, symbol, ctx["events"]))
             continue
 
         card, timeline = _trade_card_for_plan(
             plan, ctx, metadata, symbol, current_px, mdt, order_state, status, lock_reasons, connected,
         )
+        if option is not None:
+            _apply_option_position(card, option, active_orbit_conids)
         for item in timeline:
             catch_up_events.append({"plan_id": plan["id"], "symbol": symbol, **item})
         orbit_trades.append(card)
@@ -195,10 +243,16 @@ async def _collect_holdings(engine, data, connected_fn, raw_positions, active_or
 
 def _apply_total_open_risk(account_summary: dict, orbit_trades: list[dict], holdings: list[dict]) -> None:
     total_risk = sum((Decimal(str(t.get("open_risk_at_stop") or "0")) for t in orbit_trades), Decimal(0))
+    incomplete = any(
+        (t.get("option_position") or {}).get("state") in {"check_positions", "disconnected_at_broker"}
+        for t in orbit_trades
+    )
     for h in holdings:
         if h.get("is_orbit"):
             continue
-        if h.get("is_option") and h.get("at_risk_value"):
+        if h.get("is_option") and (h.get("exit_block_reason") or not h.get("at_risk_value")):
+            incomplete = True
+        elif h.get("is_option") and h.get("at_risk_value"):
             total_risk += Decimal(str(h["at_risk_value"]))
         elif h.get("protection_status") == "protected" and h.get("stop_price") and h.get("market_price"):
             quantity = Decimal(str(h.get("quantity") or 0))
@@ -207,9 +261,10 @@ def _apply_total_open_risk(account_summary: dict, orbit_trades: list[dict], hold
                 diff = -diff
             if diff > 0:
                 total_risk += diff * abs(quantity)
-    account_summary["total_open_risk_at_stops"] = f"{total_risk:.2f}"
+    account_summary["open_risk_incomplete"] = incomplete
+    account_summary["total_open_risk_at_stops"] = None if incomplete else f"{total_risk:.2f}"
     acct_val = account_summary.get("account_value")
-    if acct_val and Decimal(str(acct_val)) > 0:
+    if account_summary["total_open_risk_at_stops"] is not None and acct_val and Decimal(str(acct_val)) > 0:
         account_summary["total_open_risk_pct"] = round(float((total_risk / Decimal(str(acct_val))) * 100), 2)
 
 
@@ -256,6 +311,25 @@ def _snapshot_payload(now, connected, paper_verified, policy, ledger, lock_reaso
     }
 
 
+def _apply_exit_scope(scope, orbit_trades, holdings):
+    for trade in orbit_trades:
+        plan_id = trade["plan_id"]
+        reason = exit_block(scope, trade["conid"], plan_id)
+        if reason:
+            trade.update(can_exit=False, exit_block_reason=reason)
+        if plan_id in scope.spread_plans:
+            trade.update(
+                can_cancel_armed=plan_id in scope.unfilled_spreads and trade["status"] == "armed",
+                can_modify_stop=False, can_tighten=False, can_stop_to_entry=False, can_widen=False,
+                can_partial_trim=False, can_pyramid_add=False,
+            )
+    for holding in holdings:
+        reason = exit_block(scope, holding["conid"], None)
+        if reason:
+            holding["exit_block_reason"] = reason
+        holding["can_exit"] = bool(scope.account and not reason and holding["quantity"] > 0 and not holding["is_orbit"])
+
+
 async def build_live_snapshot(engine, db, adapter, data, connected_fn):
     now = engine.now()
     connected = connected_fn()
@@ -264,12 +338,14 @@ async def build_live_snapshot(engine, db, adapter, data, connected_fn):
     verified_account = _verified_account(adapter, connected)
     lock_reasons = _lock_reasons(adapter, connected, ledger, policy, now)
     plans = await db.engine_plans()
+    scope = await load_exit_scope(engine)
+    option_positions = await read_option_positions(engine, scope=scope)
     orbit_trades, all_orbit_refs, active_orbit_conids, catch_up_events = await _collect_orbit_trades(
-        engine, db, adapter, plans, connected, connected_fn, lock_reasons,
+        engine, db, adapter, plans, connected, connected_fn, lock_reasons, option_positions,
     )
 
     # Broker holdings & non-Orbit working orders (Scenario 16)
-    recon = adapter.get_reconciliation() if connected else None
+    recon = scope.reconciliation
     raw_positions = getattr(recon, "positions", []) if recon else []
     raw_open_orders = getattr(recon, "open_orders", []) if recon else []
     held_quantities = {p.conid: p.position for p in raw_positions
@@ -282,10 +358,13 @@ async def build_live_snapshot(engine, db, adapter, data, connected_fn):
     account_summary = await _account_summary(
         adapter, connected, bool(raw_positions), invested_total, day_pnl_total, has_day_pnl,
     )
+    if verified_account != _verified_account(adapter, connected_fn()):
+        raise PlanConflict("The broker account changed while building Live. Refresh positions.")
+    _apply_exit_scope(scope, orbit_trades, holdings)
     _apply_total_open_risk(account_summary, orbit_trades, holdings)
     catch_up_events.sort(key=lambda item: item.get("time") or "", reverse=True)
     return _snapshot_payload(
-        now, connected, verified_account is not None, policy, ledger, lock_reasons,
+        now, connected, scope.account is not None and scope.account == verified_account, policy, ledger, lock_reasons,
         orbit_trades, catch_up_events, unmatched_position_changes,
         holdings, working_orders, account_summary,
     )

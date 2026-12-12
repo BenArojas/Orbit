@@ -2,6 +2,8 @@
 import json
 from decimal import Decimal
 
+from domain.option_positions import reconcile_option
+from services.live_options import load_exit_scope
 from services.plan_values import is_entry_role, number
 
 
@@ -99,7 +101,7 @@ def _terminal_state(events, latest_sub, open_orders, all_refs):
 
 
 async def order_status(engine, plan_id, *, refresh: bool = False):
-    await engine.plan(plan_id)
+    plan = await engine.plan(plan_id)
     orders = await engine.db.engine_plan_orders(plan_id)
     events = await engine.db.engine_plan_events(plan_id)
     submitted_rows = [o for o in orders if o["submitted"]]
@@ -126,11 +128,25 @@ async def order_status(engine, plan_id, *, refresh: bool = False):
     ]
     open_entry_orders = [o for o in open_orders if o["order_ref"] in entry_refs]
     executions = [e for e in await engine.db.broker_executions() if e.get("order_ref") in all_refs]
-    bought = sum((number(e["quantity"]) for e in executions if e.get("side") == "BOT"), Decimal(0))
-    sold = sum((number(e["quantity"]) for e in executions if e.get("side") == "SLD"), Decimal(0))
     if latest_sub and latest_sub["payload"].get("status") in {"in_flight", "interrupted"}:
         await _heal_interrupted_submission(engine, plan_id, latest_sub, open_orders, executions, refresh)
-    live = _live_state(open_entry_orders, bought, sold, open_orders, all_refs)
+    live = await _read_live_state(engine, plan, open_entry_orders, open_orders, all_refs, executions)
     if live is not None:
         return live
     return _terminal_state(events, latest_sub, open_orders, all_refs)
+
+
+async def _read_live_state(engine, plan, open_entry_orders, open_orders, all_refs, executions):
+    if plan["draft"].get("instrument") in {"option", "option_spread"}:
+        scope = await load_exit_scope(engine)
+        evidence = scope.position_evidence.get(plan["id"])
+        if evidence is not None:
+            position = reconcile_option(evidence)
+            if position.state in {"check_positions", "disconnected_at_broker"}:
+                return {**_disconnected_state(all_refs), "status": position.state,
+                        "connected": engine._adapter_connected(), "open_orders": open_orders,
+                        "message": position.attention_reason}
+            return _live_state(open_entry_orders, position.entered, position.exited, open_orders, all_refs)
+    bought = sum((number(e["quantity"]) for e in executions if e.get("side") == "BOT"), Decimal(0))
+    sold = sum((number(e["quantity"]) for e in executions if e.get("side") == "SLD"), Decimal(0))
+    return _live_state(open_entry_orders, bought, sold, open_orders, all_refs)

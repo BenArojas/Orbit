@@ -22,6 +22,9 @@ export interface HoldingActionProps {
 function HoldingActionsCell({ h, connected, protectingConid, setProtectingConid, setProtectStop, closeHolding, protectionUpdates }: {
   h: LiveHolding;
 } & HoldingActionProps) {
+  if (h.exit_block_reason) return <td data-agent-hidden="" className="holding-managed-at-broker">
+    {h.exit_block_reason}
+  </td>;
   if (!(h.quantity > 0)) return <td data-agent-hidden="" className="holding-managed-at-broker">
     {h.quantity < 0 ? "Manage at IBKR" : "Unavailable"}
   </td>;
@@ -41,11 +44,11 @@ function HoldingActionsCell({ h, connected, protectingConid, setProtectingConid,
           Protect it
         </Button>
       )}
-      <RiskReducingButton
+      {h.can_exit !== false && <RiskReducingButton
         disabled={!connected || closeHolding.isPending}
         label={`Close ${h.symbol}`}
         onAction={() => { if (connected) closeHolding.mutate(h.conid); }}
-      />
+      />}
     </div>
   </td>;
 }

@@ -123,3 +123,34 @@ A valid $97 quote leaves the alternative waiting. At $96 it becomes available fo
 primary never filled. If the quote expires or the plan changes, Orbit withdraws the old result.
 A fresh $97 quote clears the condition. Submission still requires the trader's preflight and hold.
 Use **⋯ → Add alternative** to link another saved plan to the primary. Deleting the scenario keeps all linked plans.
+
+## Options trade management
+
+**22. One spread, one position**
+An Orbit plan buys one 5,980 put at $7 and sells one 5,970 put at $3. The verified multiplier is 100.
+With zero fixture fees, the net entry costs $400. Whether the broker reports the pair, its two legs,
+or both, Live shows one spread. At fresh leg marks of $7.60 and $3.10, the estimated net mark is
+$4.50 and open P&L is +$50. A missing leg prompts reconciliation and suppresses the combined value.
+
+**23. Keep both legs together**
+Try Exit now, the keyboard shortcut, Holdings Close, direct service requests and Flatten with the same
+spread. No order, cancellation or exit registration may target either leg separately. In a mixed account,
+Flatten reports the skipped spread and processes only independently verified Orbit positions. Test
+an overlapping single-leg contract, an unrelated single leg, a stock and an account switch. A verified
+unfilled combo entry can be canceled. If a fill appears during refresh, Flatten skips it instead.
+
+**24. Separate price freshness from position identity**
+A single option entered at $4 shows +$50 at a current $4.50 mark for one 100× contract before fees.
+If the option quote expires, retain the verified position, show its age and clear the estimate. Keep
+the underlying visible if it is fresh. A prior close alone cannot supply a current mark. A verified
+single-leg exit remains available subject to the existing broker checks. Disconnect and reconnect the
+mock broker. Reading the position must neither submit an order nor cancel one.
+
+**25. Compare contracts using the same stock move** (future design)
+For a fictional $100 stock, compare a move to $105 with invalidation at $98 after ten days. Two
+contracts with 52 days to expiry fit a $400 debit cap. The $337 contract models +$295 and −$141
+(2.09×). The $193 contract models +$189 and −$100 (1.89×). Show both costs and reprice the same
+levels seven days later with volatility four points lower. The rounded ratios fall to 1.12× and 0.71×.
+These illustrative values use Orbit's existing European model, 20% and 21.5% starting volatility,
+a 4.5% model rate, a $0.04 allowance on each side, a 100× multiplier and no commissions. They are
+examples for checking presentation only.

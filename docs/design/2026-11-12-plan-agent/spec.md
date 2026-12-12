@@ -623,6 +623,101 @@ Packaged desktop and connected IBKR acceptance remain open.
 | `backend/services/scenario_trees.py` | Validate identity and branch inputs in `create(req: ScenarioTreeCreate) -> dict` and `add_branch(tree_id: str, branch: ScenarioBranchCreate) -> dict`. Bind `status(tree_id: str) -> ScenarioTreeLiveStatus` to the evaluated revision and quote. Reuse HTTP routes. |
 | `backend/tests/test_scenario_trees.py` and `src/orbit/foundation/plans/ScenarioTreePanel.test.tsx` | Cover first save, append, invalid inputs, restart, delayed and stale data, revision changes, explicit confirmation and zero automatic orders. |
 
+### Options trade management
+
+**2026-12-12 · Live options.** See [position identity, value and exceptions](scenarios.md#options-trade-management).
+Live checks contract ownership again on the server before acting. The stock workflow and manual order
+controls remain in place. Orbit has no spread exit order. Manage both legs together in IBKR.
+
+**Original failure.** In an isolated broker fixture, one vertical spread produced different Live results
+depending on how its executions arrived. The ledger reported one open spread throughout.
+
+| Recorded fills | Live before the fix | Mock exit observed |
+|---|---|---|
+| Long and short legs | Closed, both holdings listed as external | Holdings Close sent only the long leg |
+| Combined fill | One open, priced from the long leg | Exit now and Flatten each sent only the long leg |
+| Combined fill plus both legs | Average debit 5.50 instead of 4.00 | Exit now sent only the long leg |
+
+The fixture used a temporary database and a mock IBKR client. No broker session was opened.
+A separate single-leg check showed a two-hour-old last price as current and used yesterday's close
+when no current price existed. These cases drive the Live regression checks.
+
+#### A. Prevent one-leg spread exits
+
+- Bind submitted combo references to the current verified account and both contract IDs. Check broker
+  positions, signed quantities, executions and open orders. A shared contract, missing leg, conflicting
+  account or ambiguous ownership blocks the affected option exit. Never infer a pair from symbols alone.
+- Recheck at the service boundary before registration, cancellation or submission. A spread must never
+  reach the generic single-contract exit, including through a plan, a holding, a shortcut or bulk flatten.
+  Direct requests return a conflict with a reason. Keep independently verified stock and single-leg exits.
+- Flatten reports submitted exits, canceled entries and skipped positions separately. Check membership
+  even for spreads that Live labels closed. Deduplicate skipped positions. Keep intentional cancellation
+  of an unfilled entry distinct from closing an open spread.
+
+The guard uses submitted references. A saved preview alone cannot reserve a contract. Unresolved
+combination orders and unassigned opposing option positions can also block Holdings Close. The broker
+snapshot may omit combination details, so verify ambiguous positions in IBKR. Tests use simulated
+orders and temporary databases. Paper Gateway and live order behavior remain unverified.
+
+| Exit guard | Responsibility and public contract |
+|---|---|
+| `backend/models/live_options.py` | `OptionExitScope` carries verified account identity and per-contract ownership. `SkippedExit` carries plan ID, symbol and reason. |
+| `backend/services/live_options.py` | `async load_exit_scope(engine: PlanEngine) -> OptionExitScope`. Read current bindings, fills and broker state. |
+| `backend/domain/option_exit.py` | `exit_block(scope: OptionExitScope, conid: int, plan_id: str \| None) -> str \| None`. Reject a spread plan or claimed leg even when Live reports it closed. |
+| `backend/services/plan_live.py` | Enforce the check inside existing `exit_trade`, `close_holding` and `flatten_orbit`. Extend the flatten result with `skipped_exits`. |
+| `backend/services/live_snapshot.py` | Set `can_exit` and an optional `exit_block_reason` for affected cards and holdings. Never authorize from a cached snapshot. |
+| `src/orbit/foundation/live/api.ts` | Extend `LiveOrbitTrade` and `LiveHolding` with the block reason. Include `option_spread` in the instrument union and skipped exits in the response. |
+| `src/orbit/foundation/live/HoldingsTable.tsx`, `OrbitTradeCard.tsx` and `useLiveActions.ts` | Show the block reason instead of a close button, suppress misleading stock controls on spreads and report partial completion accurately. Shortcuts retain the same guarded endpoints. |
+| `backend/tests/test_live_options.py` and `src/orbit/foundation/live/LiveOptions.test.tsx` | Assert zero adapter mutation for blocked paths, including stale UI requests. Verify mixed portfolios and unaffected exits. |
+
+#### B. Read open positions from the underlying outward
+
+One compact card shows the stock or index price against saved levels, contract identity, quantity,
+expiration, entry cost, estimated mark and open P&L. Show both signed legs together. Prioritize one
+reason to investigate, with quote times, Greeks and leg details available on demand. Never invent an
+underlying, holding deadline or level for an older plan. Keep levels informational.
+
+Live reconciles by account, order reference, execution ID and contract. A verified combo summary takes
+precedence over its leg records. Without a summary, both sides must match in quantity. Conflicting
+evidence or a missing broker leg means **Check positions**. Both signed legs count toward one spread.
+The supported contracts are Orbit's standard USD options with a verified multiplier of 100.
+
+The underlying can use a fresh last price. Each option requires a fresh two-sided market. The spread
+mark is the long midpoint less the short midpoint. Delayed quotes carry a label. Estimated open P&L
+equals the change from entry debit to mark times open units and multiplier, before fees. Missing or
+stale quotes leave the estimate blank. Neither the previous close nor an isolated option last qualifies.
+The order status check reads fills and positions without requesting quotes.
+
+| Position display | Responsibility and public contract |
+|---|---|
+| `backend/models/live_options.py` and `src/types/liveOptions.ts` | Keep `OptionEvidence` (plan, orders, fills, holdings, quotes) on the backend. Mirror `OptionPosition` with legs, reconciliation state, underlying, levels, expiry, quote source and time, nullable mark and P&L, and attention reason. |
+| `backend/domain/option_positions.py` | `reconcile_option(evidence: OptionEvidence) -> OptionPosition`. Count matched units once, use the verified multiplier and distinguish incomplete evidence from a closed trade. |
+| `backend/services/live_options.py` and `backend/services/plan_order_status.py` | `async read_option_positions(engine: PlanEngine) -> dict[str, OptionPosition]`. Share fill interpretation with order status without fetching quotes there. Reuse the quote pool and deduplicate reads per snapshot. |
+| `backend/services/live_snapshot.py` and `backend/services/live_trade_context.py` | Use reconciled quantities and net debit in Live. Attribute both legs once. Keep unknown risk out of numeric totals and mark incomplete coverage. |
+| `src/orbit/foundation/live/api.ts` and `OrbitTradeCard.tsx` | Add optional `option_position: OptionPosition` to the card and route options to the dedicated view. Keep existing stock controls. |
+| `src/orbit/foundation/live/components/OptionPositionCard.tsx` and `src/orbit/foundation/live/live.css` | `OptionPositionCard({ trade }: { trade: LiveOrbitTrade }): React.ReactElement`. Reuse theme tokens, reduced motion and existing authorized actions. |
+| `backend/tests/test_live_options.py` and `src/orbit/foundation/live/LiveOptions.test.tsx` | Cover combined, separate, duplicate and incomplete fills, quote expiry, account switches, read-only reconnect and units. |
+
+#### Contract comparison direction
+
+Follow-up design only. The current Copilot selects one expiry, can fall back outside its target window,
+and generally estimates the move with 65% of the original time remaining. Replace that assumption with
+an explicit time for the expected move. Start with the underlying trigger, target and invalidation, then choose a review
+time and an independent expiration range. Support editable examples such as current-week moves with
+0–1 days left, 45–60 days to expiry with a hold of days to 2–3 weeks, or longer-dated LEAPS. Allow
+custom timing. Use intraday timestamps for same-day trades. Never silently substitute an expiration
+outside the selected range. A preset changes the search inputs and has no influence on ranking.
+
+Compare several eligible expirations and strikes within IBKR request limits. Disclose which contracts
+were checked. Filter by full debit budget, contract identity and usable two-sided quotes. For the same underlying move and
+review time, show estimated signed P&L at both levels and cost per unit. Rank positive target gains
+by gain divided by the magnitude of the modeled invalidation loss. Suppress ranking for missing levels,
+unsupported pricing, negligible or nonnegative modeled losses, stale inputs or an expired horizon.
+Keep full debit exposure visible. The ratio describes two scenarios and cannot establish win probability.
+Show sensitivity to a later move and a change in [implied volatility](https://www.optionseducation.org/optionsoverview/options-pricing).
+Expose timing, liquidity, fees and pricing assumptions. Flag changes in ranking under stress. Allow
+**No reliable comparison**. Reprice at the underlying trigger before any execution decision.
+
 ## 8. Known risks and non-goals
 
 - `@ui-sdk/react` is beta; wrap it behind small adapters and pin the tested version.

@@ -11,19 +11,21 @@ import { PartialTrimControls } from "./PartialTrimControls";
 import { StopPresetsBar } from "./StopPresetsBar";
 import { useStopMutations } from "./useStopMutations";
 import { useExitMutations } from "./useExitMutations";
+import { OptionPositionCard } from "./components/OptionPositionCard";
 
 function TradeCardHeader({ trade, isOption }: { trade: LiveOrbitTrade; isOption: boolean }) {
+  const isSpread = trade.instrument === "option_spread";
   return <div className="live-header">
     <div>
       <div className="live-header-actions">
         <span className="foundation-badge">{trade.status}</span>
         <span className="foundation-badge">{trade.horizon === "intraday" ? "Intraday" : "Swing"}</span>
-        {isOption && <span className="live-opt-badge">Option</span>}
-        {trade.time_exit && <span className="foundation-badge live-mono">Auto-exit {trade.time_exit}</span>}
+        {isOption && <span className="live-opt-badge">{isSpread ? "Option spread" : "Option"}</span>}
+        {!isSpread && trade.time_exit && <span className="foundation-badge live-mono">Auto-exit {trade.time_exit}</span>}
         <CatalystBadge conid={trade.conid} symbol={trade.symbol} compact />
       </div>
       <h2 style={{ marginTop: 8, marginBottom: 4 }}>
-        {trade.symbol}{isOption ? ` · ${trade.right ?? ""} ${trade.strike ?? ""} · exp ${trade.expiry ?? "—"}` : ""} · rev {trade.revision}
+        {trade.symbol}{isOption && !isSpread ? ` · ${trade.right ?? ""} ${trade.strike ?? ""} · exp ${trade.expiry ?? "—"}` : ""} · rev {trade.revision}
       </h2>
     </div>
   </div>;
@@ -93,9 +95,11 @@ function TradeActionBar({ trade, isOption, widenOpen, setWiden, tighten, lockSto
   cancelArmed: { isPending: boolean; mutate: () => void };
   exitTrade: { isPending: boolean; mutate: () => void };
 }) {
+  const isSpread = trade.instrument === "option_spread";
+  const exitBlockReason = trade.exit_block_reason ?? (isSpread ? "Close both spread legs together at IBKR." : null);
   return <div className="live-actions">
-    {trade.can_tighten && <RiskReducingButton disabled={tighten.isPending} label="Tighten stop" onAction={() => tighten.mutate(undefined)} />}
-    {trade.can_stop_to_entry && <RiskReducingButton disabled={lockStop.isPending} label="Stop to entry" onAction={() => lockStop.mutate()} />}
+    {!isSpread && trade.can_tighten && <RiskReducingButton disabled={tighten.isPending} label="Tighten stop" onAction={() => tighten.mutate(undefined)} />}
+    {!isSpread && trade.can_stop_to_entry && <RiskReducingButton disabled={lockStop.isPending} label="Stop to entry" onAction={() => lockStop.mutate()} />}
     {!isOption && trade.can_modify_stop && (
       <Button disabled={!trade.can_widen} onClick={() => setWiden(!widenOpen)}>Widen stop… <kbd>W</kbd></Button>
     )}
@@ -103,7 +107,7 @@ function TradeActionBar({ trade, isOption, widenOpen, setWiden, tighten, lockSto
       <RiskReducingButton disabled={cancelArmed.isPending} label="Cancel armed order" onAction={() => cancelArmed.mutate()} />
     )}
     <span className="live-spacer" />
-    {trade.can_exit && (
+    {exitBlockReason ? <p>{exitBlockReason}</p> : trade.can_exit && (
       <RiskReducingButton disabled={exitTrade.isPending} label="Exit now" onAction={() => exitTrade.mutate()} />
     )}
   </div>;
@@ -125,31 +129,40 @@ function TradeTimeline({ events }: { events: LiveEvent[] }) {
   </section>;
 }
 
-export function OrbitTradeCard({ trade, widenOpen, widenPrefill, setWiden }: {
+interface OrbitTradeCardProps {
   trade: LiveOrbitTrade;
   widenOpen: boolean;
   widenPrefill?: string;
   setWiden: (open: boolean, prefill?: string) => void;
-}) {
+}
+
+export function OrbitTradeCard(props: OrbitTradeCardProps) {
+  return props.trade.option_position
+    ? <OptionPositionCard trade={props.trade} />
+    : <StandardTradeCard {...props} />;
+}
+
+function StandardTradeCard({ trade, widenOpen, widenPrefill, setWiden }: OrbitTradeCardProps) {
   const { tighten, lockStop } = useStopMutations(trade.plan_id);
   const { exitTrade, cancelRemainder, cancelArmed } = useExitMutations(trade);
-  const isOption = trade.instrument === "option";
+  const isSpread = trade.instrument === "option_spread";
+  const isOption = trade.instrument !== "stock";
 
   return <article className="foundation-card" aria-label={`Live trade ${trade.symbol}`} data-agent-hidden="">
     <TradeCardHeader trade={trade} isOption={isOption} />
-    {trade.protection_warning && <p role="alert">{trade.protection_warning}</p>}
-    <PartialFillNotice trade={trade} pending={cancelRemainder.isPending} onCancelRemainder={() => cancelRemainder.mutate()} />
+    {!isSpread && trade.protection_warning && <p role="alert">{trade.protection_warning}</p>}
+    {!isSpread && <PartialFillNotice trade={trade} pending={cancelRemainder.isPending} onCancelRemainder={() => cancelRemainder.mutate()} />}
     <div className="live-trade-grid">
       <div>
         <TradePnlSummary trade={trade} isOption={isOption} />
-        <StopRail trade={trade} onTighten={(stop) => tighten.mutate(stop)} onOpenWiden={(prefill) => setWiden(true, prefill)} />
-        <StopPresetsBar trade={trade} onTighten={(stop) => tighten.mutate(stop)} tightenPending={tighten.isPending} />
+        {!isSpread && <StopRail trade={trade} onTighten={(stop) => tighten.mutate(stop)} onOpenWiden={(prefill) => setWiden(true, prefill)} />}
+        {!isSpread && <StopPresetsBar trade={trade} onTighten={(stop) => tighten.mutate(stop)} tightenPending={tighten.isPending} />}
         <TradeActionBar trade={trade} isOption={isOption} widenOpen={widenOpen} setWiden={setWiden}
           tighten={tighten} lockStop={lockStop} cancelArmed={cancelArmed} exitTrade={exitTrade} />
-        <PartialTrimControls trade={trade} />
-        <PyramidAddControl trade={trade} />
-        {!trade.can_modify_stop && trade.stop_modify_reason && <p>{trade.stop_modify_reason}</p>}
-        {widenOpen && trade.can_modify_stop && (
+        {!isSpread && <PartialTrimControls trade={trade} />}
+        {!isSpread && <PyramidAddControl trade={trade} />}
+        {!isSpread && !trade.can_modify_stop && trade.stop_modify_reason && <p>{trade.stop_modify_reason}</p>}
+        {!isSpread && widenOpen && trade.can_modify_stop && (
           <WidenInline trade={trade} initialStop={widenPrefill} close={() => setWiden(false)} />
         )}
         {tighten.error && <p role="alert">{liveError(tighten.error)}</p>}
@@ -158,7 +171,7 @@ export function OrbitTradeCard({ trade, widenOpen, widenPrefill, setWiden }: {
         {cancelRemainder.error && <p role="alert">{liveError(cancelRemainder.error)}</p>}
         {cancelArmed.error && <p role="alert">{liveError(cancelArmed.error)}</p>}
 
-        <TargetFork trade={trade} />
+        {!isSpread && <TargetFork trade={trade} />}
       </div>
 
       <TradeTimeline events={trade.events} />

@@ -2,6 +2,7 @@
 import json
 from decimal import Decimal
 
+from models.live_options import OptionPosition
 from models.plan_engine import PlanDraft
 from services.live_order_roles import is_stop_role, is_target_role
 from services.plan_store import PlanConflict
@@ -89,7 +90,29 @@ async def _plan_executions(db, all_refs):
     return executions
 
 
-async def build_trade_context(engine, db, adapter, plan_id, connected_fn):
+def _fill_context(draft, executions, leg_by_ref, option_position):
+    multiplier = Decimal(100) if draft.instrument in {"option", "option_spread"} else Decimal(1)
+    fills = _summarize_fills(executions, leg_by_ref, multiplier, direction=draft.direction)
+    bought, sold = fills["bought"], fills["sold"]
+    avg_entry = fills["buy_cost"] / bought if bought > 0 else None
+    open_qty = max(Decimal(0), bought - sold)
+    gross = Decimal(0)
+    if avg_entry is not None and sold > 0:
+        gross = fills["realized_cash"] - avg_entry * sold * multiplier
+        if draft.direction == "short":
+            gross = -gross
+    realized_pnl = gross - fills["fees"]
+    if option_position is not None:
+        bought, sold = option_position.entered, option_position.exited
+        avg_entry, open_qty = option_position.entry_debit, option_position.quantity or Decimal(0)
+        realized_pnl = option_position.realized_pnl or Decimal(0)
+    return {
+        "multiplier": multiplier, "bought": bought, "sold": sold, "open_qty": open_qty, "avg_entry": avg_entry,
+        "realized_pnl": realized_pnl, "t1_sold": fills["t1_sold"], "t1_price": fills["t1_price"], "t1_at": fills["t1_at"],
+    }
+
+
+async def build_trade_context(engine, db, adapter, plan_id, connected_fn, *, option_position: OptionPosition | None = None):
     plan = await engine.plan(plan_id)
     draft = PlanDraft.model_validate(plan["draft"])
     orders = await db.engine_plan_orders(plan_id)
@@ -100,22 +123,8 @@ async def build_trade_context(engine, db, adapter, plan_id, connected_fn):
     all_refs = {leg["order_ref"] for leg in submitted_legs}
     leg_by_ref = {leg["order_ref"]: leg for leg in submitted_legs}
     executions = await _plan_executions(db, all_refs)
-    multiplier = Decimal(100) if draft.instrument == "option" else Decimal(1)
-
-    fills = _summarize_fills(executions, leg_by_ref, multiplier, direction=draft.direction)
-    bought, sold = fills["bought"], fills["sold"]
-    avg_entry = (fills["buy_cost"] / bought) if bought > 0 else None
-    open_qty = max(Decimal(0), bought - sold)
+    fill_context = _fill_context(draft, executions, leg_by_ref, option_position)
     planned_qty = sum((Decimal(leg["quantity"]) for leg in submitted_legs if is_entry_role(leg["role"])), Decimal(0))
-    if avg_entry is not None and sold > 0:
-        gross = (
-            (avg_entry * sold * multiplier) - fills["realized_cash"]
-            if draft.direction == "short"
-            else fills["realized_cash"] - (avg_entry * sold * multiplier)
-        )
-        realized_pnl = gross - fills["fees"]
-    else:
-        realized_pnl = -fills["fees"]
 
     connected = connected_fn()
     recon = adapter.get_reconciliation() if connected else None
@@ -125,15 +134,14 @@ async def build_trade_context(engine, db, adapter, plan_id, connected_fn):
     ]
     open_entries, open_stops, open_targets = _open_legs_by_role(open_orders, leg_by_ref)
     current_stop = _resolve_current_stop(open_stops, events, draft)
-    stop_modify_reason = _stop_modify_reason(draft, connected, open_qty, open_stops)
+    stop_modify_reason = _stop_modify_reason(draft, connected, fill_context["open_qty"], open_stops)
 
     return {
         "plan": plan, "draft": draft, "submitted_legs": submitted_legs, "leg_by_ref": leg_by_ref,
-        "all_refs": all_refs, "events": events, "executions": executions, "multiplier": multiplier,
-        "bought": bought, "sold": sold, "open_qty": open_qty, "planned_qty": planned_qty,
-        "avg_entry": avg_entry, "realized_pnl": realized_pnl, "current_stop": current_stop,
+        "all_refs": all_refs, "events": events, "executions": executions, **fill_context,
+        "planned_qty": planned_qty, "current_stop": current_stop,
         "open_orders": open_orders, "open_entries": open_entries, "open_stops": open_stops,
-        "open_targets": open_targets, "t1_sold": fills["t1_sold"], "t1_price": fills["t1_price"], "t1_at": fills["t1_at"],
+        "open_targets": open_targets,
         "connected": connected, "can_modify_stop": stop_modify_reason is None,
         "stop_modify_reason": stop_modify_reason,
     }

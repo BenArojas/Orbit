@@ -9,8 +9,13 @@ export function useLiveActions() {
   const flattenOrbit = useMutation({
     mutationFn: liveApi.flattenOrbit,
     onSuccess: async (res) => {
+      const skipped = res.skipped_exits ?? [];
+      const counts = `${res.exited_trades.length} exits submitted, ${res.canceled_armed.length} armed entries canceled`;
       toast.info(
-        `Flattened Orbit trades (${res.exited_trades.length} exited, ${res.canceled_armed.length} armed canceled). ${res.untouched_holdings_count} other holding(s) untouched.`,
+        skipped.length
+          ? `Orbit flatten incomplete. ${counts}. ${skipped.length} skipped.`
+          : `Orbit flatten requested. ${counts}. ${res.untouched_holdings_count} other holding(s) untouched.`,
+        skipped.length ? { description: skipped.map(({ symbol, reason }) => `${symbol} — ${reason}`).join(" ") } : undefined,
       );
       await client.invalidateQueries({ queryKey: LIVE_KEY });
     },

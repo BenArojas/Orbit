@@ -8,6 +8,10 @@ In **Plans → New scenario**, choose a primary plan, a matching alternative and
 
 Use **Watch live** for updates or **⋯ → Refresh** for a snapshot. Watching never places orders or cancels another plan. See the [scenario walkthrough](docs/design/2026-11-12-plan-agent/scenarios.md#scenario-planning).
 
+In **Live**, option cards show the underlying against saved levels, the signed legs, expiry, entry cost and estimated open P&L before fees. **Details** shows quote times and available Greeks. Missing or stale quotes leave estimates blank. Saved levels never trigger an automatic exit.
+
+**Manage spreads in IBKR.** Orbit blocks individual exits for identified spread legs. **Flatten** skips open spreads and reports them separately from submitted exits and canceled entries. Check both legs in IBKR whenever Orbit cannot verify ownership. See [options trade management](docs/design/2026-11-12-plan-agent/spec.md#options-trade-management).
+
 ## Documentation map
 
 If you're looking for something specific, this is where it lives.

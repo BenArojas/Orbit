@@ -6,8 +6,12 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import uuid4
 
+from domain.option_exit import exit_block
+from domain.option_positions import reconcile_option
 from exceptions import IBKRConnectionError
+from models.live_options import OptionExitScope, SkippedExit
 from services.live_market_reads import live_price, tick_for, vs_spy_3m
+from services.live_options import load_exit_scope
 from services.live_order_roles import qtick
 from services.live_snapshot import build_live_snapshot
 from services.live_trade_context import build_trade_context
@@ -41,6 +45,29 @@ def _widen_blocks(adapter, new_loss, policy, ledger, now):
     if ledger["incomplete"]:
         blocks.append("unresolved_executions_or_commissions")
     return blocks
+
+
+def _check_exit_account(adapter, account: str | None) -> None:
+    if account is None or verify_trading_identity(adapter) != account:
+        raise PlanConflict("The verified broker account changed while checking the exit.")
+
+
+def _check_scope_account(adapter, scope: OptionExitScope, account: str) -> None:
+    if scope.account != account:
+        raise PlanConflict("The verified broker account changed while checking the exit.")
+    _check_exit_account(adapter, account)
+
+
+def _check_trade_option(scope, draft, plan_id, open_qty, metadata):
+    if draft.instrument != "option":
+        return
+    evidence = scope.position_evidence.get(plan_id)
+    if evidence is None or scope.option_quantities.get(plan_id) != open_qty:
+        raise PlanConflict("The option's registered fills changed while checking its exit.")
+    evidence.contracts[draft.conid] = metadata
+    position = reconcile_option(evidence)
+    if position.state != "open":
+        raise PlanConflict(position.attention_reason or "The option position could not be verified.")
 
 
 class LiveTradeService:
@@ -193,12 +220,27 @@ class LiveTradeService:
             return {**preview, "reason": reason, "modified": modified}
 
     async def exit_trade(self, plan_id: str) -> dict:
+        return await self._exit_trade(plan_id)
+
+    async def _exit_trade(self, plan_id: str, *, account: str | None = None) -> dict:
         async with _plan_lock(plan_id):
-            ctx = await self._trade_context(plan_id)
-            if not ctx["connected"]:
+            if not self._connected():
                 raise IBKRConnectionError("Gateway is disconnected. Orbit cannot submit an exit until it reconnects.")
+            account = account or verify_trading_identity(self.adapter)
+            ctx = await self._trade_context(plan_id)
+            draft = ctx["draft"]
+            metadata = (
+                await self.adapter.contract_metadata(draft.conid)
+                if draft.instrument != "option_spread" and ctx["open_qty"] > 0 else None
+            )
+            scope = await load_exit_scope(self.engine)
+            _check_scope_account(self.adapter, scope, account)
+            blocked = exit_block(scope, draft.conid, plan_id)
+            if blocked or (metadata and metadata.get("secType") == "BAG"):
+                raise PlanConflict(blocked or "Close both spread legs together at IBKR.")
             if ctx["open_qty"] <= 0:
                 raise PlanConflict("No open position to exit for this plan")
+            _check_trade_option(scope, draft, plan_id, ctx["open_qty"], metadata)
             # Prevent duplicate market exits from double-clicks or concurrent retries before fill arrives.
             if any(
                 e["kind"] == "trade_exited" and e["payload"].get("open_qty_at_exit") == str(ctx["open_qty"])
@@ -206,28 +248,33 @@ class LiveTradeService:
                 for e in ctx["events"]
             ):
                 raise PlanConflict("A market exit for this open quantity was already submitted; wait for broker reconciliation")
-            metadata = await self.adapter.contract_metadata(ctx["draft"].conid)
-            cancel_ids = [o.order_id for o in ctx["open_orders"]]
-            prior_exits = sum(1 for ref in ctx["all_refs"] if ":exit" in ref)
-            suffix = "exit" if prior_exits == 0 else f"exit{prior_exits + 1}"
-            order_ref = f"ORBIT:P2:{plan_id}:{ctx['plan']['revision']}:{suffix}"
-            await self.db.register_engine_exit_order(plan_id, ctx["plan"]["revision"], {
-                "order_ref": order_ref, "role": "exit", "conid": ctx["draft"].conid,
-                "action": "SELL", "quantity": int(ctx["open_qty"]), "order_type": "MKT",
-            })
-            result = await self.adapter.exit_engine_position(
-                conid=ctx["draft"].conid,
-                metadata=metadata,
-                quantity=float(ctx["open_qty"]),
-                order_ref=order_ref,
-                cancel_order_ids=cancel_ids,
-            )
-            await self.db.record_engine_event(
-                f"exit:{plan_id}:{uuid4().hex}", plan_id, "trade_exited",
-                {"quantity": str(ctx["open_qty"]), "open_qty_at_exit": str(ctx["open_qty"]),
-                 "sold_at_exit": str(ctx["sold"]), "result": result, "at": self.engine.now().isoformat()},
-            )
-            return {"plan_id": plan_id, "quantity": str(ctx["open_qty"]), "result": result}
+            return await self._submit_exit(ctx, metadata, scope)
+
+    async def _submit_exit(self, ctx, metadata, scope: OptionExitScope) -> dict:
+        plan_id = ctx["plan"]["id"]
+        _check_exit_account(self.adapter, scope.account)
+        cancel_ids = scope.plan_working_orders.get(plan_id, [])
+        prior_exits = sum(1 for ref in ctx["all_refs"] if ":exit" in ref)
+        suffix = "exit" if prior_exits == 0 else f"exit{prior_exits + 1}"
+        order_ref = f"ORBIT:P2:{plan_id}:{ctx['plan']['revision']}:{suffix}"
+        await self.db.register_engine_exit_order(plan_id, ctx["plan"]["revision"], {
+            "order_ref": order_ref, "role": "exit", "conid": ctx["draft"].conid,
+            "action": "SELL", "quantity": int(ctx["open_qty"]), "order_type": "MKT",
+        })
+        _check_exit_account(self.adapter, scope.account)
+        result = await self.adapter.exit_engine_position(
+            conid=ctx["draft"].conid,
+            metadata=metadata,
+            quantity=float(ctx["open_qty"]),
+            order_ref=order_ref,
+            cancel_order_ids=cancel_ids,
+        )
+        await self.db.record_engine_event(
+            f"exit:{plan_id}:{uuid4().hex}", plan_id, "trade_exited",
+            {"quantity": str(ctx["open_qty"]), "open_qty_at_exit": str(ctx["open_qty"]),
+             "sold_at_exit": str(ctx["sold"]), "result": result, "at": self.engine.now().isoformat()},
+        )
+        return {"plan_id": plan_id, "quantity": str(ctx["open_qty"]), "result": result}
 
     async def cancel_remainder(self, plan_id: str) -> dict:
         async with _plan_lock(plan_id):
@@ -285,41 +332,83 @@ class LiveTradeService:
         """D45: Close Orbit-managed trades and cancel Orbit-armed entries ONLY. Never touch other holdings."""
         if not self._connected():
             raise IBKRConnectionError("Gateway is disconnected. Orbit cannot flatten resting broker orders until reconnect.")
-        verify_trading_identity(self.adapter)
+        account = verify_trading_identity(self.adapter)
         snapshot = await self.live_snapshot()
+        scope = await load_exit_scope(self.engine)
+        _check_scope_account(self.adapter, scope, account)
         canceled_armed = []
         exited_trades = []
+        skipped: dict[str, SkippedExit] = dict(scope.occupied_spreads)
         for trade in snapshot["orbit_trades"]:
             pid = trade["plan_id"]
-            if trade["can_cancel_armed"]:
-                canceled_armed.append(await self.engine.cancel_armed_entry(pid, reason="flatten_orbit"))
-            elif trade["can_exit"]:
-                exited_trades.append(await self.exit_trade(pid))
+            try:
+                if pid in scope.unfilled_spreads:
+                    canceled_armed.append(await self._cancel_unfilled_spread(pid, account))
+                elif pid in scope.spread_plans:
+                    continue
+                elif trade["can_cancel_armed"]:
+                    _check_exit_account(self.adapter, account)
+                    blocked = exit_block(scope, trade["conid"], pid)
+                    if blocked:
+                        raise PlanConflict(blocked)
+                    canceled_armed.append(await self.engine.cancel_armed_entry(pid, reason="flatten_orbit"))
+                elif trade["can_exit"] or trade["status"] == "check_positions" or number(trade["open_quantity"]) > 0:
+                    exited_trades.append(await self._exit_trade(pid, account=account))
+            except PlanConflict as exc:
+                skipped[pid] = {"plan_id": pid, "symbol": trade["symbol"], "reason": str(exc)}
         other_holdings = [h for h in snapshot["holdings"] if not h["is_orbit"]]
         return {
             "scope": "orbit_only",
             "canceled_armed": canceled_armed,
             "exited_trades": exited_trades,
+            "skipped_exits": list(skipped.values()),
             "untouched_holdings_count": len(other_holdings),
             "untouched_working_orders_count": len(snapshot["working_orders"]),
         }
 
+    async def _cancel_unfilled_spread(self, plan_id: str, account: str) -> dict:
+        async with _plan_lock(plan_id):
+            refresh = getattr(self.adapter, "refresh_open_orders", None)
+            if callable(refresh):
+                await refresh()
+            scope = await load_exit_scope(self.engine)
+            _check_scope_account(self.adapter, scope, account)
+            orders = scope.unfilled_spreads.get(plan_id)
+            if not orders:
+                reason = scope.occupied_spreads.get(plan_id, {}).get("reason")
+                raise PlanConflict(reason or "The spread is no longer a verified unfilled entry.")
+            canceled = [self.adapter.cancel_engine_order(oid, expected_order_ref=ref) for oid, ref in orders]
+            await self.db.record_engine_event(
+                f"entry_canceled:{plan_id}:{uuid4().hex}", plan_id, "entry_canceled",
+                {"reason": "flatten_orbit", "guardrail_reasons": [],
+                 "canceled": canceled, "at": self.engine.now().isoformat()},
+            )
+            return {"plan_id": plan_id, "canceled": canceled, "order_state": await self.engine.plan_order_status(plan_id)}
+
     async def close_holding(self, conid: int) -> dict:
         if not self._connected():
             raise IBKRConnectionError("Gateway is disconnected. Reconnect before closing a holding.")
-        verify_trading_identity(self.adapter)
+        account = verify_trading_identity(self.adapter)
         snapshot = await self.live_snapshot()
         holding = next((h for h in snapshot["holdings"] if h["conid"] == conid), None)
-        if holding is None:
+        metadata = await self.adapter.contract_metadata(conid) if holding is not None else None
+        scope = await load_exit_scope(self.engine)
+        _check_scope_account(self.adapter, scope, account)
+        if metadata and metadata.get("secType") in {"OPT", "FOP", "BAG"}:
+            scope.option_contracts.add(conid)
+        blocked = exit_block(scope, conid, None)
+        if blocked or (metadata and metadata.get("secType") == "BAG"):
+            raise PlanConflict(blocked or "Close both spread legs together at IBKR.")
+        quantity = scope.signed_positions.get(conid)
+        if holding is None or quantity is None:
             raise KeyError("Holding not found")
         if holding["is_orbit"]:
             raise PlanConflict("This position belongs to an Orbit trade; use Orbit exit instead")
-        if holding["quantity"] < 0:
+        if quantity < 0:
             raise PlanConflict("Manage short holdings at IBKR")
-        metadata = await self.adapter.contract_metadata(conid)
-        cancel_ids = [o["order_id"] for o in snapshot["working_orders"] if o["conid"] == conid]
+        cancel_ids = scope.external_working_orders.get(conid, [])
         result = await self.adapter.exit_engine_position(
-            conid=conid, metadata=metadata, quantity=abs(holding["quantity"]),
+            conid=conid, metadata=metadata, quantity=float(quantity),
             order_ref=f"ORBIT:HOLD:{conid}:close", cancel_order_ids=cancel_ids,
         )
         return {"conid": conid, "symbol": holding["symbol"], "result": result}
