@@ -1,6 +1,7 @@
 """Pydantic contracts for Scenario Trees (Primary Plan + Ready Sub-Plans)."""
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -65,6 +66,7 @@ class ScenarioTreeRecord(BaseModel):
 
 class ScenarioNodeLiveState(BaseModel):
     node_id: str
+    plan_revision: int
     parent_node_id: str | None = None
     plan_id: str
     label: str
@@ -81,5 +83,7 @@ class ScenarioTreeLiveStatus(BaseModel):
     underlying_symbol: str
     underlying_price: float | None = None
     checked_at: str
+    market_data_type: str
+    valid_until: datetime | None
     order_submission: Literal[False] = False
     nodes: list[ScenarioNodeLiveState] = Field(default_factory=list)

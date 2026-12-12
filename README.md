@@ -1,8 +1,12 @@
 # Orbit
 
-Orbit is a local-first desktop workspace for market research, paper trade planning and management, and reviewing the durable trade log. It uses one Tauri app, one Python sidecar, and SQLite. Connect an already-running IB Gateway or TWS paper session from Settings. Client Portal is not used.
+Orbit is a local-first trading workspace. Start with leading sectors and playbook matches in **Ideas**, prepare trades in **Plans**, manage positions in **Live**, and inspect outcomes in **Review**. Orbit uses one Tauri app, one Python sidecar and SQLite.
 
-Orbit does not trade autonomously. The optional agent sends only approved context to the configured provider. Review works offline and does not import older trades.
+Connect an existing IB Gateway or TWS paper or live session in **Settings**. Orders require human authorization. The optional Agent sends only approved context to the configured provider. Review shows local records for the verified account and does not import older trades.
+
+In **Plans → New scenario**, choose a primary plan, a matching alternative and a price condition. Edit the suggested names and levels, then save. **Add path** lets you prepare up to six alternatives in one scenario. Each keeps its own budget.
+
+Use **Watch live** for updates or **⋯ → Refresh** for a snapshot. Watching never places orders or cancels another plan. See the [scenario walkthrough](docs/design/2026-11-12-plan-agent/scenarios.md#scenario-planning).
 
 ## Documentation map
 
@@ -12,7 +16,8 @@ If you're looking for something specific, this is where it lives.
 
 | File | What it covers |
 |------|----------------|
-| [`PROJECT_PLAN.md`](PROJECT_PLAN.md) | Phase-by-phase task tracker, locked decisions, owner assignments, "what shipped where". The canonical source of truth for "what's done and what's next." |
+| [Orbit build spec](docs/design/2026-11-12-plan-agent/spec.md) | Current workflow, implementation evidence and proposals marked for review. |
+| [`PROJECT_PLAN.md`](PROJECT_PLAN.md) | Earlier module milestones and follow-ups. |
 
 ### Setup & how-to
 
@@ -60,7 +65,7 @@ phase gates are in [`docs/design/2026-11-12-plan-agent/spec.md`](docs/design/202
 
 ```text
 Tauri / React → authenticated Python sidecar (127.0.0.1:8000)
-                         ├─ TWS API → IB Gateway / TWS paper
+                         ├─ TWS API → IB Gateway / TWS (paper or live)
                          └─ SQLite
 ```
 
@@ -80,9 +85,9 @@ directly.
 
 ### IB Gateway / TWS setup
 
-Log into **IB Gateway paper** with API port **4002**, or **TWS paper** with API
+For paper trading, log into **IB Gateway paper** with API port **4002**, or **TWS paper** with API
 port **7497**. Enable socket API access in the broker application's API settings.
-In Orbit, open the **IBKR status menu**, select the matching paper port, and
+In Orbit, open **Settings**, select the matching paper connection, and
 click **Connect**. Orbit owns client ID 1; close competing Orbit instances.
 
 Client Portal setup is no longer part of the app. Its old instructions are
@@ -197,7 +202,7 @@ All data (watchlists, triggers, settings, IBKR gateway) lives in
 ## Local-first, with an optional cloud agent
 
 Trading logic, guardrails, drafts, and records run locally. Orbit connects to
-TWS or IB Gateway for broker data and human-confirmed paper orders. You do not
+TWS or IB Gateway for broker data and human-confirmed paper or live orders. You do not
 need an AI account or subscription to use these workflows.
 
 Choose OpenAI, OpenRouter, or Vercel AI Gateway in **Settings → Agent and privacy**,

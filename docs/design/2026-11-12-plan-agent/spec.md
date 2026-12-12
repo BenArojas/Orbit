@@ -573,6 +573,56 @@ Ran on IB Gateway Paper (port `4002`, single `DU` account, isolated temporary SQ
 - Strict backend identity gate enforces single-account port+prefix parity (`4002`/`7497` + `DU…` for paper; `4001`/`7496` + `U…` for live), rejects all mismatched/multi-account/disconnected states, isolates plans by `account_hash` so paper plans cannot submit to live accounts, and applies full D14/D15 risk guards.
 - Updated `docs/architecture/modules.md` Trading Safety to the implemented D14/D15 backend policy (D20) and added `backend/tests/test_phase10_live_gate.py`. All Phase 10 automated checks use fake brokers and temp SQLite DBs (zero real live orders placed). Human-operated Phase 9 submit-latency samples (`ORBIT_PHASE9_MANUAL=1`) remain optional on a clean paper day.
 
+### Scenario planning
+
+**2026-12-12 · Plans builder implemented.** [Scenario 21](scenarios.md#scenario-planning) starts with two
+saved plans for a ticker selected through sector leadership and playbook evidence. The builder uses
+the existing create and append APIs, plan revisions and local storage.
+
+- **Entry.** Show **New scenario** in Plans even with zero trees. Explain how to save a compatible
+  alternative when there are too few plans. Show the primary and one editable alternative together.
+  Switch paths in place. Keep actively watched scenarios visible when selecting another saved scenario.
+- **Defaults.** Suggest the symbol and primary label as the name. Preselect a sole compatible alternative.
+  A stock breakout uses its trigger, otherwise use the limit. Reverse the comparison for shorts.
+  Use an option's underlying trigger when available. Leave the price blank for an unanchored spread.
+  Editing a condition never changes the saved plan.
+- **Composition.** Select one saved primary and one to six distinct alternatives. Resolve the underlying
+  from the stock contract, option anchor or spread. Explain missing identity and reject mismatches.
+  Preview labels, revisions, conditions and per-plan risk. Save the tree in one request. **Add alternative**
+  on an existing tree attaches one plan to the root. A failed save keeps the inputs.
+- **Meaning.** Choose **At or above** or **At or below** for the underlying price. Conditions apply
+  independently of fills. A stock primary is a reference plan. Existing parent-target logic uses option
+  anchors and cannot infer a stock fill. Keep existing trees readable. Do not imply mutual exclusion,
+  automatic cancellation or a shared loss cap.
+- **Monitoring.** Distinguish saved, watching and unavailable states. Show delayed data explicitly.
+  Suppress readiness for an unknown, stale, frozen or untimestamped quote, a changed plan revision,
+  or an obsolete response. Revisions follow the saved plan. A change requires a fresh status check.
+  Keep preflight, the human hold, broker checks and order submission unchanged.
+- **Agent follow-up, outside this build.** Evaluate the setup using sector leadership, playbook evidence and invalidation conditions.
+  Show missing evidence. Keep this assessment independent of personal trade history and positions.
+  The existing optional critique can use personal context. Leave it unchanged and review the separate
+  evidence-only request before wiring it into the builder.
+
+**Verification, 2026-12-12.** Five backend and nine frontend scenario tests passed. With a simulated broker
+and temporary SQLite, the routes saved a tree, surfaced the alternative at $96, cleared it at $97,
+appended a branch and retained the plans after deletion. No order references were created. An isolated
+Chromium check with simulated data covered creation and append, with layout checks at 460, 730 and 1050 px.
+Packaged desktop and connected IBKR acceptance remain open.
+
+#### Plans builder implementation
+
+| File | Responsibility and public contract |
+|---|---|
+| `src/types/scenarios.ts` | Define `ScenarioDraft { name: string, primaryPlanId: string, primaryLabel: string, alternatives: ScenarioAlternative[] }`, `ScenarioAlternative { planId: string, label: string, price: string, condition: "above" \| "below" }` and `ScenarioBuilderProps { plans: Plan[], tree?: ScenarioTreeRecord, onClose(savedId?: string): void }`. Mirror the status fields below, using ISO timestamps. |
+| `src/orbit/foundation/plans/domain/scenarioBuilder.ts` | Match compatible plans and prepare existing requests. `buildScenario(draft: ScenarioDraft, plans: readonly Plan[], symbol: string): Required<ScenarioTreeCreate>` and `buildAlternative(input: ScenarioAlternative): ScenarioBranchCreate`. |
+| `src/orbit/foundation/plans/plans.css` | Style the compact branch preview and saved paths with existing theme tokens, container queries and reduced-motion support. |
+| `src/orbit/foundation/plans/components/ScenarioBuilder.tsx` | Inline form and preview. `ScenarioBuilder({ plans, tree, onClose }: ScenarioBuilderProps): React.ReactElement`. Reuse existing sizing for the selected stock's symbol and existing scenario hooks for writes. |
+| `src/orbit/foundation/plans/ScenarioTreePanel.tsx` | Entry, empty state, branch actions and current status. Retain `ScenarioTreePanel({ plans }: { plans: Plan[] })`. |
+| `src/orbit/foundation/plans/useScenarioTrees.ts` | Discard stale snapshots and late stream responses. Preserve `useScenarioTrees()` and `useScenarioTreeWatch(treeId: string, active: boolean)`. |
+| `backend/models/scenarios.py` | Add `plan_revision: int` to scenario node status and `market_data_type: str`, `valid_until: datetime \| None` to tree status. Keep stored records unchanged. |
+| `backend/services/scenario_trees.py` | Validate identity and branch inputs in `create(req: ScenarioTreeCreate) -> dict` and `add_branch(tree_id: str, branch: ScenarioBranchCreate) -> dict`. Bind `status(tree_id: str) -> ScenarioTreeLiveStatus` to the evaluated revision and quote. Reuse HTTP routes. |
+| `backend/tests/test_scenario_trees.py` and `src/orbit/foundation/plans/ScenarioTreePanel.test.tsx` | Cover first save, append, invalid inputs, restart, delayed and stale data, revision changes, explicit confirmation and zero automatic orders. |
+
 ## 8. Known risks and non-goals
 
 - `@ui-sdk/react` is beta; wrap it behind small adapters and pin the tested version.

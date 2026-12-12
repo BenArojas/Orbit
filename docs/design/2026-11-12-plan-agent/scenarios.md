@@ -104,3 +104,22 @@ out, Orbit keeps working without the agent: every number, guardrail, and alert s
 **20. Gateway drops**
 Live prices stop, placing locks, and a banner says Orbit is reconnecting. Stops and targets already at IBKR keep
 working.
+
+## Scenario planning
+
+**21. Prepare two paths for one ticker** (Plans)
+The trader selects a stock in a leading sector and saves a breakout plan and a pullback plan.
+In **Plans → New scenario**, they choose the breakout as primary and link the pullback as an alternative.
+If only one alternative matches, Orbit selects it. The trader can edit the suggested labels, scenario
+name and underlying price condition directly in the preview.
+
+| Path | Saved plan | Risk budget | Watch condition |
+|---|---|---:|---|
+| Primary | Breakout · revision 2 | $150 | Reference plan |
+| Retest support | Pullback · revision 1 | $100 | Underlying at or below $96 |
+
+Saving places no orders. After restarting Orbit, the trader opens the scenario and starts watching.
+A valid $97 quote leaves the alternative waiting. At $96 it becomes available for review even if the
+primary never filled. If the quote expires or the plan changes, Orbit withdraws the old result.
+A fresh $97 quote clears the condition. Submission still requires the trader's preflight and hold.
+Use **⋯ → Add alternative** to link another saved plan to the primary. Deleting the scenario keeps all linked plans.

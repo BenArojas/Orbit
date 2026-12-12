@@ -1,3 +1,25 @@
+import type { Plan } from "@/orbit/foundation/plans/api";
+
+export interface ScenarioAlternative {
+  planId: string;
+  label: string;
+  price: string;
+  condition: "above" | "below";
+}
+
+export interface ScenarioDraft {
+  name: string;
+  primaryPlanId: string;
+  primaryLabel: string;
+  alternatives: ScenarioAlternative[];
+}
+
+export interface ScenarioBuilderProps {
+  plans: Plan[];
+  tree?: ScenarioTreeRecord;
+  onClose(savedId?: string): void;
+}
+
 export type BranchKind = "primary" | "on_target" | "on_invalidation" | "on_reclaim" | "conditional";
 export type TriggerCondition = "above" | "below" | "at_level";
 export type SurfaceState =
@@ -70,6 +92,7 @@ export interface ScenarioTreeRecord {
 
 export interface ScenarioNodeLiveState {
   node_id: string;
+  plan_revision: number;
   parent_node_id: string | null;
   plan_id: string;
   label: string;
@@ -81,6 +104,8 @@ export interface ScenarioNodeLiveState {
 
 export interface ScenarioTreeLiveStatus {
   tree_id: string;
+  market_data_type: string;
+  valid_until: string | null;
   name: string;
   underlying_conid: number;
   underlying_symbol: string;

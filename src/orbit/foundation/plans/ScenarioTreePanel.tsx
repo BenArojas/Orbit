@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { Ellipsis, GitFork, Radio } from "lucide-react";
 import { Button } from "@ui-sdk/react/button";
 import { markSubmitAuthorized } from "@/lib/latencyMarks";
 import { useAgentCoachingTrigger } from "../agent/useAgentCoaching";
@@ -6,7 +7,8 @@ import { RiskAddingButton } from "../safety";
 import { planError, plansApi, type Plan } from "./api";
 import { usePlanSubmission } from "./usePlanSubmission";
 import { useScenarioTreeWatch, useScenarioTrees } from "./useScenarioTrees";
-import type { ScenarioNodeLiveState, ScenarioTreeRecord } from "@/types/scenarios";
+import { ScenarioBuilder } from "./components/ScenarioBuilder";
+import type { ScenarioNodeLiveState, ScenarioNodeRecord, ScenarioTreeRecord } from "@/types/scenarios";
 
 function ReadyBranchConfirm({ plan, reason }: { plan: Plan; reason: string | null }) {
   const { preview, submit } = usePlanSubmission(plan);
@@ -16,7 +18,7 @@ function ReadyBranchConfirm({ plan, reason }: { plan: Plan; reason: string | nul
     {reason && <p><strong>{reason}</strong></p>}
     <p>
       Saved rev {plan.revision}: limit ${plan.draft.entry} · budget ${plan.draft.risk_budget}
-      {currentPreview && ` · Verified size: ${currentPreview.sizing.quantity} contracts ($${currentPreview.sizing.planned_risk} max risk)`}
+      {currentPreview && ` · Verified size: ${currentPreview.sizing.quantity} ${plan.draft.instrument === "stock" ? "shares" : "contracts"} ($${currentPreview.sizing.planned_risk} planned risk)`}
     </p>
     {!currentPreview && <Button type="button" disabled={preview.isPending} onClick={() => preview.mutate()}>
       {preview.isPending ? "Checking preflight…" : "Check preflight to arm"}
@@ -35,71 +37,125 @@ function ReadyBranchConfirm({ plan, reason }: { plan: Plan; reason: string | nul
   </div>;
 }
 
-function ScenarioNodeRow({ node, plan }: { node: ScenarioNodeLiveState; plan?: Plan }) {
-  const live = node.option_live;
-  return <li className="scenario-node" data-surface={node.surface_state}>
-    <strong>{node.label}</strong> ({node.branch_kind}) · <span>{node.surface_state.replace(/_/g, " ")}</span>
+function ScenarioNodeRow({ saved, node, plan }: { saved: ScenarioNodeRecord; node?: ScenarioNodeLiveState; plan?: Plan }) {
+  const current = node && plan && node.plan_id === plan.id && node.plan_revision === plan.revision ? node : null;
+  const live = current?.option_live;
+  const reference = saved.branch_kind === "primary" && plan?.draft.instrument === "stock";
+  const status = reference && (!node || current?.surface_state === "watching") ? "Reference plan"
+    : current?.surface_state.replace(/_/g, " ") ?? (node ? "Refresh to check this revision" : "Saved");
+  const condition = saved.trigger_condition && { above: "≥", below: "≤", at_level: "near" }[saved.trigger_condition];
+  return <li className="scenario-node" data-surface={current?.surface_state ?? "inactive"}>
+    <div className="scenario-node-row">
+      <strong>{saved.label}</strong>
+      <b className="scenario-level" data-direction={saved.trigger_condition}>
+        {condition && saved.trigger_price ? `${condition} $${saved.trigger_price}` : saved.branch_kind.replace(/_/g, " ")}
+      </b>
+      {plan && <span>{plan.draft.instrument === "stock" ? "Stock" : plan.draft.spread ? "Spread" : "Option"} ·
+        limit ${plan.draft.entry} · rev {plan.revision}</span>}
+      {plan && <b>${plan.draft.risk_budget} budget</b>}
+    </div>
+    {node && !reference && <div className="scenario-node-state">{status}</div>}
+    {current?.surface_state === "inactive" && <p>{current.surface_reason}</p>}
     {live && <p>
-      Live bid/ask: {live.bid ?? "—"} / {live.ask ?? "—"} · Re-priced limit: ${live.suggested_limit} ·
+      Bid/ask: {live.bid ?? "—"} / {live.ask ?? "—"} · Re-priced limit: ${live.suggested_limit} ·
       {live.contracts_for_budget} contracts (max loss ${live.max_loss})
       {live.estimated_payoff_at_target && ` · Est. target profit ~$${live.estimated_payoff_at_target}`}
     </p>}
     {live?.stop_alert && <p role="alert">Underlying crossed stop alert level.</p>}
-    {node.surface_state === "ready_for_confirmation" && plan && (
-      <ReadyBranchConfirm key={`${plan.id}:${plan.revision}`} plan={plan} reason={node.surface_reason} />
+    {current?.surface_state === "ready_for_confirmation" && plan && (
+      <ReadyBranchConfirm key={`${plan.id}:${plan.revision}`} plan={plan} reason={current.surface_reason} />
     )}
   </li>;
 }
 
+function ScenarioActions({ onAdd, onDelete, refresh, treeId }: {
+  onAdd?: () => void; onDelete: () => void; refresh: () => void; treeId: string;
+}) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const openCoaching = useAgentCoachingTrigger();
+  const close = () => { if (menu.current) menu.current.open = false; };
+  return <details className="scenario-actions" ref={menu}
+    onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) close(); }}
+    onKeyDown={e => { if (e.key === "Escape") { close(); menu.current?.querySelector("summary")?.focus(); } }}>
+    <summary aria-label="Scenario actions"><Ellipsis size={20} /></summary>
+    <div onClick={close}>
+      {onAdd && <Button type="button" onClick={onAdd}>Add alternative</Button>}
+      <Button type="button" onClick={refresh}>Refresh</Button>
+      {openCoaching && <Button type="button" onClick={() => openCoaching({ kind: "critique", scenarioTreeId: treeId })}>
+        Devil's Advocate</Button>}
+      <Button type="button" onClick={onDelete}>Delete</Button>
+    </div>
+  </details>;
+}
+
 function ScenarioTreeCard({
-  tree, plansById, onDelete,
+  tree, plansById, onDelete, onAdd, selected,
 }: {
   tree: ScenarioTreeRecord; plansById: Map<string, Plan>; onDelete: () => void;
+  onAdd?: () => void; selected: boolean;
 }) {
   const [watching, setWatching] = useState(false);
-  const openCoaching = useAgentCoachingTrigger();
-  const { live, error, refresh } = useScenarioTreeWatch(tree.id, watching);
-  const fallbackNodes = tree.nodes.map((n) => ({
-    node_id: n.id, parent_node_id: n.parent_node_id, plan_id: n.plan_id,
-    label: n.label, branch_kind: n.branch_kind, surface_state: "watching" as const,
-    surface_reason: null, option_live: null,
-  }));
+  if (!selected && !watching) return null;
+  return <ScenarioMonitor tree={tree} plansById={plansById} onDelete={onDelete} onAdd={onAdd}
+    watching={watching} onToggle={() => setWatching(v => !v)} />;
+}
 
-  return <article className="foundation-card scenario-tree-card" data-agent-hidden="">
+function ScenarioMonitor({ tree, plansById, onDelete, onAdd, watching, onToggle }: {
+  tree: ScenarioTreeRecord; plansById: Map<string, Plan>; onDelete: () => void; onAdd?: () => void;
+  watching: boolean; onToggle: () => void;
+}) {
+  const { live, error, refresh, unavailable } = useScenarioTreeWatch(tree.id, watching);
+
+  return <article className="foundation-card plan-card scenario-tree-card" data-agent-hidden="">
     <header className="option-editor-heading">
-      <h3>{tree.name} · {tree.underlying_symbol}</h3>
-      <div className="plan-actions">
-        <Button type="button" onClick={() => setWatching((v) => !v)}>
-          {watching ? "Stop watching tree" : "Watch scenario live"}
-        </Button>
-        {openCoaching && (
-          <Button type="button" onClick={() => openCoaching({ kind: "critique", scenarioTreeId: tree.id })}>Devil's Advocate</Button>
-        )}
-        <Button type="button" onClick={refresh}>Refresh</Button>
-        <Button type="button" onClick={onDelete}>Delete</Button>
-      </div>
+      <h3>{tree.name}{!tree.name.startsWith(tree.underlying_symbol) && ` · ${tree.underlying_symbol}`}</h3>
+      <Button type="button" aria-pressed={watching} onClick={onToggle}>
+        <Radio size={16} /> {watching ? "Stop watching" : "Watch live"}
+      </Button>
+      <ScenarioActions onAdd={tree.nodes.length < 7 ? onAdd : undefined}
+        onDelete={onDelete} refresh={refresh} treeId={tree.id} />
     </header>
-    {live?.underlying_price != null && <p>Live {tree.underlying_symbol}: <strong>${live.underlying_price.toFixed(2)}</strong> · Never auto-executes</p>}
+    {live?.underlying_price != null && <p>{live.market_data_type === "delayed" ? "Delayed" : "Live"} {tree.underlying_symbol}: <strong>${live.underlying_price.toFixed(2)}</strong> · Never auto-executes</p>}
+    {unavailable && <p role="status">Current quote unavailable. Confirmation is paused.</p>}
+    {watching && !live && !unavailable && error == null && <p role="status">Waiting for a quote…</p>}
     {error != null && <p role="alert">{planError(error)}</p>}
     <ul>
-      {(live?.nodes ?? fallbackNodes).map((node) => (
-        <ScenarioNodeRow key={node.node_id} node={node} plan={plansById.get(node.plan_id)} />
+      {tree.nodes.map((node) => (
+        <ScenarioNodeRow key={node.id} saved={node} node={live?.nodes.find(n => n.node_id === node.id)} plan={plansById.get(node.plan_id)} />
       ))}
     </ul>
   </article>;
 }
 
 export function ScenarioTreePanel({ plans }: { plans: Plan[] }) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const [selected, setSelected] = useState("");
   const { list, remove } = useScenarioTrees();
   const plansById = new Map(plans.map((p) => [p.id, p]));
   const items = list.data?.items ?? [];
-  if (!items.length) return null;
-
-  return <section aria-label="Scenario trees">
-    <h2>Scenario trees (Primary + Ready Sub-Plans)</h2>
+  const tree = items.find(t => t.id === editing);
+  const current = items.find(t => t.id === selected) ?? items[0];
+  const close = (savedId?: string) => {
+    if (savedId) setSelected(savedId);
+    setEditing(null);
+  };
+  return <section aria-label="Scenario trees" data-agent-hidden="">
+    <header className="option-editor-heading scenario-toolbar">
+      <h2><GitFork size={18} />Scenarios</h2>
+      {!editing && items.length > 1 && <select aria-label="Saved scenarios" value={current.id}
+        onChange={e => setSelected(e.target.value)}>
+        {items.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select>}
+      {!editing && <Button type="button" onClick={() => setEditing("new")}>New scenario</Button>}
+    </header>
+    {list.isError && <p role="alert">Couldn’t load scenarios. <Button onClick={() => void list.refetch()}>Retry</Button></p>}
+    {remove.error && <p role="alert">{planError(remove.error)}</p>}
+    {(editing === "new" || tree) && <ScenarioBuilder plans={plans} tree={tree} onClose={close} />}
     <div className="plan-grid">
       {items.map((tree) => (
-        <ScenarioTreeCard key={tree.id} tree={tree} plansById={plansById} onDelete={() => remove.mutate(tree.id)} />
+        <ScenarioTreeCard key={tree.id} tree={tree} plansById={plansById} selected={!editing && tree.id === current.id}
+          onAdd={!editing ? () => setEditing(tree.id) : undefined}
+          onDelete={() => { if (editing === tree.id) setEditing(null); remove.mutate(tree.id); }} />
       ))}
     </div>
   </section>;

@@ -1,7 +1,8 @@
 """Tests for Scenario Trees (Primary Breakdown Put -> Ready Bounce Call Sub-Plan)."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import asyncio
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -12,6 +13,94 @@ from models.tws_execution_assistant import QuoteSnapshot
 from services.db import DatabaseService
 from services.plan_engine import PlanEngine
 from services.scenario_trees import ScenarioTreeService
+
+
+async def _stock_scenario(db):
+    await db.initialize()
+    adapter = _scenario_adapter({"price": 97.0})
+    adapter.contract_metadata.side_effect = lambda cid: {"conid": cid, "symbol": "TEST"}
+    adapter.get_quote.side_effect = None
+    adapter.get_quote.return_value = QuoteSnapshot(last=97, market_data_type="live", received_at=NOW)
+    service = ScenarioTreeService(PlanEngine(db, adapter, now=lambda: NOW))
+    plans = [await db.save_engine_plan({
+        "instrument": "stock", "conid": cid, "entry": price, "stop": "90", "targets": ["110"],
+        "risk_budget": "100", "horizon": "swing", "watching": True,
+    }, now=NOW) for cid, price in [(101, "104"), (101, "96"), (101, "99"), (102, "96")]]
+    branch = ScenarioBranchCreate(plan_id=plans[1]["id"], label="Retest", trigger_condition="below", trigger_price="96")
+    req = ScenarioTreeCreate(name="Two paths", primary_plan_id=plans[0]["id"], underlying_conid=101,
+                             underlying_symbol="TEST", branches=[branch])
+    return service, req, plans
+
+
+@pytest.mark.asyncio
+async def test_stock_scenario_survives_restart_and_tracks_latest_revision(tmp_path):
+    path = str(tmp_path / "restart.db")
+    db = DatabaseService(path)
+    try:
+        svc, req, plans = await _stock_scenario(db)
+        tree = await svc.create(req)
+        assert (await svc.status(tree["id"])).nodes[1].surface_state == "watching"
+        adapter = svc.engine.adapter
+    finally:
+        await db.close()
+    db = DatabaseService(path)
+    await db.initialize()
+    try:
+        svc = ScenarioTreeService(PlanEngine(db, adapter, now=lambda: NOW))
+        assert (await svc.list_trees())[0]["id"] == tree["id"]
+        plan = plans[1]
+        await db.save_engine_plan({**plan["draft"], "risk_budget": "80"}, plan_id=plan["id"], based_on=1, now=NOW)
+        adapter.get_quote.return_value = QuoteSnapshot(last=96, market_data_type="live", received_at=NOW)
+        status = await svc.status(tree["id"])
+        assert status.nodes[1].surface_state == "ready_for_confirmation" and status.nodes[1].plan_revision == 2
+        assert not status.order_submission and not await db.engine_order_refs()
+        await svc.delete_tree(tree["id"])
+        assert len(await db.engine_plans()) == 4
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_scenario_rejects_inconsistent_links_and_duplicate_appends(tmp_path):
+    db = DatabaseService(str(tmp_path / "links.db"))
+    try:
+        svc, req, plans = await _stock_scenario(db)
+        branch = req.branches[0]
+        for changes in ({"plan_id": plans[0]["id"]}, {"plan_id": plans[3]["id"]},
+                        {"label": " "}, {"trigger_condition": None}, {"branch_kind": "primary"}):
+            with pytest.raises(ValueError):
+                await svc.create(req.model_copy(update={"branches": [branch.model_copy(update=changes)]}))
+        assert not await svc.list_trees()
+        tree = await svc.create(req)
+        with pytest.raises(ValueError):
+            await svc.add_branch(tree["id"], branch.model_copy(update={"plan_id": plans[3]["id"]}))
+        add = branch.model_copy(update={"plan_id": plans[2]["id"]})
+        results = await asyncio.gather(*(svc.add_branch(tree["id"], add) for _ in range(2)), return_exceptions=True)
+        assert sum(isinstance(r, ValueError) for r in results) == 1
+        nodes = (await svc.get_tree(tree["id"]))["nodes"]
+        assert len(nodes) == 3 and nodes[-1]["parent_node_id"] == nodes[0]["id"]
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_scenario_requires_current_underlying_even_at_trigger(tmp_path):
+    db = DatabaseService(str(tmp_path / "quotes.db"))
+    try:
+        svc, req, _ = await _stock_scenario(db)
+        tree = await svc.create(req)
+        for kind, stamp in [("unknown", NOW), ("frozen", NOW), ("live", None), ("live", NOW - timedelta(minutes=1))]:
+            svc.engine.adapter.get_quote.return_value = QuoteSnapshot(last=96, market_data_type=kind, received_at=stamp)
+            status = await svc.status(tree["id"])
+            assert status.valid_until is None and status.underlying_price is None
+            assert all(node.surface_state != "ready_for_confirmation" for node in status.nodes)
+        svc.engine.adapter.get_quote.return_value = QuoteSnapshot(last=96, market_data_type="delayed", received_at=NOW)
+        status = await svc.status(tree["id"])
+        assert status.market_data_type == "delayed" and status.valid_until > NOW
+        assert status.nodes[1].surface_state == "ready_for_confirmation"
+        assert not await db.engine_order_refs()
+    finally:
+        await db.close()
 
 NOW = datetime(2026, 12, 7, 15, 0, tzinfo=timezone.utc)
 
