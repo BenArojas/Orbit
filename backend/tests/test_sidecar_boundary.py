@@ -61,6 +61,7 @@ POST /agent/thesis/accept
 POST /engine/size
 POST /engine/chart-drafts/size
 PUT /engine/chart-drafts/{draft_id}
+DELETE /engine/chart-drafts/{draft_id}
 POST /engine/plans
 POST /engine/risk-preview
 POST /engine/risk-revisions
@@ -81,6 +82,9 @@ POST /engine/live/trades/{plan_id}/fork
 POST /engine/live/trades/{plan_id}/exit
 POST /engine/live/trades/{plan_id}/cancel-remainder
 POST /engine/live/flatten-orbit
+POST /engine/live/option-exits/cancel
+POST /engine/live/option-exits/preview
+POST /engine/live/option-exits/submit
 POST /engine/live/holdings/{conid}/close
 POST /engine/live/holdings/{conid}/protect
 POST /engine/live/holdings/{conid}/adopt
@@ -88,6 +92,7 @@ POST /engine/live/trades/{plan_id}/trailing-stop
 POST /engine/live/trades/{plan_id}/trim
 POST /engine/live/working-orders/{order_id}/cancel
 POST /data/options/copilot/propose
+POST /data/options/copilot/compare
 POST /engine/scenarios
 POST /engine/scenarios/{tree_id}/branches
 DELETE /engine/scenarios/{tree_id}

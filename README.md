@@ -8,9 +8,13 @@ In **Plans → New scenario**, choose a primary plan, a matching alternative and
 
 Use **Watch live** for updates or **⋯ → Refresh** for a snapshot. Watching never places orders or cancels another plan. See the [scenario walkthrough](docs/design/2026-11-12-plan-agent/scenarios.md#scenario-planning).
 
+In **Plans → Options Copilot**, compare contracts using the same underlying trigger, target, invalidation and expected move time. Set the maximum debit and expiry range separately. Review the top three, open the payoff chart, then recheck the selected contract before saving a draft. The ranking compares modeled outcomes before commissions. It does not predict win probability.
+
 In **Live**, option cards show the underlying against saved levels, the signed legs, expiry, entry cost and estimated open P&L before fees. **Details** shows quote times and available Greeks. Missing or stale quotes leave estimates blank. Saved levels never trigger an automatic exit.
 
-**Manage spreads in IBKR.** Orbit blocks individual exits for identified spread legs. **Flatten** skips open spreads and reports them separately from submitted exits and canceled entries. Check both legs in IBKR whenever Orbit cannot verify ownership. See [options trade management](docs/design/2026-11-12-plan-agent/spec.md#options-trade-management).
+**Paper accounts only.** In Live, preview an exit for one or more whole contracts or debit spreads. Review the limit credit, estimated proceeds, gross P&L and remaining debit before confirming. A submitted order can remain unfilled. Check its status before taking further action. If Orbit cannot confirm the order, check IBKR.
+
+**Live accounts.** Manage spreads in IBKR. Orbit blocks individual exits for identified spread legs on both account types. **Flatten** skips open spreads and reports them separately from submitted exits and canceled entries. See [options trade management](docs/design/2026-11-12-plan-agent/spec.md#options-trade-management).
 
 ## Documentation map
 

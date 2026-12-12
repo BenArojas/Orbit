@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import math
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 from typing import Literal
 
 LiquidityStatus = Literal["liquid", "wide_spread", "thin", "unavailable"]
@@ -40,6 +40,11 @@ def black_scholes_price(
     if right == "C":
         return max(intrinsic, spot * _norm_cdf(d1) - strike * disc * _norm_cdf(d2))
     return max(intrinsic, strike * disc * _norm_cdf(-d2) - spot * _norm_cdf(-d1))
+
+
+def ceil_option_tick(value: float, tick: float) -> float:
+    price, increment = Decimal(str(value)), Decimal(str(tick))
+    return float((price / increment).to_integral_value(rounding=ROUND_CEILING) * increment)
 
 
 def estimate_single_leg_at_target(

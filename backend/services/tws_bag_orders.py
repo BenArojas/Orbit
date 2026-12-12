@@ -1,12 +1,17 @@
 """Atomic IBKR BAG vertical debit spread contract & order builder."""
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from ib_async import ComboLeg, Contract, Order
 
 from services.tws_errors import TwsPlaceOrderGuardError
+
+_DIRECT_OPTION_EXCHANGES = (
+    "CBOE", "CBOE2", "ISE", "BOX", "PHLX", "AMEX", "ARCA", "BATS", "NASDAQOM", "MIAX", "PEARL", "EMERALD", "MEMX",
+)
 
 
 def validate_bag_spread_package(metadata: dict, legs: list[dict]) -> None:
@@ -76,3 +81,43 @@ def build_bag_limit_order(account: str, order_id: int, leg: dict) -> Order:
         order.algoStrategy = "Adaptive"
         order.algoParams = [TagValue("adaptivePriority", "Urgent" if style == "adaptive_urgent" else "Normal")]
     return order
+
+
+async def _direct_exchanges(adapter, conid):
+    query = Contract(conId=conid, secType="OPT", exchange="SMART", currency="USD")
+    details = await adapter._await_data(adapter._ib.reqContractDetailsAsync(query))
+    matched = [detail for detail in details if detail.contract.conId == conid and detail.contract.secType == "OPT"
+               and detail.contract.currency == "USD" and detail.contract.multiplier == "100"]
+    if len(matched) != 1:
+        return set()
+    values = str(matched[0].validExchanges or "").upper().split(",")
+    return {value.strip() for value in values}
+
+
+async def managed_option_exit_exchange(adapter, expected_account: str, contract_ids: list[int]) -> str:
+    if adapter.assert_paper_identity() != expected_account:
+        raise TwsPlaceOrderGuardError("account_mismatch")
+    if len(contract_ids) == 1:
+        return "SMART"
+    if len(contract_ids) != 2 or len(set(contract_ids)) != 2:
+        raise TwsPlaceOrderGuardError("unsupported_instrument")
+    long, short = await asyncio.gather(*(_direct_exchanges(adapter, cid) for cid in contract_ids))
+    if adapter.assert_paper_identity() != expected_account:
+        raise TwsPlaceOrderGuardError("account_mismatch")
+    route = next((exchange for exchange in _DIRECT_OPTION_EXCHANGES if exchange in long and exchange in short), None)
+    if route is None:
+        raise TwsPlaceOrderGuardError("no_common_direct_option_exchange")
+    return route
+
+
+def build_managed_option_contract(record: dict) -> Contract:
+    ids = record["contract_ids"]
+    exchange = record["exchange"]
+    if len(ids) == 1 and exchange == "SMART":
+        return Contract(conId=ids[0], secType="OPT", exchange="SMART", currency="USD")
+    if len(ids) != 2 or len(set(ids)) != 2 or exchange not in _DIRECT_OPTION_EXCHANGES:
+        raise TwsPlaceOrderGuardError("no_common_direct_option_exchange")
+    return Contract(symbol=record["symbol"], secType="BAG", currency="USD", exchange=exchange, comboLegs=[
+        ComboLeg(conId=ids[0], ratio=1, action="BUY", exchange=exchange),
+        ComboLeg(conId=ids[1], ratio=1, action="SELL", exchange=exchange),
+    ])

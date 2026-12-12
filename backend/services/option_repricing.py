@@ -36,6 +36,19 @@ def live_underlying_price(quote, now: datetime) -> float | None:
     return None
 
 
+def fresh_comparison_quote(row: dict, now: datetime) -> datetime | None:
+    if row.get("market_data_type") != "live":
+        return None
+    try:
+        received = row.get("received_at")
+        timestamp = datetime.fromisoformat(received) if isinstance(received, str) else received
+        if isinstance(timestamp, datetime) and timestamp.tzinfo and 0 <= (now - timestamp).total_seconds() <= QUOTE_MAX_AGE_SECONDS:
+            return timestamp
+    except ValueError:
+        pass
+    return None
+
+
 def _dte_days(expiry: str | None, now: datetime) -> float:
     if expiry and len(expiry) == 8 and expiry.isdigit():
         exp = date(int(expiry[:4]), int(expiry[4:6]), int(expiry[6:8]))

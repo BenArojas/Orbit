@@ -7,6 +7,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 from domain.option_exit import exit_block
+from domain.option_management import TERMINAL_OPTION_EXIT, is_managed_option_ref
 from domain.option_positions import reconcile_option
 from exceptions import IBKRConnectionError
 from models.live_options import OptionExitScope, SkippedExit
@@ -94,6 +95,16 @@ class LiveTradeService:
 
     async def live_snapshot(self) -> dict:
         return await build_live_snapshot(self.engine, self.db, self.adapter, self.data, self._connected)
+
+    async def _guard_managed_option_exit(self, plan_id: str) -> None:
+        records = await self.db.option_exit_records(plan_id)
+        if any(record["status"] not in TERMINAL_OPTION_EXIT for record in records):
+            raise PlanConflict("A managed option exit is pending. Check its ticket before another exit.")
+
+    def _guard_managed_option_cancel(self, order_id: int) -> None:
+        if any(order.order_id == order_id and is_managed_option_ref(order.order_ref)
+               for order in getattr(self.adapter.get_reconciliation(), "open_orders", ())):
+            raise PlanConflict("Cancel this order from its managed option exit ticket.")
 
     async def tighten_stop(self, plan_id: str, new_stop: Decimal | None = None) -> dict:
         async with _plan_lock(plan_id):
@@ -229,6 +240,8 @@ class LiveTradeService:
             account = account or verify_trading_identity(self.adapter)
             ctx = await self._trade_context(plan_id)
             draft = ctx["draft"]
+            if draft.instrument in {"option", "option_spread"}:
+                await self._guard_managed_option_exit(plan_id)
             metadata = (
                 await self.adapter.contract_metadata(draft.conid)
                 if draft.instrument != "option_spread" and ctx["open_qty"] > 0 else None
@@ -281,6 +294,8 @@ class LiveTradeService:
             ctx = await self._trade_context(plan_id)
             if not ctx["connected"]:
                 raise IBKRConnectionError("Gateway is disconnected. Remaining entry orders stay at IBKR until reconnect.")
+            if ctx["draft"].instrument in {"option", "option_spread"}:
+                await self._guard_managed_option_exit(plan_id)
             if not ctx["open_entries"]:
                 raise PlanConflict("No unfilled entry remainder to cancel")
             verify_trading_identity(self.adapter)
@@ -342,6 +357,8 @@ class LiveTradeService:
         for trade in snapshot["orbit_trades"]:
             pid = trade["plan_id"]
             try:
+                if trade["instrument"] in {"option", "option_spread"}:
+                    await self._guard_managed_option_exit(pid)
                 if pid in scope.unfilled_spreads:
                     canceled_armed.append(await self._cancel_unfilled_spread(pid, account))
                 elif pid in scope.spread_plans:
@@ -442,9 +459,11 @@ class LiveTradeService:
         if not self._connected():
             raise IBKRConnectionError("Gateway is disconnected. Working orders remain at IBKR until reconnect.")
         account = verify_trading_identity(self.adapter)
+        self._guard_managed_option_cancel(order_id)
         snapshot = await self.live_snapshot()
         if verify_trading_identity(self.adapter) != account:
             raise PlanConflict("Broker account changed while checking the working order")
+        self._guard_managed_option_cancel(order_id)
         order = next((o for o in snapshot["working_orders"] if o["order_id"] == order_id), None)
         if order is None:
             raise KeyError("Working order not found")

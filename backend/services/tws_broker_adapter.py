@@ -693,6 +693,19 @@ class TwsBrokerAdapter:
         return await self._engine_orders.exit_engine_position(conid=conid, metadata=metadata, quantity=quantity, order_ref=order_ref, cancel_order_ids=cancel_order_ids, action=action)
 
 
+    async def managed_option_exit_exchange(self, expected_account: str, contract_ids: list[int]) -> str:
+        from services.tws_bag_orders import managed_option_exit_exchange
+        return await managed_option_exit_exchange(self, expected_account, contract_ids)
+
+    async def submit_managed_option_exit(self, record: dict, expected_account: str):
+        return await self._engine_orders.submit_managed_option_exit(record, expected_account)
+
+    async def managed_option_exit_observation(self, record: dict, expected_account: str):
+        return await self._engine_orders.managed_option_exit_observation(record, expected_account)
+
+    def cancel_managed_option_exit(self, record: dict, expected_account: str, order_id: int) -> None:
+        self._engine_orders.cancel_managed_option_exit(record, expected_account, order_id)
+
     def protect_holding_stop(self, *, conid: int, metadata: dict, quantity: float, stop_price: float) -> dict:
         return self._engine_orders.protect_holding_stop(conid=conid, metadata=metadata, quantity=quantity, stop_price=stop_price)
 

@@ -30,6 +30,19 @@ def _fees(fills):
         return None
 
 
+def _spread_mixed_series(fills, legs):
+    groups = defaultdict(list)
+    for fill in fills:
+        if not fill.get("executed_at"):
+            raise ValueError("The combo and leg execution quantities conflict.")
+        groups[(fill.get("perm_id") or fill.get("order_id"), fill["executed_at"])].append(fill)
+    if len(groups) <= 1:
+        raise ValueError("The combo and leg execution quantities conflict.")
+    values = [_spread_executions(group, legs) for group in groups.values()]
+    total_fees = sum((fees for _, _, fees in values), Decimal(0)) if all(fees is not None for _, _, fees in values) else None
+    return sum((qty for qty, _, _ in values), Decimal(0)), sum((cash for _, cash, _ in values), Decimal(0)), total_fees
+
+
 def _spread_executions(fills, legs):
     summaries = [f for f in fills if f.get("sec_type") == "BAG"]
     long = [f for f in fills if f.get("conid") == legs[0] and f.get("sec_type") != "BAG"]
@@ -40,7 +53,7 @@ def _spread_executions(fills, legs):
     if summaries:
         units, debit = _quantity(summaries), _cash(summaries)
         if max(long_qty, short_qty) > units:
-            raise ValueError("The combo and leg execution quantities conflict.")
+            return _spread_mixed_series(fills, legs)
         fees = _fees(summaries)
         if long_qty == short_qty == units:
             if abs(debit - (_cash(long) - _cash(short))) > Decimal("0.01") * units:
@@ -81,6 +94,8 @@ def _order_fills(evidence, order, fills):
         raise ValueError(_INVALID_FILL)
     if units > number(payload["quantity"]) or (units and buying and cash <= 0):
         raise ValueError(_INVALID_FILL)
+    if units and payload["role"] == "option_exit" and cash / units < number(payload["price"]):
+        raise ValueError("Recorded exit proceeds do not meet the registered limit credit.")
     return buying, units, cash, fees
 
 
@@ -114,6 +129,25 @@ def reconcile_option_fills(evidence: OptionEvidence) -> OptionFills:
     except (ValueError, KeyError, TypeError) as exc:
         return OptionFills(reason=str(exc) if type(exc) is ValueError else _INVALID_FILL)
     return result
+
+
+def reconciled_exit_units(evidence: OptionEvidence, order_ref: str) -> Decimal | None:
+    order = evidence.orders.get(order_ref)
+    if not order or not evidence.account or sha256(evidence.account.encode()).hexdigest() != order["account_hash"]:
+        return None
+    by_id = {}
+    for fill in evidence.fills:
+        if fill.get("order_ref") != order_ref:
+            continue
+        execution_id = fill.get("execution_id")
+        if not execution_id or (execution_id in by_id and by_id[execution_id] != fill):
+            return None
+        by_id[execution_id] = fill
+    try:
+        buying, units, _, _ = _order_fills(evidence, order, list(by_id.values()))
+        return None if buying else units
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def _option_quote(quote: QuoteSnapshot | None, now) -> OptionQuote:

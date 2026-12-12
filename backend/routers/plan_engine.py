@@ -11,6 +11,9 @@ import json
 
 from deps import get_db, get_tws_adapter, get_product_data, get_rs_leaders, get_market_assessment
 from models.chart_timeframe import ChartTimeframe
+from models.option_management import (
+    CancelOptionExit, ConfirmedOptionExit, OptionExitPreview, OptionExitRequest, OptionExitResult, OptionExitStatus,
+)
 from models.plan_engine import (
     AdoptHoldingRequest, BatchAnalysisRequest, ForkChoiceRequest, GuardSettings, PartialTrimRequest,
     PlanCancelRequest, PlanDraft, PlanRevision, PlanSelection, PlanSubmission, PlaybookPresetCreate,
@@ -19,6 +22,7 @@ from models.plan_engine import (
     WidenPreviewRequest, WidenStopRequest, WorkingOrderCancelRequest,
 )
 from services.plan_engine import PlanEngine
+from services.option_management import OptionManagementService
 from services.latency_trace import latency_enabled
 from services.plan_errors import PlanBlockedError, PlanSubmissionInterruptedError
 from services.plan_live import LiveTradeService
@@ -550,6 +554,26 @@ async def live_fork(plan_id: str, request: ForkChoiceRequest, service=Depends(li
 @router.post("/live/trades/{plan_id}/exit")
 async def live_exit(plan_id: str, service=Depends(live_service)):
     return await _live_action(lambda: service.exit_trade(plan_id))
+
+
+@router.post("/live/option-exits/preview", response_model=OptionExitPreview)
+async def preview_option_exit(request: OptionExitRequest, service=Depends(engine)):
+    return await _live_action(lambda: OptionManagementService(service).preview_option_exit(request))
+
+
+@router.post("/live/option-exits/submit", response_model=OptionExitResult)
+async def submit_option_exit(request: ConfirmedOptionExit, service=Depends(engine)):
+    return await _live_action(lambda: OptionManagementService(service).submit_option_exit(request))
+
+
+@router.post("/live/option-exits/cancel", response_model=OptionExitResult)
+async def cancel_option_exit(request: CancelOptionExit, service=Depends(engine)):
+    return await _live_action(lambda: OptionManagementService(service).cancel_option_exit(request))
+
+
+@router.get("/live/option-exits/{plan_id}", response_model=OptionExitStatus)
+async def option_exit_status(plan_id: str, service=Depends(engine)):
+    return await _live_action(lambda: OptionManagementService(service).option_exit_status(plan_id))
 
 
 @router.post("/live/trades/{plan_id}/cancel-remainder")

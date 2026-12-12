@@ -4,11 +4,12 @@ from hashlib import sha256
 import json
 from typing import TYPE_CHECKING
 
-from domain.option_positions import reconcile_option, reconcile_option_fills
+from domain.option_positions import reconcile_option, reconcile_option_fills, reconciled_exit_units
 from exceptions import IBKRError
 from models.live_options import OptionEvidence, OptionExitScope, OptionPosition
 from models.plan_engine import PlanDraft
 from services.plan_values import is_entry_role, number
+from services.plan_store import PlanConflict
 from services.tws_account_scope import verify_trading_identity
 from services.tws_errors import TwsPlaceOrderGuardError
 
@@ -301,6 +302,25 @@ def _position_ownership(scope, plan_id, evidence):
         if scope.blocked_contracts.get(conid) == _UNKNOWN_COMBO:
             return _UNKNOWN_COMBO
     return scope.option_scope_reason
+
+
+def managed_exit_evidence(scope: OptionExitScope, plan_id: str) -> OptionEvidence:
+    evidence = scope.position_evidence.get(plan_id)
+    if not evidence or not scope.account:
+        raise PlanConflict("Verify the paper account and submitted option position before previewing an exit.")
+    if evidence.ownership_reason:
+        raise PlanConflict(evidence.ownership_reason)
+    ids = {evidence.draft.conid}
+    if evidence.draft.spread:
+        ids.add(evidence.draft.spread.short_conid)
+    if any(order.order_ref in evidence.orders or getattr(order, "conid", None) in ids
+           for order in getattr(scope.reconciliation, "open_orders", [])):
+        raise PlanConflict("A working order overlaps this position. Reconcile it at IBKR first.")
+    for ref, order in evidence.orders.items():
+        leg = order["leg"]
+        if leg["role"] in {"exit", "trim"} and reconciled_exit_units(evidence, ref) != number(leg["quantity"]):
+            raise PlanConflict("An earlier exit has unresolved broker evidence. Check IBKR first.")
+    return evidence
 
 
 async def read_option_positions(engine: "PlanEngine", *, scope: OptionExitScope | None = None) -> dict[str, OptionPosition]:

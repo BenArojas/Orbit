@@ -627,7 +627,8 @@ Packaged desktop and connected IBKR acceptance remain open.
 
 **2026-12-12 · Live options.** See [position identity, value and exceptions](scenarios.md#options-trade-management).
 Live checks contract ownership again on the server before acting. The stock workflow and manual order
-controls remain in place. Orbit has no spread exit order. Manage both legs together in IBKR.
+controls remain in place. The dedicated spread exit ticket is restricted to verified paper accounts.
+Manage live-account spreads in IBKR.
 
 **Original failure.** In an isolated broker fixture, one vertical spread produced different Live results
 depending on how its executions arrived. The ledger reported one open spread throughout.
@@ -698,25 +699,50 @@ The order status check reads fills and positions without requesting quotes.
 | `src/orbit/foundation/live/components/OptionPositionCard.tsx` and `src/orbit/foundation/live/live.css` | `OptionPositionCard({ trade }: { trade: LiveOrbitTrade }): React.ReactElement`. Reuse theme tokens, reduced motion and existing authorized actions. |
 | `backend/tests/test_live_options.py` and `src/orbit/foundation/live/LiveOptions.test.tsx` | Cover combined, separate, duplicate and incomplete fills, quote expiry, account switches, read-only reconnect and units. |
 
-#### Contract comparison direction
+#### C. Compare contracts at the same stock levels
 
-Follow-up design only. The current Copilot selects one expiry, can fall back outside its target window,
-and generally estimates the move with 65% of the original time remaining. Replace that assumption with
-an explicit time for the expected move. Start with the underlying trigger, target and invalidation, then choose a review
-time and an independent expiration range. Support editable examples such as current-week moves with
-0–1 days left, 45–60 days to expiry with a hold of days to 2–3 weeks, or longer-dated LEAPS. Allow
-custom timing. Use intraday timestamps for same-day trades. Never silently substitute an expiration
-outside the selected range. A preset changes the search inputs and has no influence on ranking.
+In Plans, Copilot compares long calls or puts and same-expiry debit verticals. Set a trigger,
+target, invalidation, debit budget and expected move time. The expiration window is independent.
+Presets are editable. The existing quick proposal uses its own single-expiry method.
 
-Compare several eligible expirations and strikes within IBKR request limits. Disclose which contracts
-were checked. Filter by full debit budget, contract identity and usable two-sided quotes. For the same underlying move and
-review time, show estimated signed P&L at both levels and cost per unit. Rank positive target gains
-by gain divided by the magnitude of the modeled invalidation loss. Suppress ranking for missing levels,
-unsupported pricing, negligible or nonnegative modeled losses, stale inputs or an expired horizon.
-Keep full debit exposure visible. The ratio describes two scenarios and cannot establish win probability.
-Show sensitivity to a later move and a change in [implied volatility](https://www.optionseducation.org/optionsoverview/options-pricing).
-Expose timing, liquidity, fees and pricing assumptions. Flag changes in ranking under stress. Allow
-**No reliable comparison**. Reprice at the underlying trigger before any execution decision.
+- `GET /data/options/copilot/levels` supplies chart suggestions. `POST /data/options/copilot/compare`
+  evaluates up to five strikes at each of up to three eligible expirations and returns at most eight
+  ranked structures. Coverage identifies the sample. There is no fallback outside the requested window.
+- Require fresh live quotes, verified standard USD contracts, two-sided option markets and implied
+  volatility. Reject excessive spreads and thin reported volume. Compare one contract or one vertical
+  at a time. The debit budget excludes commissions.
+- Use the higher of the quoted opening debit and the model at the trigger plus $0.04. Round up to the
+  price increment. Estimate each leg at both levels for the same instant using European Black–Scholes,
+  current implied volatility and a 4.5% rate. Deduct $0.04 from the modeled exit. The estimate excludes
+  dividends, early exercise and commissions. A modeled invalidation loss is no limit on the actual loss.
+- Rank positive target gains by gain divided by the absolute invalidation loss. Require a loss above
+  both $1 and 1% of debit. Repeat seven days later with IV four percentage points lower when possible.
+  These scenarios do not measure win probability. Missing inputs or expired horizons suppress ranking.
+- A selection requests a new quote for those exact contracts before staging a draft. Trade submission
+  still requires the existing preflight and user confirmation. [Scenario 25](scenarios.md#options-trade-management)
+  illustrates the comparison.
+
+#### D. Manage a verified paper option position
+
+Only the separate paper ticket may request a full or partial exit of a debit vertical. The existing
+single-leg spread guard remains in force, including for shortcuts, Holdings and Flatten. No automatic
+exit, rolling or replacement order is added. Stock controls remain unchanged.
+
+| Endpoint under `/engine/live/option-exits` | Contract |
+|---|---|
+| `POST /preview` | Verify the paper account, plan revision, open units, contract identities, quotes, limit and route. Return a short-lived preview of gross proceeds, P&L before fees and remaining entry debit. |
+| `POST /submit` | Require confirmation, signed preview and idempotency key. Recheck the order, ownership and market. Record the order reference and durable claim before attempting submission. |
+| `GET /{plan_id}` | Read order evidence, executions and remaining signed positions. Treat unresolved or conflicting evidence as uncertain. |
+| `POST /cancel` | Require confirmation and the exact order reference. Cancel only the verified working order. A cancellation request stays pending until confirmed. |
+
+The ticket requests a DAY limit order for whole units. A vertical uses one net-credit combination
+with the original leg ratios and a direct exchange common to both contracts. If routing is unsupported,
+Orbit blocks the order. It never sends the legs individually. A common listed venue cannot guarantee
+acceptance, liquidity or a fill. Verification so far used simulated broker sessions only.
+
+For a closing vertical, reconcile the sale of the long leg with the buyback of the short leg. Count a
+verified combination summary once. An incomplete pair without a summary cannot establish realized
+P&L. On a lost acknowledgement, refresh status and inspect IBKR. Orbit does not resend on reconnect.
 
 ## 8. Known risks and non-goals
 

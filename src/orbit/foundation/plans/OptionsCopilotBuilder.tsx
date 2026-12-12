@@ -9,7 +9,10 @@ import { CopilotChoiceCard } from "./CopilotChoiceCard";
 import { CopilotLevelFields, CopilotMainFields } from "./CopilotFormFields";
 import { buildCopilotAgentPrompt, formatOptionDate, formatUsd } from "./optionDisplay";
 import { PLANS_KEY } from "./planKeys";
-import { useOptionsCopilotProposal } from "./useOptionsCopilot";
+import { useOptionComparison, useOptionsCopilotProposal } from "./useOptionsCopilot";
+import { OptionThesisForm } from "./components/OptionThesisForm";
+import { ContractComparison, describeOptionContract } from "./components/ContractComparison";
+import type { OptionComparisonResult, OptionThesis } from "@/types/optionComparison";
 import type { OptionChoiceCard, OptionIntentRequest, OptionIntentResponse } from "@/types/optionsCopilot";
 
 function requestSignature(req: OptionIntentRequest) {
@@ -116,7 +119,7 @@ function CopilotForm({ pending, onSubmit, onDraftChange }: {
   </form>;
 }
 
-export function OptionsCopilotBuilder({ onCreated, onClose }: { onCreated?: (plan: Plan) => void; onClose: () => void }) {
+function QuickOptionProposal({ onCreated }: { onCreated?: (plan: Plan) => void }) {
   const qc = useQueryClient();
   const { openAgentPrompt } = useOutletContext<AgentShellOutletContext | undefined>() ?? {};
   const propose = useOptionsCopilotProposal();
@@ -128,17 +131,7 @@ export function OptionsCopilotBuilder({ onCreated, onClose }: { onCreated?: (pla
   });
   const stale = !!propose.data && submittedSig !== null && currentSig !== null && submittedSig !== currentSig;
 
-  return <section className="foundation-card copilot-builder" data-agent-hidden="" aria-label="Options Copilot">
-    <header className="copilot-header">
-      <div className="copilot-title-group">
-        <span className="plan-type-icon option"><SlidersHorizontal aria-hidden="true" size={18} /></span>
-        <div>
-          <h2>Plain-English Options Copilot</h2>
-          <p>Tell Orbit your direction and max loss. We find the levels and compare 3 capped-risk structures.</p>
-        </div>
-      </div>
-      <Button type="button" onClick={onClose}>Close</Button>
-    </header>
+  return <>
     <CopilotForm pending={propose.isPending} onDraftChange={setCurrentSig}
       onSubmit={(req) => { const sig = requestSignature(req); setSubmittedSig(sig); setCurrentSig(sig); propose.mutate(req); }} />
     {propose.error && <p role="alert">{planError(propose.error)}</p>}
@@ -148,5 +141,75 @@ export function OptionsCopilotBuilder({ onCreated, onClose }: { onCreated?: (pla
       onAskAgent={openAgentPrompt ? (choice) => openAgentPrompt(buildCopilotAgentPrompt(propose.data!, choice), {
         replace: true, ticker: propose.data!.underlying_symbol,
       }) : undefined} />}
+  </>;
+}
+
+function ReviewOptionDraft({ result, notice, busy, onStage, onCancel }: {
+  result: OptionComparisonResult; notice: string | null; busy: boolean; onStage: () => void; onCancel: () => void;
+}) {
+  const contract = result.contracts[0];
+  return <section className="option-compare-review" aria-label="Review editable option draft">
+    <div><h3>Review editable draft</h3>
+      <p><strong>{result.symbol} {describeOptionContract(contract)}</strong> · {formatOptionDate(contract.candidate.long.expiry)} expiry</p>
+      <p>{formatUsd(contract.cost)} per unit · {contract.reward_risk.toFixed(2)}× modeled reward / risk</p>
+      <p>Orbit rechecks the debit before saving. You can edit the plan from Plans.</p>
+      {notice && <p role="status">{notice}</p>}
+    </div>
+    <div><Button type="button" disabled={busy} onClick={onStage}>Recheck and stage draft</Button>
+      <Button type="button" disabled={busy} onClick={onCancel}>Cancel review</Button></div>
+  </section>;
+}
+
+function ComparedThesis({ thesis, spot, onEdit }: { thesis: OptionThesis; spot: number | null; onEdit: () => void }) {
+  return <section className="option-compare-summary" aria-label="Compared thesis">
+    <div><strong>{thesis.symbol}</strong> {thesis.direction === "up" ? "Bullish" : "Bearish"}
+      {spot != null && <span> · Spot {formatUsd(spot)}</span>}
+    </div>
+    <Button type="button" onClick={onEdit}>Edit inputs</Button>
+    <dl>{[{ label: "Trigger", value: formatUsd(thesis.trigger) }, { label: "Target", value: formatUsd(thesis.target) },
+      { label: "Invalidation", value: formatUsd(thesis.invalidation) }, { label: "Max debit", value: formatUsd(thesis.max_debit) },
+      { label: "Expiry range", value: `${thesis.min_dte}–${thesis.max_dte} DTE` }].map(({ label, value }) =>
+      <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+  </section>;
+}
+
+function GuidedOptionComparison({ onCreated }: { onCreated?: (plan: Plan) => void }) {
+  const flow = useOptionComparison(onCreated);
+  const [editing, setEditing] = useState(false);
+  const { compare, selection, changed } = flow;
+  const scan = compare.data;
+  const checked = selection.view;
+  const busy = compare.isPending || selection.review.isPending || selection.stage.isPending;
+  const error = compare.error ?? selection.review.error ?? selection.stage.error;
+  const collapsed = !!scan?.result.contracts.length && !editing && !changed && !compare.isPending;
+  return <div className="option-compare">
+    {collapsed && <ComparedThesis thesis={scan.request.thesis} spot={scan.result.underlying_price}
+      onEdit={() => { setEditing(true); flow.update(null); }} />}
+    <div hidden={collapsed}>
+      <OptionThesisForm busy={busy} onChange={flow.update} spot={changed ? null : scan?.result.underlying_price}
+        onSubmit={(thesis) => { setEditing(false); flow.submit(thesis); }} />
+    </div>
+    {error && <p role="alert">{planError(error)}</p>}
+    {checked && !changed && <ReviewOptionDraft result={checked.result} notice={selection.notice} busy={busy}
+      onStage={() => selection.stage.mutate(checked)} onCancel={() => selection.setView(null)} />}
+    {scan && <ContractComparison key={scan.result.checked_at} result={scan.result} thesis={scan.request.thesis}
+      changed={changed || editing} busy={busy} onReview={flow.review} />}
+  </div>;
+}
+
+export function OptionsCopilotBuilder({ onCreated, onClose }: { onCreated?: (plan: Plan) => void; onClose: () => void }) {
+  const [quick, setQuick] = useState(false);
+  return <section className="foundation-card copilot-builder" data-agent-hidden="" aria-label="Options Copilot">
+    <header className="copilot-header">
+      <div className="copilot-title-group">
+        <span className="plan-type-icon option"><SlidersHorizontal aria-hidden="true" size={18} /></span>
+        <h2>{quick ? "Quick options proposal" : "Compare option contracts"}</h2>
+      </div>
+      <div className="option-compare-header-actions">
+        <Button type="button" onClick={() => setQuick(!quick)}>{quick ? "Back to comparison" : "Quick proposal"}</Button>
+        <Button type="button" onClick={onClose}>Close</Button>
+      </div>
+    </header>
+    {quick ? <QuickOptionProposal onCreated={onCreated} /> : <GuidedOptionComparison onCreated={onCreated} />}
   </section>;
 }

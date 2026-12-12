@@ -1,5 +1,8 @@
 import { sidecarRequest } from "@/lib/sidecarClient";
 import type { OptionPosition } from "@/types/liveOptions";
+import type {
+  CancelOptionExit, ConfirmedOptionExit, OptionExitPreview, OptionExitRequest, OptionExitResult, OptionExitStatus,
+} from "@/types/optionManagement";
 import type { WorkingOrderCancellationStatus } from "@/types/workingOrderCancellation";
 import { planError } from "../plans/api";
 
@@ -215,6 +218,14 @@ export const liveApi = {
     ),
   exitTrade: (planId: string) =>
     sidecarRequest<{ plan_id: string; quantity: string }>("POST", `/engine/live/trades/${planId}/exit`),
+  optionExitStatus: (planId: string) =>
+    sidecarRequest<OptionExitStatus>("GET", `/engine/live/option-exits/${encodeURIComponent(planId)}`),
+  previewOptionExit: (request: OptionExitRequest) =>
+    sidecarRequest<OptionExitPreview>("POST", "/engine/live/option-exits/preview", request),
+  submitOptionExit: (request: ConfirmedOptionExit) =>
+    sidecarRequest<OptionExitResult>("POST", "/engine/live/option-exits/submit", request),
+  cancelOptionExit: (request: CancelOptionExit) =>
+    sidecarRequest<OptionExitResult>("POST", "/engine/live/option-exits/cancel", request),
   cancelRemainder: (planId: string) =>
     sidecarRequest<{ plan_id: string; canceled: unknown[] }>("POST", `/engine/live/trades/${planId}/cancel-remainder`),
   flattenOrbit: () =>

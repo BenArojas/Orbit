@@ -31,6 +31,7 @@ describe("OptionsCopilotBuilder", () => {
   it("renders plain-English risk card, collapsible pro details, and XSP hint", async () => {
     vi.mocked(optionsApi.proposeIntent).mockResolvedValue(MOCK_RESPONSE);
     render(<QueryClientProvider client={new QueryClient()}><OptionsCopilotBuilder onClose={() => undefined} /></QueryClientProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Quick proposal" }));
     fireEvent.click(screen.getByRole("button", { name: /Propose 3 options/i }));
     await waitFor(() => expect(screen.getByText(/Steady \(Debit Spread\)/i)).toBeInTheDocument());
     expect(screen.getByText(/Max you can lose: \$400/i)).toBeInTheDocument();
@@ -41,6 +42,7 @@ describe("OptionsCopilotBuilder", () => {
     vi.mocked(optionsApi.proposeIntent).mockClear();
     vi.mocked(optionsApi.proposeIntent).mockResolvedValue(MOCK_RESPONSE);
     render(<QueryClientProvider client={new QueryClient()}><OptionsCopilotBuilder onClose={() => undefined} /></QueryClientProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Quick proposal" }));
 
     // Expand custom levels, enter a value, then collapse before proposing -> should submit null levels
     fireEvent.click(screen.getByRole("button", { name: /Custom price levels/i }));

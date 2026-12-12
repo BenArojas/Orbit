@@ -228,3 +228,39 @@
   .live-option-context:has(.live-option-legs):has(.live-option-levels),
   .live-option-context:has(.live-option-legs):has(.live-option-attention) { grid-template-columns:minmax(0,1fr); }
 }
+.option-exit-ticket {
+  padding:12px 14px; display:grid; gap:12px; border:1px solid var(--edge); border-radius:9px;
+  background:var(--raise); color:var(--ink);
+}
+.option-exit-ticket header, .option-exit-status, .option-exit-actions {
+  display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px 12px;
+}
+.option-exit-ticket h3, .option-exit-ticket p { margin:0; }
+.option-exit-ticket p, .option-exit-ticket label, .option-exit-ticket dt { color:var(--ink2); }
+.option-exit-form { display:grid; grid-template-columns:repeat(2,minmax(95px,145px)) auto; gap:8px 12px; align-items:end; justify-content:start; }
+.option-exit-form label { display:grid; gap:4px; min-width:0; }
+.option-exit-form input {
+  min-width:0; min-height:38px; width:100%; padding:6px 8px; background:var(--card);
+  color:var(--ink); border:1px solid var(--edge); border-radius:7px; font:inherit;
+}
+.live-workspace .option-exit-ticket :is(label,input) { margin-block-end:0; }
+.option-exit-form > button { min-height:38px; margin:0; align-self:end; }
+.option-exit-review, .option-exit-status { border-block-start:1px solid var(--edge); padding-block-start:10px; }
+.option-exit-review { display:grid; justify-items:start; gap:8px; }
+.option-exit-review dl { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); width:100%; gap:8px 15px; margin:0; }
+.option-exit-review dd { font-size:1.15rem; font-weight:700; color:var(--ink); margin:0; font-variant-numeric:tabular-nums; }
+.option-exit-review dd[data-tone="gain"] { color:var(--up); }
+.option-exit-review dd[data-tone="loss"] { color:var(--down); }
+.option-exit-review small { color:var(--ink2); }
+.option-exit-confirm-row { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; }
+.live-workspace .option-exit-ticket label.option-exit-confirm,
+.option-exit-ticket label.option-exit-confirm { display:inline-flex; align-items:center; gap:10px; }
+.live-workspace .option-exit-ticket label.option-exit-confirm input,
+.option-exit-ticket label.option-exit-confirm input { width:16px; height:16px; margin:0; accent-color:var(--c30); }
+.option-exit-paper-badge { background:var(--card); color:var(--ink2); font-weight:650; border-radius:7px; padding:4px 8px; }
+.option-exit-ticket [role="alert"] { color:var(--down); }
+@container (max-width:460px) {
+  .option-exit-form { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .option-exit-form > button { grid-column:1 / -1; justify-self:start; }
+  .option-exit-review dl { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}

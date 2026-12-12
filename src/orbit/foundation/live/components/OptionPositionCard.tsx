@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
 import type { OptionLeg, OptionPosition, OptionQuote } from "@/types/liveOptions";
@@ -6,6 +6,8 @@ import { RiskReducingButton } from "../../safety";
 import { fmtMoney, fmtSignedMoney, liveError, type LiveOrbitTrade } from "../api";
 import { LIVE_KEY } from "../liveKeys";
 import { useExitMutations } from "../useExitMutations";
+import { isWorkingOptionExit, useOptionManagement } from "../useOptionManagement";
+import { OptionExitTicket } from "./OptionExitTicket";
 
 const number = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 const price = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -192,26 +194,35 @@ function OptionDetails({ position }: { position: OptionPosition }) {
 function OptionFooter({ trade, position }: { trade: LiveOrbitTrade; position: OptionPosition }) {
   const query = useQueryClient();
   const { exitTrade, cancelArmed, cancelRemainder } = useExitMutations(trade);
+  const management = useOptionManagement(trade.plan_id);
+  const [ticketOpen, setTicketOpen] = useState(false);
   const checking = position.state === "check_positions";
   const spread = position.kind === "option_spread";
-  const reason = position.state === "closed" ? null : position.attention_reason ?? trade.exit_block_reason;
+  const pending = management.available && isWorkingOptionExit(management.status.data?.active?.status);
+  const singleExit = !spread && !checking && !trade.exit_block_reason && trade.can_exit;
+  const manage = management.available && position.state === "open" && !trade.partial_fill?.can_cancel_remainder && (spread || singleExit);
+  const reason = position.state === "closed" ? null : position.attention_reason ?? (manage ? null : trade.exit_block_reason);
   return <>
     <div className="live-option-footer">
       <span>{checking ? "Check positions at IBKR." : reason}</span>
       <div className="live-option-actions">
         <OptionDetails position={position} />
         {checking && <Button onClick={() => void query.invalidateQueries({ queryKey: LIVE_KEY })}>Refresh positions</Button>}
-        {!spread && !checking && !trade.exit_block_reason && trade.can_exit && (
+        {management.available && !pending && !ticketOpen && (manage || management.status.data?.active) &&
+          <Button type="button" onClick={() => setTicketOpen(true)}>{manage ? "Manage paper exit" : "View paper exit"}</Button>}
+        {!pending && singleExit && (
           <RiskReducingButton disabled={exitTrade.isPending} label="Exit now" onAction={() => exitTrade.mutate()} />
         )}
-        {!checking && trade.can_cancel_armed && (
+        {!pending && !checking && trade.can_cancel_armed && (
           <RiskReducingButton disabled={cancelArmed.isPending} label="Cancel armed order" onAction={() => cancelArmed.mutate()} />
         )}
-        {!spread && !checking && trade.partial_fill?.can_cancel_remainder && (
+        {!pending && !spread && !checking && trade.partial_fill?.can_cancel_remainder && (
           <RiskReducingButton disabled={cancelRemainder.isPending} label="Cancel the rest" onAction={() => cancelRemainder.mutate()} />
         )}
       </div>
     </div>
+    {management.available && (pending || ticketOpen) && <OptionExitTicket
+      planId={trade.plan_id} position={position} management={management} onClose={() => setTicketOpen(false)} />}
     {[exitTrade.error, cancelArmed.error, cancelRemainder.error].map((error, index) =>
       error && <p key={index} role="alert">{liveError(error)}</p>)}
   </>;

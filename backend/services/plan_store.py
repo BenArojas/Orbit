@@ -185,6 +185,78 @@ class PlanStore:
             (plan_id,),
         ))
 
+    async def option_exit_records(self, plan_id: str) -> list[dict]:
+        rows = await self._run_read(lambda: self._fetchall(
+            "SELECT payload FROM engine_events WHERE plan_id=? AND kind='option_exit_claim' ORDER BY rowid DESC",
+            (plan_id,),
+        ))
+        return [json.loads(row["payload"]) for row in rows]
+
+    async def claim_option_exit(self, plan_id, revision, record, leg):
+        order_ref = record["order_ref"]
+        event_id = f"option-exit:{order_ref}"
+
+        def write():
+            with self._conn:
+                self._conn.execute("BEGIN IMMEDIATE")
+                previous = self._fetchone("SELECT payload FROM engine_events WHERE event_id=?", (event_id,))
+                if previous:
+                    return False, json.loads(previous["payload"])
+                plan = self._fetchone(
+                    "SELECT revision, account_hash FROM engine_plans JOIN engine_bindings "
+                    "ON engine_plans.id=engine_bindings.plan_id WHERE engine_plans.id=?", (plan_id,),
+                )
+                if not plan or plan["revision"] != revision or plan["account_hash"] != record["account_hash"]:
+                    raise PlanConflict("Plan revision or account binding changed. Preview again.")
+                active = self._fetchone(
+                    "SELECT 1 FROM engine_events WHERE plan_id=? AND kind='option_exit_claim' "
+                    "AND json_extract(payload, '$.status') NOT IN ('filled','canceled','not_sent')", (plan_id,),
+                )
+                if active:
+                    raise PlanConflict("An option exit is pending. Check its broker status first.")
+                self._conn.execute("INSERT INTO engine_orders VALUES (?, ?, ?, ?, 1)",
+                                   (order_ref, plan_id, revision, json.dumps(leg, allow_nan=False)))
+                self._conn.execute("INSERT INTO engine_events VALUES (?, ?, 'option_exit_claim', ?)",
+                                   (event_id, plan_id, json.dumps(record, allow_nan=False)))
+                return True, record
+
+        return await self._run_write(write)
+
+    async def update_option_exit(self, order_ref: str, changes: dict) -> dict:
+        event_id = f"option-exit:{order_ref}"
+
+        def write():
+            with self._conn:
+                self._conn.execute("BEGIN IMMEDIATE")
+                row = self._fetchone("SELECT payload FROM engine_events WHERE event_id=?", (event_id,))
+                if row is None:
+                    raise KeyError("Option exit claim not found")
+                current = json.loads(row["payload"])
+                if current["status"] in {"filled", "canceled", "not_sent"}:
+                    return current
+                updated = {**current, **changes}
+                self._conn.execute("UPDATE engine_events SET payload=? WHERE event_id=?",
+                                   (json.dumps(updated, allow_nan=False), event_id))
+                return updated
+
+        return await self._run_write(write)
+
+    async def reserve_option_exit_cancel(self, order_ref: str) -> bool:
+        event_id = f"option-exit:{order_ref}"
+
+        def write():
+            with self._conn:
+                self._conn.execute("BEGIN IMMEDIATE")
+                result = self._conn.execute(
+                    "UPDATE engine_events SET payload=json_set(payload, '$.cancel_requested', json('true'), "
+                    "'$.status', 'cancel_pending') WHERE event_id=? AND kind='option_exit_claim' "
+                    "AND json_extract(payload, '$.status') IN ('working','partially_filled') "
+                    "AND coalesce(json_extract(payload, '$.cancel_requested'), 0)=0", (event_id,),
+                )
+                return result.rowcount == 1
+
+        return await self._run_write(write)
+
     async def engine_plan_events(self, plan_id):
         rows = await self._run_read(lambda: self._fetchall(
             "SELECT event_id, plan_id, kind, payload FROM engine_events WHERE plan_id=? ORDER BY rowid",

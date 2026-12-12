@@ -4,6 +4,8 @@ import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
+from domain.option_positions import reconcile_option_fills
+from models.live_options import OptionEvidence
 from models.plan_engine import PlanDraft
 from services.plan_values import ET, number
 
@@ -90,6 +92,8 @@ def _apply_fill(fill, refs, filled_by_ref, multiplier, policies, now_fn, acc, *,
 
 
 def _plan_fill_state(plan_id, fills, refs, draft, policies, now_fn, today):
+    if any(json.loads(refs[fill["order_ref"]]["payload"]).get("role") == "option_exit" for fill in fills):
+        return _managed_option_fill_state(plan_id, fills, refs, draft, now_fn(), today)
     multiplier = 100 if draft.instrument in ("option", "option_spread") else 1
     filled_by_ref = {}
     acc = {"bought": Decimal(0), "sold": Decimal(0), "cash": Decimal(0), "fees": Decimal(0),
@@ -123,6 +127,40 @@ def _plan_fill_state(plan_id, fills, refs, draft, policies, now_fn, today):
              "net_realized": str(net) if net is not None else None,
              "closed_at": last.isoformat() if closed and last else None, "executions": acc["executions"]}
     return state, acc["cooldown"], loss, incomplete
+
+
+def _managed_option_fill_state(plan_id, fills, refs, draft, now, today):
+    matched = {fill["order_ref"]: refs[fill["order_ref"]] for fill in fills}
+    orders = {ref: {"account_hash": row["account_hash"], "leg": json.loads(row["payload"])}
+              for ref, row in matched.items()}
+    executions, latest = [], None
+    for fill in fills:
+        try:
+            timestamp = datetime.fromisoformat(fill["executed_at"])
+            if timestamp.tzinfo is None or timestamp > now + timedelta(seconds=5) or fill.get("currency") != "USD":
+                raise ValueError("Invalid execution")
+            latest = max(latest, timestamp) if latest else timestamp
+            executions.append({key: fill[key] for key in ("execution_id", "order_ref", "executed_at", "quantity", "price", "side")})
+        except (KeyError, ValueError, TypeError):
+            return _unresolved_option_state(plan_id)
+    evidence = OptionEvidence(draft=draft, now=now, account=fills[0].get("account"), orders=orders, fills=fills, holdings=[])
+    confirmed = reconcile_option_fills(evidence)
+    if confirmed.reason:
+        return _unresolved_option_state(plan_id)
+    closed = confirmed.bought > 0 and confirmed.bought == confirmed.sold
+    net = ((confirmed.proceeds - confirmed.debit) * 100 - confirmed.fees
+           if closed and confirmed.fees is not None else None)
+    loss = max(Decimal(0), -net) if net is not None and latest.astimezone(ET).date() == today else Decimal(0)
+    state = {"plan_id": plan_id, "bought": str(confirmed.bought), "sold": str(confirmed.sold),
+             "open_quantity": str(confirmed.bought - confirmed.sold), "status": "closed" if closed else "open",
+             "net_realized": str(net) if net is not None else None, "closed_at": latest.isoformat() if closed else None,
+             "executions": executions}
+    return state, None, loss, confirmed.fees is None
+
+
+def _unresolved_option_state(plan_id):
+    return ({"plan_id": plan_id, "bought": "0", "sold": "0", "open_quantity": "0", "status": "unresolved",
+             "net_realized": None, "closed_at": None, "executions": []}, None, Decimal(0), True)
 
 
 async def reconcile_ledger(engine):

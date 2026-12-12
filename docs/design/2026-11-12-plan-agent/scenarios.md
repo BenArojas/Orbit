@@ -146,7 +146,7 @@ the underlying visible if it is fresh. A prior close alone cannot supply a curre
 single-leg exit remains available subject to the existing broker checks. Disconnect and reconnect the
 mock broker. Reading the position must neither submit an order nor cancel one.
 
-**25. Compare contracts using the same stock move** (future design)
+**25. Compare contracts using the same stock move**
 For a fictional $100 stock, compare a move to $105 with invalidation at $98 after ten days. Two
 contracts with 52 days to expiry fit a $400 debit cap. The $337 contract models +$295 and −$141
 (2.09×). The $193 contract models +$189 and −$100 (1.89×). Show both costs and reprice the same
@@ -154,3 +154,17 @@ levels seven days later with volatility four points lower. The rounded ratios fa
 These illustrative values use Orbit's existing European model, 20% and 21.5% starting volatility,
 a 4.5% model rate, a $0.04 allowance on each side, a 100× multiplier and no commissions. They are
 examples for checking presentation only.
+
+**26. Reduce a paper spread and confirm what remains**
+Start with two debit verticals at $2 each and a verified multiplier of 100. Preview one unit at a
+$2.50 credit. The preview shows $250 gross proceeds, $50 gross profit and $200 remaining entry debit.
+No order is sent during preview. Confirm once. Repeated clicks or a restart must not duplicate the
+order. A fill leaves one long leg and one short leg in the account. Close the remaining spread at
+$1.75. With $3 total fees, net realized P&L is $22. Verify that summary fills, leg fills and both
+representations together agree. Missing the buyback without a summary leaves the result unresolved.
+
+**27. Keep an unconfirmed exit visible**
+Simulate an interrupted acknowledgement after a paper limit order is sent. Restart against the same
+database. Verify that status is uncertain and that a retry or Flatten sends no second order. For a
+verified working order, request cancellation twice and confirm a single broker request. Switch to a
+live account and verify the paper ticket cannot submit or cancel orders.
