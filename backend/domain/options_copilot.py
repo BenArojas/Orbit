@@ -159,7 +159,7 @@ def _pick_spread_legs(strikes: list[MiniChainStrike], right: Literal["C", "P"], 
     if long_pick is None:
         return None
     long_strike, long_leg = long_pick
-    if long_leg.ask is None or long_leg.ask <= 0:
+    if classify_liquidity(long_leg.bid, long_leg.ask, long_leg.volume)[0] == "unavailable":
         return None
     valid_shorts = [
         (r.strike, leg)
@@ -167,6 +167,7 @@ def _pick_spread_legs(strikes: list[MiniChainStrike], right: Literal["C", "P"], 
         if (r.strike > long_strike if right == "C" else r.strike < long_strike)
         and (leg := _leg_for(r, right)) is not None
         and leg.bid is not None and leg.bid > 0
+        and leg.ask is not None and leg.ask >= leg.bid
     ]
     if not valid_shorts:
         return None
@@ -245,7 +246,10 @@ def _smaller_underlying_hint(symbol: str, budget: Decimal, choices: list[OptionC
     spec = get_index_spec(symbol)
     if not (spec and spec.smaller_alternative and spec.smaller_budget_threshold):
         return None
-    if float(budget) < spec.smaller_budget_threshold or all(c.risk_card.contracts == 0 for c in choices):
+    quoted = [c for c in choices if c.risk_card.liquidity_status != "unavailable"]
+    if not quoted:
+        return None
+    if float(budget) < spec.smaller_budget_threshold or all(c.risk_card.contracts == 0 for c in quoted):
         return (
             f"Budget ${budget:.0f} is tight for {symbol}. "
             f"Consider {spec.smaller_alternative} (1/10th-size Mini-{symbol}) for tighter sizing."

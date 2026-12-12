@@ -37,15 +37,21 @@ function CopilotResults({ data, stale, saving, onStage, onAskAgent }: {
       Inputs changed since this scan. Click Propose 3 options to update these structures.
     </p>}
     {data.smaller_underlying_hint && <div className="copilot-hint-callout" role="status">{data.smaller_underlying_hint}</div>}
-    {missingSpread && data.choices.length > 0 && (
+    {data.choices.length === 0 ? (
       <p className="copilot-note-inline" role="status">
-        Debit spread omitted because two-sided live bid/ask quotes are needed to price both legs.
+        No option contracts could be priced for this expiry and direction. Check live option quotes or try another timeframe.
       </p>
-    )}
-    <div className="copilot-choices-grid" data-count={data.choices.length}>
-      {data.choices.map((choice) => <CopilotChoiceCard key={choice.tier} choice={choice} saving={saving}
-        onStage={onStage} onAskAgent={onAskAgent} />)}
-    </div>
+    ) : <>
+      {missingSpread && (
+        <p className="copilot-note-inline" role="status">
+          Debit spread omitted because two-sided live bid/ask quotes are needed to price both legs.
+        </p>
+      )}
+      <div className="copilot-choices-grid" data-count={data.choices.length}>
+        {data.choices.map((choice) => <CopilotChoiceCard key={choice.tier} choice={choice} saving={saving} stale={stale}
+          onStage={onStage} onAskAgent={onAskAgent} />)}
+      </div>
+    </>}
   </div>;
 }
 
@@ -63,14 +69,14 @@ function CopilotForm({ pending, onSubmit, onDraftChange }: {
   const [targetLevel, setTargetLevel] = useState("");
   const [stopLevel, setStopLevel] = useState("");
 
-  const buildReq = (patch?: Partial<OptionIntentRequest>): OptionIntentRequest => ({
+  const buildReq = (patch?: Partial<OptionIntentRequest>, includeLevels = showLevels): OptionIntentRequest => ({
     symbol: (patch?.symbol ?? symbol).trim().toUpperCase(),
     direction: patch?.direction ?? direction,
     timeframe: patch?.timeframe ?? timeframe,
     risk_budget: patch?.risk_budget ?? riskBudget,
-    trigger_level: (patch?.trigger_level !== undefined ? patch.trigger_level : triggerLevel)?.trim() || null,
-    target_level: (patch?.target_level !== undefined ? patch.target_level : targetLevel)?.trim() || null,
-    stop_level: (patch?.stop_level !== undefined ? patch.stop_level : stopLevel)?.trim() || null,
+    trigger_level: includeLevels ? ((patch?.trigger_level !== undefined ? patch.trigger_level : triggerLevel)?.trim() || null) : null,
+    target_level: includeLevels ? ((patch?.target_level !== undefined ? patch.target_level : targetLevel)?.trim() || null) : null,
+    stop_level: includeLevels ? ((patch?.stop_level !== undefined ? patch.stop_level : stopLevel)?.trim() || null) : null,
   });
 
   const handle = (event: React.FormEvent) => {
@@ -78,18 +84,28 @@ function CopilotForm({ pending, onSubmit, onDraftChange }: {
     onSubmit(buildReq());
   };
 
+  function toggleLevels() {
+    const next = !showLevels;
+    setShowLevels(next);
+    onDraftChange(requestSignature(buildReq(undefined, next)));
+  }
+
   return <form onSubmit={handle} className="copilot-form">
     <CopilotMainFields symbol={symbol} direction={direction} timeframe={timeframe} riskBudget={riskBudget}
-      onSymbol={(v) => { setSymbol(v); onDraftChange(requestSignature(buildReq({ symbol: v }))); }}
+      onSymbol={(v) => {
+        setSymbol(v);
+        setTriggerLevel(""); setTargetLevel(""); setStopLevel("");
+        onDraftChange(requestSignature(buildReq({ symbol: v, trigger_level: null, target_level: null, stop_level: null })));
+      }}
       onDirection={(v) => { setDirection(v); onDraftChange(requestSignature(buildReq({ direction: v }))); }}
       onTimeframe={(v) => { setTimeframe(v); onDraftChange(requestSignature(buildReq({ timeframe: v }))); }}
       onRiskBudget={(v) => { setRiskBudget(v); onDraftChange(requestSignature(buildReq({ risk_budget: v }))); }} />
     {showLevels && <CopilotLevelFields triggerLevel={triggerLevel} targetLevel={targetLevel} stopLevel={stopLevel}
-      onTrigger={(v) => { setTriggerLevel(v); onDraftChange(requestSignature(buildReq({ trigger_level: v }))); }}
-      onTarget={(v) => { setTargetLevel(v); onDraftChange(requestSignature(buildReq({ target_level: v }))); }}
-      onStop={(v) => { setStopLevel(v); onDraftChange(requestSignature(buildReq({ stop_level: v }))); }} />}
+      onTrigger={(v) => { setTriggerLevel(v); onDraftChange(requestSignature(buildReq({ trigger_level: v }, true))); }}
+      onTarget={(v) => { setTargetLevel(v); onDraftChange(requestSignature(buildReq({ target_level: v }, true))); }}
+      onStop={(v) => { setStopLevel(v); onDraftChange(requestSignature(buildReq({ stop_level: v }, true))); }} />}
     <div className="copilot-actions">
-      <button type="button" className="copilot-levels-toggle" aria-expanded={showLevels} onClick={() => setShowLevels((v) => !v)}>
+      <button type="button" className="copilot-levels-toggle" aria-expanded={showLevels} onClick={toggleLevels}>
         <span>{showLevels ? "Hide custom price levels" : "Custom price levels (optional)"}</span>
         {showLevels ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
       </button>

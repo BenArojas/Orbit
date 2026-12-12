@@ -12,6 +12,13 @@ from services.tws_field_values import _quote_val as _safe_float
 OPTION_QUOTE_FIELDS = "31,84,86,85,88,7762,7308"
 
 
+def _first_present(mapping: dict[str, object], *keys: str) -> object:
+    for key in keys:
+        if mapping.get(key) is not None:
+            return mapping[key]
+    return None
+
+
 class OptionLookupError(LookupError):
     """Raised when IBKR cannot resolve option-chain data."""
 
@@ -106,13 +113,13 @@ class OptionService:
             right=right,
             type=side,
             symbol=str(row.get("symbol") or quote.get("55") or ""),
-            lastPrice=_safe_float(quote.get("31") or quote.get("lastPrice")),
-            bid=_safe_float(quote.get("84") or quote.get("bid")),
-            ask=_safe_float(quote.get("86") or quote.get("ask")),
-            volume=_safe_float(quote.get("7762") or quote.get("volume")),
-            delta=_safe_float((quote.get("greeks") or {}).get("delta", quote.get("7308") or quote.get("delta"))),
-            bidSize=_safe_float(quote.get("88") or quote.get("bidSize")),
-            askSize=_safe_float(quote.get("85") or quote.get("askSize")),
+            lastPrice=_safe_float(_first_present(quote, "31", "lastPrice")),
+            bid=_safe_float(_first_present(quote, "84", "bid")),
+            ask=_safe_float(_first_present(quote, "86", "ask")),
+            volume=_safe_float(_first_present(quote, "7762", "volume")),
+            delta=_safe_float(_first_present(quote.get("greeks") or {}, "delta") if _first_present(quote.get("greeks") or {}, "delta") is not None else _first_present(quote, "7308", "delta")),
+            bidSize=_safe_float(_first_present(quote, "88", "bidSize")),
+            askSize=_safe_float(_first_present(quote, "85", "askSize")),
             greeks=quote.get("greeks"),
             greeks_status="available" if quote.get("greeks") and all(
                 quote["greeks"].get(key) is not None for key in ("delta", "gamma", "theta", "vega", "impliedVol")

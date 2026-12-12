@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { Button } from "@ui-sdk/react/button";
 import { GitFork, MessageSquare } from "lucide-react";
@@ -20,13 +20,22 @@ export function PlanEditor({ plan, close }: { plan?: Plan; close: () => void }) 
   const state = usePlanDraft(plan, close);
   const { openAgentPrompt } = useOutletContext<AgentShellOutletContext | undefined>() ?? {};
   const [picked, setPicked] = useState<OptionContract | undefined>(undefined);
+  const lastAutoEntry = useRef<string | null>(null);
   const { draft, save, update, sizingCurrent } = state;
+  const entryRef = useRef(draft.entry);
+  entryRef.current = draft.entry;
   const select = useCallback((conid: number) => update({ conid }), [update]);
-  const fillPremium = useCallback((entry: string) => update({ entry }), [update]);
+  const fillPremium = useCallback((entry: string, auto = false) => {
+    if (auto && entryRef.current.trim() && entryRef.current !== lastAutoEntry.current) return;
+    lastAutoEntry.current = entry;
+    update({ entry });
+  }, [update]);
   const contract = state.size.data;
+  const activePicked = picked && picked.contractId === draft.conid ? picked : undefined;
+  const isSpread = draft.instrument === "option_spread";
   const askAgent = () => {
-    const ticker = picked?.symbol || contract?.symbol || null;
-    openAgentPrompt?.(buildOptionAgentPrompt(draft, picked, contract), { replace: true, ticker });
+    const ticker = draft.spread?.underlying_symbol || activePicked?.symbol || contract?.symbol || null;
+    openAgentPrompt?.(buildOptionAgentPrompt(draft, activePicked, contract), { replace: true, ticker });
   };
 
   return <form className="foundation-card option-editor" data-agent-hidden="" aria-label="Option plan"
@@ -35,8 +44,9 @@ export function PlanEditor({ plan, close }: { plan?: Plan; close: () => void }) 
       <div className="option-editor-title">
         <span className="plan-type-icon option"><GitFork aria-hidden="true" size={18} /></span>
         <div>
-          <h2>{plan ? "Edit option plan" : "Plan an option"}</h2>
-          <p>Long single-leg call or put, sized strictly to your dollar risk budget.</p>
+          <h2>{plan ? (isSpread ? "Edit vertical spread plan" : "Edit option plan") : "Plan an option"}</h2>
+          <p>{isSpread ? "Defined-risk vertical debit spread, sized strictly to your dollar risk budget."
+            : "Long single-leg call or put, sized strictly to your dollar risk budget."}</p>
         </div>
       </div>
       <div className="option-editor-head-actions">
@@ -47,7 +57,7 @@ export function PlanEditor({ plan, close }: { plan?: Plan; close: () => void }) 
       </div>
     </header>
     {draft.conid > 0 && <div className="option-editor-badges">
-      <CatalystBadge conid={draft.conid} symbol={picked?.symbol ?? contract?.symbol ?? undefined} />
+      <CatalystBadge conid={draft.conid} symbol={draft.spread?.underlying_symbol ?? activePicked?.symbol ?? contract?.symbol ?? undefined} />
       <PlanCorrelationWarning conid={draft.conid} />
     </div>}
     <fieldset disabled={save.isPending} className="option-editor-grid">
@@ -58,7 +68,7 @@ export function PlanEditor({ plan, close }: { plan?: Plan; close: () => void }) 
           <h3>Premium and risk</h3>
           <div className="option-premium-fields">
             <label>Option premium limit ($)<input aria-label="Option premium limit" inputMode="decimal" placeholder="e.g. 4.20"
-              value={draft.entry} onChange={(event) => update({ entry: event.target.value })} /></label>
+              value={draft.entry} onChange={(event) => { lastAutoEntry.current = null; update({ entry: event.target.value }); }} /></label>
             <label>Risk budget ($)<input aria-label="Risk budget" inputMode="decimal" placeholder="500" value={draft.risk_budget}
               onChange={(event) => update({ risk_budget: event.target.value })} /></label>
           </div>

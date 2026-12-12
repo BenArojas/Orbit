@@ -45,7 +45,7 @@ export function MiniOptionChain({
 }) {
   const query = useMiniOptionChain(underlyingConid, expiration, 5);
   if (!underlyingConid || !expiration) return null;
-  if (query.isFetching) return <div className="mini-option-chain mini-chain-status" role="status">Loading ATM mini-chain…</div>;
+  if (query.isPending) return <div className="mini-option-chain mini-chain-status" role="status">Loading ATM mini-chain…</div>;
   if (query.error) return <div className="mini-option-chain mini-chain-status" role="alert">{planError(query.error)}</div>;
   const data = query.data;
   const listedRows = (data?.strikes ?? []).filter((row) => row.call || row.put);

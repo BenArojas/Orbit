@@ -5,7 +5,7 @@ import { OptionPicker } from "./OptionPicker";
 
 export function OptionContractSection({ plan, conid, contract, select, onFillPremium, onPickedChange }: {
   plan?: Plan; conid: number; contract?: Sized; select: (conid: number) => void;
-  onFillPremium?: (price: string) => void; onPickedChange?: (picked: OptionContract | undefined) => void;
+  onFillPremium?: (price: string, auto?: boolean) => void; onPickedChange?: (picked: OptionContract | undefined) => void;
 }) {
   const [manualConid, setManualConid] = useState(false);
   return <section className="option-editor-section">

@@ -350,6 +350,7 @@
 [data-theme="dark"] .copilot-builder input::placeholder { color:var(--ink2); opacity:.85; }
 [data-theme="dark"] .copilot-hint-callout { color:var(--ink); background:color-mix(in srgb,var(--c30) 16%,var(--card)); border-color:color-mix(in srgb,var(--c30) 45%,var(--edge)); }
 
+@supports not (grid-template-rows: subgrid) { .copilot-choice { display:flex; flex-direction:column; grid-row:auto; gap:9px; } .copilot-card-bottom { margin-top:auto; } }
 @media(max-width:1020px) { .copilot-choices-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .copilot-choice { display:flex; flex-direction:column; grid-row:auto; gap:9px; } .copilot-card-bottom { margin-top:auto; } }
 @media(max-width:860px) { .copilot-row-main, .option-editor-grid { grid-template-columns:minmax(0,1fr); } }
 @media(max-width:740px) { .plans-empty-choices { grid-template-columns:minmax(0,1fr); } }

@@ -37,4 +37,28 @@ describe("OptionsCopilotBuilder", () => {
     expect(screen.getByText(/Consider XSP/i)).toBeInTheDocument();
     expect(screen.getByText(/Pro details \(Greeks & IV\)/i)).toBeInTheDocument();
   });
+  it("disables staging when inputs become stale and omits collapsed custom levels", async () => {
+    vi.mocked(optionsApi.proposeIntent).mockClear();
+    vi.mocked(optionsApi.proposeIntent).mockResolvedValue(MOCK_RESPONSE);
+    render(<QueryClientProvider client={new QueryClient()}><OptionsCopilotBuilder onClose={() => undefined} /></QueryClientProvider>);
+
+    // Expand custom levels, enter a value, then collapse before proposing -> should submit null levels
+    fireEvent.click(screen.getByRole("button", { name: /Custom price levels/i }));
+    fireEvent.change(screen.getByPlaceholderText(/Auto from spot/i), { target: { value: "5980" } });
+    fireEvent.click(screen.getByRole("button", { name: /Hide custom price levels/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Propose 3 options/i }));
+
+    await waitFor(() => expect(screen.getByText(/Steady \(Debit Spread\)/i)).toBeInTheDocument());
+    expect(vi.mocked(optionsApi.proposeIntent)).toHaveBeenLastCalledWith(expect.objectContaining({
+      trigger_level: null, target_level: null, stop_level: null,
+    }));
+
+    const stageBtn = screen.getByRole("button", { name: /Stage as draft plan/i });
+    expect(stageBtn).toBeEnabled();
+
+    // Changing risk budget marks proposal stale and disables staging
+    fireEvent.change(screen.getByLabelText("Copilot max risk"), { target: { value: "200" } });
+    expect(screen.getByText(/Inputs changed since this scan/i)).toBeVisible();
+    expect(stageBtn).toBeDisabled();
+  });
 });

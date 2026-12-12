@@ -5,7 +5,7 @@ import { Picker } from "../components/Picker";
 import { MiniOptionChain } from "./MiniOptionChain";
 import { useOptionPicker } from "./useOptionPicker";
 import { planError } from "./api";
-import { formatOptionDate, legFillPrice, optionMidPrice } from "./optionDisplay";
+import { formatOptionDate, legFillPrice, miniLegToContractPreview, optionMidPrice } from "./optionDisplay";
 
 const optionTypes = [{ items: [{ value: "call", label: "Call" }, { value: "put", label: "Put" }] }] as const;
 
@@ -40,15 +40,17 @@ function SelectedContractCard({ picked, right, onFillPremium }: {
   </div>;
 }
 
-function OptionPickerStatus({ state, pending, onFillPremium }: {
-  state: ReturnType<typeof useOptionPicker>; pending: boolean; onFillPremium?: (price: string) => void;
+function OptionPickerStatus({ state, preview, pending, onFillPremium }: {
+  state: ReturnType<typeof useOptionPicker>; preview?: OptionContract; pending: boolean;
+  onFillPremium?: (price: string, auto?: boolean) => void;
 }) {
   const { picked, error, strike, right, expirations } = state;
+  const shown = picked ?? preview;
   return <>
-    {picked && <SelectedContractCard picked={picked} right={right} onFillPremium={onFillPremium} />}
-    {pending && <p className="option-status-note" role="status">Finding contract…</p>}
+    {shown && <SelectedContractCard picked={shown} right={right} onFillPremium={onFillPremium ? (price) => onFillPremium(price, false) : undefined} />}
+    {pending && !shown && <p className="option-status-note" role="status">Finding contract…</p>}
     {error && <p role="alert">{planError(error)}</p>}
-    {!pending && !error && strike && !picked && <p className="option-status-note">This contract is unavailable.</p>}
+    {!pending && !error && strike && !shown && <p className="option-status-note">This contract is unavailable.</p>}
     {expirations.isSuccess && !expirations.data.expirations.length && <p className="option-status-note">No option expiries available.</p>}
   </>;
 }
@@ -69,15 +71,17 @@ function OptionContractFields({ state, invalidate }: { state: ReturnType<typeof 
 
 export function OptionPicker({ selectedConid, select, invalidate, onFillPremium, onPickedChange }: {
   selectedConid?: number; select: (conid: number) => void; invalidate: () => void;
-  onFillPremium?: (price: string) => void; onPickedChange?: (picked: OptionContract | undefined) => void;
+  onFillPremium?: (price: string, auto?: boolean) => void; onPickedChange?: (picked: OptionContract | undefined) => void;
 }) {
   const [showMiniChain, setShowMiniChain] = useState(false);
+  const [chainPreview, setChainPreview] = useState<OptionContract | undefined>(undefined);
   const state = useOptionPicker();
   const { ticker, setTicker, lookup, setLookup, expiration, setExpiration, setStrike, setRight,
     underlying, cid, expirations, chain, contract, picked } = state;
   const match = picked?.contractId;
+  const activePreview = chainPreview && chainPreview.contractId === selectedConid ? chainPreview : undefined;
   useEffect(() => { if (match) select(match); }, [match, select]);
-  useEffect(() => { onPickedChange?.(picked); }, [picked, onPickedChange]);
+  useEffect(() => { onPickedChange?.(picked ?? activePreview); }, [picked, activePreview, onPickedChange]);
   const pending = [underlying, expirations, chain, contract].some((query) => query.isFetching);
   const load = () => {
     const symbol = ticker.trim().toUpperCase();
@@ -101,8 +105,8 @@ export function OptionPicker({ selectedConid, select, invalidate, onFillPremium,
         {underlying.isFetching || expirations.isFetching ? "Loading…" : "Find expiries"}
       </Button>
     </div>
-    <OptionContractFields state={state} invalidate={invalidate} />
-    <OptionPickerStatus state={state} pending={pending} onFillPremium={onFillPremium} />
+    <OptionContractFields state={state} invalidate={() => { setChainPreview(undefined); invalidate(); }} />
+    <OptionPickerStatus state={state} preview={activePreview} pending={pending} onFillPremium={onFillPremium} />
     {cid && expiration && !showMiniChain && <div className="option-chain-bar">
       <Button type="button" className="option-secondary-btn" aria-expanded={false}
         onClick={() => setShowMiniChain(true)}>Show ±5 ATM mini-chain</Button>
@@ -110,11 +114,12 @@ export function OptionPicker({ selectedConid, select, invalidate, onFillPremium,
     {showMiniChain && <MiniOptionChain underlyingConid={cid} expiration={expiration} selectedConid={selectedConid}
       onHide={() => setShowMiniChain(false)}
       onSelectLeg={(leg, pickedStrike) => {
+        setChainPreview(miniLegToContractPreview(leg, cid!, lookup || ticker.trim().toUpperCase(), expiration, pickedStrike));
         setRight(leg.right === "C" ? "call" : "put");
         setStrike(String(pickedStrike));
         select(leg.conid);
         const fill = legFillPrice(leg);
-        if (fill && onFillPremium) onFillPremium(fill);
+        if (fill && onFillPremium) onFillPremium(fill, true);
       }} />}
   </div>;
 }

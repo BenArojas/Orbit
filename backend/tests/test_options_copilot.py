@@ -120,3 +120,42 @@ def test_guided_copilot_does_not_fabricate_profit_or_size_without_live_quotes():
         assert choice.risk_card.contracts == 0
         assert choice.risk_card.estimated_profit_at_target == "0.00"
         assert "Live bid/ask quote unavailable" in choice.risk_card.headline
+
+def test_copilot_omits_one_sided_spread_and_suppresses_xsp_hint_when_unquoted():
+    one_sided = [
+        MiniChainStrike(
+            strike=7045.0, is_atm=True,
+            call=MiniChainLeg(
+                conid=9201, right="C", bid=None, ask=12.0, mid=12.0, last=12.0,
+                liquidity_status="unavailable", liquidity_warning="Live bid/ask quote unavailable.",
+                pro_details=ProGreeksDetails(delta=0.50, dte=1),
+            ),
+        ),
+        MiniChainStrike(
+            strike=7055.0, is_atm=False,
+            call=MiniChainLeg(
+                conid=9202, right="C", bid=2.80, ask=3.00, mid=2.90, last=2.90,
+                liquidity_status="liquid",
+                pro_details=ProGreeksDetails(delta=0.30, dte=1),
+            ),
+        ),
+    ]
+    req = OptionIntentRequest(symbol="SPX", direction="up", timeframe="today", risk_budget="2000")
+    choices, hint = build_copilot_choices(
+        request=req, underlying_conid=416904, symbol="SPX", spot=7046.57, expiration="20261211",
+        dte=1, strikes=one_sided, chart_levels={"atr_14": 60.0},
+    )
+    assert all(c.tier != "steady" for c in choices)
+
+    unquoted_only = [one_sided[0]]
+    u_choices, u_hint = build_copilot_choices(
+        request=req, underlying_conid=416904, symbol="SPX", spot=7046.57, expiration="20261211",
+        dte=1, strikes=unquoted_only, chart_levels={"atr_14": 60.0},
+    )
+    assert len(u_choices) == 2
+    assert u_hint is None
+    empty_choices, empty_hint = build_copilot_choices(
+        request=req, underlying_conid=416904, symbol="SPX", spot=7046.57, expiration="20261211",
+        dte=1, strikes=[], chart_levels={"atr_14": 60.0},
+    )
+    assert empty_choices == [] and empty_hint is None

@@ -27,8 +27,8 @@ function GreeksPanel({ pro }: { pro: OptionChoiceCard["pro_details"] }) {
   </dl>;
 }
 
-export function CopilotChoiceCard({ choice, saving, onStage, onAskAgent }: {
-  choice: OptionChoiceCard; saving: boolean;
+export function CopilotChoiceCard({ choice, saving, stale = false, onStage, onAskAgent }: {
+  choice: OptionChoiceCard; saving: boolean; stale?: boolean;
   onStage: (c: OptionChoiceCard) => void;
   onAskAgent?: (c: OptionChoiceCard) => void;
 }) {
@@ -37,7 +37,7 @@ export function CopilotChoiceCard({ choice, saving, onStage, onAskAgent }: {
   const { risk_card: rc, pro_details: pro } = choice;
   const badge = liquidityBadge(rc.liquidity_status);
   const unquoted = rc.liquidity_status === "unavailable";
-  const stageDisabled = saving || rc.contracts === 0 || unquoted;
+  const stageDisabled = saving || stale || rc.contracts === 0 || unquoted;
 
   return <article className="foundation-card copilot-choice" data-tier={choice.tier}>
     <header className="copilot-choice-head">
