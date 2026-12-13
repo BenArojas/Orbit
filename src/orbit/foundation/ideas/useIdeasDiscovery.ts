@@ -20,6 +20,7 @@ import { useDiscoveryEvidence, useDiscoveryPrices } from "./useDiscoveryData";
 import type { IdeasMarket } from "./useIdeasMarket";
 import { setupPlaybookOrder } from "./setupResults";
 import {
+  BOARD_INTERVAL_MS,
   buildDiscoveryRows,
   computeCoverage,
   filterVisibleRows,
@@ -28,7 +29,6 @@ import {
   summarizeSectors,
 } from "./domain/discoveryRows";
 
-const BOARD_INTERVAL_MS = 20_000;
 const BACKOFF_MS = [40_000, 80_000, 120_000] as const;
 const EMPTY_SECTORS: readonly import("@/types/sectorRotation").SectorRotationRow[] = [];
 
@@ -242,7 +242,12 @@ export function useIdeasDiscovery({
   const priority = useRef<number[]>([]);
   const revision = JSON.stringify([connectionId, filters.preset, filters.hygiene, posture,
     market.assessment.data?.evidence_session, settingsQuery.data, pool?.rs.source_revision, manualTick]);
-  const { evidence: evidenceByConid, errors: errorsByConid, checked: lastCheckedAt } = useDiscoveryEvidence({
+  const {
+    evidence: evidenceByConid,
+    errors: errorsByConid,
+    metadataByConid,
+    checked: lastCheckedAt,
+  } = useDiscoveryEvidence({
     connectionId, snapshotId: board?.snapshot_id ?? null, enabled: demand, revision, candidates,
   }, priority);
   const sectors = sectorsQuery.data ?? (EMPTY_SECTORS as import("@/types/sectorRotation").SectorRotationRow[]);
@@ -460,10 +465,13 @@ export function useIdeasDiscovery({
     posture,
     activePlaybooks,
     allRows: rankedAllRows,
+    rankedVisibleRows,
     scanner: { rows: scannerRows, page: brokerPage, pages: scannerPages, setPage: setScannerPage,
       count: brokerRows.length, checked: brokerRows.filter(row => row.evidence !== null).length },
     visibleRows,
     pageRows,
+    metadataByConid,
+    leaderRevision: pool?.rs?.source_revision ?? null,
     page: safePage,
     pageSize,
     totalPages,

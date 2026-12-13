@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { marketScannerApi } from "@/services/marketScannerApi";
 import type { DiscoveryDemand, DiscoveryEvidenceState, EvidenceSchedule } from "@/types/ideasDiscovery";
 import type { EvidenceBatch, PriceObservation } from "@/types/marketScanner";
+import type { RowStamp } from "@/types/setupComparison";
 
 function emptyState(): DiscoveryEvidenceState {
-  return { evidence: new Map(), errors: new Map(), checked: null };
+  return { evidence: new Map(), errors: new Map(), metadataByConid: new Map(), checked: null };
 }
 
 function expirePrices(prices: Map<number, PriceObservation>, now: number) {
@@ -62,20 +63,39 @@ function nextBatch(ids: number[], schedule: Map<number, EvidenceSchedule>, visib
   return [...new Set([...priority, ...oldest])].slice(0, 3);
 }
 
+function toRowStamp(batch: EvidenceBatch, item: EvidenceBatch["items"][number]): RowStamp {
+  return {
+    conid: item.conid,
+    connectionId: batch.connection_id,
+    snapshotId: batch.snapshot_id,
+    checkedAt: batch.checked_at,
+    validUntil: item.valid_until,
+    sessionDate: batch.session_date,
+    dailyAsOf: item.daily_as_of,
+    intradayAsOf: item.intraday_as_of,
+    posture: batch.posture,
+    rulesRevision: batch.rules_revision,
+    leaderRevision: batch.leader_revision,
+  };
+}
+
 function publish(prev: DiscoveryEvidenceState, batch: EvidenceBatch, ids: number[]): DiscoveryEvidenceState {
   const evidence = new Map(prev.evidence);
   const errors = new Map(prev.errors);
+  const metadataByConid = new Map(prev.metadataByConid);
   for (const id of ids) {
     const item = batch.items.find(x => x.conid === id);
     if (item) {
       evidence.set(id, item);
       errors.delete(id);
+      metadataByConid.set(id, toRowStamp(batch, item));
     } else {
       evidence.delete(id);
+      metadataByConid.delete(id);
       errors.set(id, batch.errors.find(x => x.conid === id)?.code ?? "evidence_failed");
     }
   }
-  return { evidence, errors, checked: batch.checked_at };
+  return { evidence, errors, metadataByConid, checked: batch.checked_at };
 }
 
 function recordDue(schedule: Map<number, EvidenceSchedule>, batch: EvidenceBatch, ids: number[]) {
@@ -92,9 +112,16 @@ function recordDue(schedule: Map<number, EvidenceSchedule>, batch: EvidenceBatch
 function prune(prev: DiscoveryEvidenceState, active: Set<number>, now: number) {
   const evidence = new Map([...prev.evidence].filter(([id, item]) =>
     active.has(id) && (!item.valid_until || Date.parse(item.valid_until) > now)));
+  const metadataByConid = new Map([...prev.metadataByConid].filter(([id]) => evidence.has(id)));
   const errors = new Map([...prev.errors].filter(([id]) => active.has(id)));
-  if (prev.evidence.size === evidence.size && prev.errors.size === errors.size) return prev;
-  return { ...prev, evidence, errors };
+  if (
+    prev.evidence.size === evidence.size &&
+    prev.errors.size === errors.size &&
+    prev.metadataByConid.size === metadataByConid.size
+  ) {
+    return prev;
+  }
+  return { ...prev, evidence, errors, metadataByConid };
 }
 
 async function readBatch(connectionId: string, snapshotId: string | null, conids: number[], signal: AbortSignal) {

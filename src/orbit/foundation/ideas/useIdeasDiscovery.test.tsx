@@ -7,6 +7,7 @@ import { sectorRotationApi } from "@/services/sectorRotationApi";
 import type { BoardSnapshot, EvidenceBatch, PriceBatch } from "@/types/marketScanner";
 import { ideasApi, type Playbooks } from "./api";
 import { useIdeasDiscovery } from "./useIdeasDiscovery";
+import { useSetupComparison } from "./useSetupComparison";
 import type { IdeasMarket } from "./useIdeasMarket";
 
 const stamp = (offset = 0) => new Date(Date.now() + offset).toISOString();
@@ -113,4 +114,121 @@ it("flags aged membership even if the next board request is still in flight", as
   await advance(1);
   await advance(40000);
   expect(result.current.feedStatus).toBe("stale");
+});
+
+it("maintains per-row provenance across 10 minutes of scans with zero incremental requests from comparison", async () => {
+  let snapSeq = 1;
+  let rulesRev = "r1";
+  const makeMatchedEv = (conid: number, symbol: string, sectorEtf: string, rs: number) => ({
+    conid, symbol, sector_etf: sectorEtf, sector_source: "ibkr", rs_percentile: rs,
+    analysis: {
+      conid, source: "tws", coverage: { daily: 100, weekly: 50, rs: "top_30_only", ath: "verified" },
+      indicators: {},
+      playbooks: [{ id: "bo" as const, match: true, rules: [{ rule: "close_above_base_high", value: 102, required: 100, pass: true, coverage: "known" }] }],
+    },
+    daily_as_of: "2026-12-12", intraday_as_of: null, valid_until: stamp(120_000),
+    avg_dollar_volume_20d: 20_000_000, range_pct: 2, session_dollar_volume: 10_000_000,
+    filter_state: "verified" as const, filter_reasons: [], chart: [], quality: "complete" as const, missing: [],
+  });
+
+  vi.mocked(sectorRotationApi.strip).mockResolvedValue([
+    { symbol: "XLK", name: "Tech", conid: 10, rs_1w: 3.2, rs_1m: 4, rs_3m: 5, rs_intraday: 0.4, ret_1w: 4, ret_1m: 5, ret_3m: 6, ret_intraday: 0.5, coverage: "available", session_date: "2026-12-12" },
+    { symbol: "XLE", name: "Energy", conid: 11, rs_1w: 1.4, rs_1m: 2, rs_3m: 3, rs_intraday: 0.2, ret_1w: 2, ret_1m: 3, ret_3m: 4, ret_intraday: 0.2, coverage: "available", session_date: "2026-12-12" },
+  ]);
+  vi.mocked(api.board).mockImplementation(async () => ({
+    connection_id: "session", snapshot_id: `snap-${snapSeq++}`, preset_id: "top_gainers",
+    source_as_of: stamp(), served_at: stamp(), state: "fresh", cached: false, note: null,
+    rows: [
+      { conid: 1, symbol: "ALFA", company_name: null, provider_rank: 1, scan_value: null },
+      { conid: 2, symbol: "BRVO", company_name: null, provider_rank: 2, scan_value: null },
+    ],
+  }));
+  vi.mocked(api.evidence).mockImplementation(async (req) => ({
+    connection_id: req.connection_id, snapshot_id: req.snapshot_id ?? null, checked_at: stamp(),
+    session_date: "2026-12-12", posture: "healthy", rules_revision: rulesRev, leader_revision: "rs-1",
+    items: req.conids.map((id) => makeMatchedEv(id, id === 1 ? "ALFA" : "BRVO", id === 1 ? "XLK" : "XLE", id === 1 ? 91 : 97)),
+    errors: [],
+  }));
+  vi.mocked(api.prices).mockImplementation(async (ids) => ({
+    connection_id: "session", served_at: stamp(),
+    items: ids.map((id) => ({
+      conid: id, last: id === 1 ? 102.4 : 100.4, prior_close: 100, high: 103, low: 99,
+      volume: 1e6, received_at: stamp(), valid_until: stamp(5000), state: "live" as const, market_data_type: "live",
+    })),
+  }));
+
+  const makeMarket = (connectionId: string) =>
+    ({ connection: "connected", connectionId, assessment: { data: { posture: "healthy" } } }) as IdeasMarket;
+
+  const requestCounts = () => [api.board, api.evidence, api.prices].map(fn => vi.mocked(fn).mock.calls.length);
+  const wrap = () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+    return ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  };
+  const start = Date.now();
+  const baseline = renderHook(
+    () => useIdeasDiscovery({ visible: true, chartOpen: false, market: makeMarket("session"), pool: undefined }),
+    { wrapper: wrap() },
+  );
+  await advance(300);
+  for (let i = 0; i < 30; i++) await advance(20_000);
+  const expected = requestCounts();
+  expect(expected.every(count => count > 1)).toBe(true);
+  baseline.unmount();
+  vi.clearAllMocks();
+  vi.setSystemTime(start);
+  snapSeq = 1;
+
+  const { result, rerender } = renderHook(
+    ({ connId }) => {
+      const discovery = useIdeasDiscovery({ visible: true, chartOpen: false, market: makeMarket(connId), pool: undefined });
+      const comparison = useSetupComparison(discovery);
+      return { discovery, comparison };
+    },
+    {
+      initialProps: { connId: "session" },
+      wrapper: wrap(),
+    },
+  );
+
+  await advance(300);
+  expect(result.current.discovery.metadataByConid.size).toBe(2);
+  expect(result.current.comparison.canExpand).toBe(true);
+  expect(result.current.comparison.compareCount).toBe(2);
+
+  const beforeExpand = {
+    board: vi.mocked(api.board).mock.calls.length,
+    evidence: vi.mocked(api.evidence).mock.calls.length,
+    prices: vi.mocked(api.prices).mock.calls.length,
+  };
+  act(() => result.current.comparison.expand());
+  expect(result.current.comparison.expanded).toBe(true);
+  expect(result.current.comparison.status).toBe("current");
+  expect(vi.mocked(api.board).mock.calls.length).toBe(beforeExpand.board);
+  expect(vi.mocked(api.evidence).mock.calls.length).toBe(beforeExpand.evidence);
+  expect(vi.mocked(api.prices).mock.calls.length).toBe(beforeExpand.prices);
+
+  // Advance 10 minutes with rotating snapshot IDs -> stays current without churn
+  for (let i = 0; i < 30; i += 1) {
+    await advance(20_000);
+  }
+  expect(result.current.comparison.expanded).toBe(true);
+  expect(result.current.comparison.status).toBe("current");
+
+  expect(requestCounts()).toEqual(expected);
+
+  // Rules revision changes on next evidence cycle -> flags Evidence changed immediately
+  rulesRev = "r2";
+  await advance(20_500);
+  expect(result.current.comparison.status).toBe("changed");
+
+  // Local refresh recomputes with zero extra requests
+  const beforeRefresh = vi.mocked(api.evidence).mock.calls.length;
+  act(() => result.current.comparison.refresh());
+  expect(result.current.comparison.status).toBe("current");
+  expect(vi.mocked(api.evidence).mock.calls.length).toBe(beforeRefresh);
+
+  // Connection switch resets expanded comparison
+  await act(async () => { rerender({ connId: "session-2" }); });
+  expect(result.current.comparison.expanded).toBe(false);
 });

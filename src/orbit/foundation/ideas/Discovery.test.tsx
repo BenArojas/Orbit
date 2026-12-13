@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { DiscoveryRow, DiscoveryState } from "@/types/ideasDiscovery";
 import type { Evidence, PriceObservation } from "@/types/marketScanner";
 import { Setups } from "./Setups";
@@ -30,7 +31,7 @@ function makeRow(conid: number, symbol: string, sectorEtf: string, price: number
     },
     daily_as_of: "2026-12-12",
     intraday_as_of: null,
-    valid_until: "2026-12-13T16:00:00Z",
+    valid_until: "2099-12-13T16:00:00Z",
     avg_dollar_volume_20d: 25_000_000,
     range_pct: 2.1,
     session_dollar_volume: 19_000_000,
@@ -60,7 +61,7 @@ function makeRow(conid: number, symbol: string, sectorEtf: string, price: number
     matchedPlaybooks: ev.analysis.playbooks,
     nearMiss: null,
     sectorEtf,
-    sectorStrength5d: 3.4,
+    sectorStrength5d: sectorEtf === "XLI" ? 2.2 : 3.4,
     dayChangePct: state === "live" && price !== null ? 0.39 : null,
     errorCode: null,
   };
@@ -86,7 +87,23 @@ function makeDiscovery(overrides?: Partial<DiscoveryState>): DiscoveryState {
     applyFilters: vi.fn(),
     setSector: vi.fn(),
     setBucket: vi.fn(),
-    board: null,
+    board: {
+      connection_id: "conn-1",
+      snapshot_id: "snap-1",
+      preset_id: "top_gainers",
+      source_as_of: "2026-12-13T15:24:15Z",
+      served_at: "2026-12-13T15:24:16Z",
+      cached: false,
+      state: "fresh",
+      note: null,
+      rows: rows.map((r, idx) => ({
+        conid: r.candidate.conid,
+        symbol: r.candidate.symbol,
+        company_name: r.candidate.name,
+        provider_rank: idx + 1,
+        scan_value: r.candidate.scanValue,
+      })),
+    },
     boardError: null,
     sourceAsOf: "2026-12-13T15:24:15Z",
     lastCheckedAt: "2026-12-13T15:24:16Z",
@@ -99,8 +116,28 @@ function makeDiscovery(overrides?: Partial<DiscoveryState>): DiscoveryState {
     activePlaybooks: ["bo", "lpb"],
     scanner: { rows, page: 0, pages: 1, count: rows.length, checked: rows.length, setPage: vi.fn() },
     allRows: rows,
+    rankedVisibleRows: rows,
     visibleRows: rows,
     pageRows: rows,
+    metadataByConid: new Map(
+      rows.map((r) => [
+        r.candidate.conid,
+        {
+          conid: r.candidate.conid,
+          connectionId: "conn-1",
+          snapshotId: "snap-1",
+          checkedAt: new Date().toISOString(),
+          validUntil: "2099-12-13T16:00:00Z",
+          sessionDate: "2026-12-12",
+          dailyAsOf: "2026-12-12",
+          intradayAsOf: null,
+          posture: "selective",
+          rulesRevision: "rev-1",
+          leaderRevision: "rs-1",
+        },
+      ]),
+    ),
+    leaderRevision: "rs-1",
     page: 0,
     pageSize: 5,
     totalPages: 1,
@@ -165,5 +202,137 @@ describe("Shortlist A UI (Setups + DiscoveryControls)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     expect(discovery.applyFilters).toHaveBeenCalledTimes(1);
+  });
+
+  it("expands Compare 2 without remounting the preview chart, preserves open details, and restores focus on Escape", () => {
+    const nvda = makeRow(101, "NVDA", "XLK", 142.36);
+    const cat = makeRow(102, "CAT", "XLI", 388.9);
+    cat.sectorStrength5d = 2.2;
+    cat.evidence!.rs_percentile = 98;
+    cat.candidate.rsPercentile = 98;
+    const discovery = makeDiscovery({
+      allRows: [nvda, cat],
+      rankedVisibleRows: [nvda, cat],
+      visibleRows: [nvda, cat],
+      pageRows: [nvda, cat],
+      selectedRow: nvda,
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <Setups discovery={discovery} open={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    // Open "Why this setup?" before expanding comparison
+    fireEvent.click(screen.getByRole("button", { name: "Why this setup?" }));
+    expect(screen.getByRole("button", { name: "Hide rule details" })).toBeTruthy();
+
+    const chartSvgBefore = screen.getByRole("img", { name: /Completed daily candlestick/i });
+    const compareBtn = screen.getByRole("button", { name: "Compare 2" });
+    fireEvent.click(compareBtn);
+
+    // Chart SVG node is preserved (no remount), details stay open, comparison table renders
+    const chartSvgAfter = screen.getByRole("img", { name: /Completed daily candlestick/i });
+    expect(chartSvgAfter).toBe(chartSvgBefore);
+    expect(screen.getByRole("button", { name: "Hide rule details" })).toBeTruthy();
+    expect(screen.getByRole("table", { name: "Setup comparison table" })).toBeTruthy();
+    expect(screen.getByText(/CAT has higher published RS \(98 vs 95\)/i)).toBeTruthy();
+
+    // First Escape closes "Why this setup?", second Escape closes comparison and restores focus
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByRole("table", { name: "Setup comparison table" })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("table", { name: "Setup comparison table" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Compare 2" }));
+  });
+
+  it("expires successive quotes and then the comparison without a new scan", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-13T15:24:17Z"));
+      const base = makeDiscovery({ paused: true });
+      const [first, second] = base.rankedVisibleRows;
+      first.price!.valid_until = "2026-12-13T15:24:18Z";
+      second.sectorStrength5d = 2.2;
+      second.evidence!.valid_until = "2026-12-13T15:24:21Z";
+      render(<Setups discovery={base} open={vi.fn()} />);
+      fireEvent.click(screen.getByRole("button", { name: "Compare 2" }));
+      const table = within(screen.getByRole("table", { name: "Setup comparison table" }));
+      const distances = () => table.queryAllByText(/%$/);
+      expect(distances()).toHaveLength(2);
+      act(() => vi.advanceTimersByTime(1000));
+      expect(distances()).toHaveLength(1);
+      act(() => vi.advanceTimersByTime(2000));
+      expect(distances()).toHaveLength(0);
+      expect(screen.getByText("Why first?")).toBeTruthy();
+      act(() => vi.advanceTimersByTime(1000));
+      expect(screen.getByText("Evidence changed")).toBeTruthy();
+      expect(table.queryAllByText("Pass")).toHaveLength(0);
+      fireEvent.click(screen.getByRole("button", { name: "Refresh comparison" }));
+      expect(screen.queryByText("Evidence changed")).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Setups" }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a replaced peer historical until an explicit refresh", () => {
+    const base = makeDiscovery();
+    const { rerender } = render(<Setups discovery={base} open={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Compare 2" }));
+    const replacement = makeRow(103, "DE", "XLI", 402);
+    const rows = [base.selectedRow!, replacement];
+    const meta = new Map(base.metadataByConid);
+    meta.set(103, { ...meta.get(102)!, conid: 103 });
+    const next = { ...base, allRows: rows, rankedVisibleRows: rows, visibleRows: rows, metadataByConid: meta };
+    rerender(<Setups discovery={next} open={vi.fn()} />);
+    expect(screen.getByText("Evidence changed")).toBeTruthy();
+    expect(screen.getByText("CAT")).toBeTruthy();
+    expect(screen.queryByText("DE")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh comparison" }));
+    expect(screen.getByText("DE")).toBeTruthy();
+    expect(screen.queryByText("CAT")).toBeNull();
+    expect(screen.getByText("Why first?")).toBeTruthy();
+  });
+
+  it("hides outdated conclusions on rule change and restores heading focus when the trigger disappears", () => {
+    const nvda = makeRow(101, "NVDA", "XLK", 142.36);
+    const cat = makeRow(102, "CAT", "XLI", 388.9);
+    cat.sectorStrength5d = 2.2;
+    const base = makeDiscovery({
+      allRows: [nvda, cat],
+      rankedVisibleRows: [nvda, cat],
+      visibleRows: [nvda, cat],
+      pageRows: [nvda, cat],
+      selectedRow: nvda,
+    });
+
+    const { rerender } = render(<Setups discovery={base} open={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Compare 2" }));
+    expect(screen.getByText("Why first?")).toBeTruthy();
+
+    // Rule revision changes + peer drops out -> Evidence changed hides old conclusion immediately
+    const changedMeta = new Map(base.metadataByConid);
+    changedMeta.set(101, { ...changedMeta.get(101)!, rulesRevision: "rev-2" });
+    const changed = makeDiscovery({
+      ...base,
+      allRows: [nvda],
+      rankedVisibleRows: [nvda],
+      visibleRows: [nvda],
+      pageRows: [nvda],
+      selectedRow: nvda,
+      metadataByConid: changedMeta,
+    });
+    rerender(<Setups discovery={changed} open={vi.fn()} />);
+
+    expect(screen.queryByText("Why first?")).toBeNull();
+    expect(screen.getByText("Evidence changed")).toBeTruthy();
+
+    // Close restores focus to the shortlist heading because Compare button is gone (0 peers)
+    fireEvent.click(screen.getByRole("button", { name: "Close setup comparison" }));
+    expect(screen.queryByRole("button", { name: /Compare \d/ })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Setups" }));
   });
 });

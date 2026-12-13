@@ -34,7 +34,7 @@ function formatDayMove(row: DiscoveryRow, connected: boolean): { text: string; t
   return { text: `${sign}${row.dayChangePct.toFixed(2)}%`, tone };
 }
 
-export function DiscoveryShortlist({ discovery }: DiscoveryShortlistProps) {
+export function DiscoveryShortlist({ discovery, headingRef }: DiscoveryShortlistProps) {
   const {
     pageRows,
     visibleRows,
@@ -84,7 +84,7 @@ export function DiscoveryShortlist({ discovery }: DiscoveryShortlistProps) {
       }}
     >
       <div className="discovery-list-top">
-        <h2>Setups</h2>
+        <h2 ref={headingRef} tabIndex={-1}>Setups</h2>
         {pendingRanking && (
           <Button type="button" className="discovery-new-ranking" onClick={acceptRanking}>
             New ranking

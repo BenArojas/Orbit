@@ -13,8 +13,11 @@ import type {
   SectorAheadSummary,
   SelectionState,
 } from "@/types/ideasDiscovery";
+import type { ComparisonReason } from "@/types/setupComparison";
 import type { CandidatePool, PlaybookId } from "../api";
 import { nearMissResults, setupPlaybookOrder } from "../setupResults";
+
+export const BOARD_INTERVAL_MS = 20_000;
 
 const BUCKET_RANK: Record<EvidenceStatus, number> = {
   matched: 0,
@@ -205,6 +208,29 @@ export function buildDiscoveryRows(input: {
   return sortDiscoveryRows(rows);
 }
 
+export function compareMatchedRows(
+  a: DiscoveryRow,
+  b: DiscoveryRow,
+): { order: number; reason: ComparisonReason } {
+  const secClassifiedA = a.sectorEtf ? 0 : 1;
+  const secClassifiedB = b.sectorEtf ? 0 : 1;
+  if (secClassifiedA !== secClassifiedB) {
+    return { order: secClassifiedA - secClassifiedB, reason: "sector_mapping" };
+  }
+  const secDiff = compareNullableDesc(a.sectorStrength5d, b.sectorStrength5d);
+  if (secDiff !== 0) return { order: secDiff, reason: "sector_strength" };
+  const rsDiff = compareNullableDesc(
+    a.evidence?.rs_percentile ?? a.candidate.rsPercentile,
+    b.evidence?.rs_percentile ?? b.candidate.rsPercentile,
+  );
+  if (rsDiff !== 0) return { order: rsDiff, reason: "rs_percentile" };
+  const symDiff = a.candidate.symbol.localeCompare(b.candidate.symbol);
+  if (symDiff !== 0) return { order: symDiff, reason: "symbol_tie" };
+  const conidDiff = a.candidate.conid - b.candidate.conid;
+  if (conidDiff !== 0) return { order: conidDiff, reason: "conid_tie" };
+  return { order: 0, reason: "equal" };
+}
+
 export function sortDiscoveryRows(rows: readonly DiscoveryRow[]): DiscoveryRow[] {
   return [...rows].sort((a, b) => {
     const bucketDiff = BUCKET_RANK[a.status] - BUCKET_RANK[b.status];
@@ -217,19 +243,7 @@ export function sortDiscoveryRows(rows: readonly DiscoveryRow[]): DiscoveryRow[]
       const proxB = b.nearMiss?.proximityPct ?? 999;
       if (proxA !== proxB) return proxA - proxB;
     }
-    const secClassifiedA = a.sectorEtf ? 0 : 1;
-    const secClassifiedB = b.sectorEtf ? 0 : 1;
-    if (secClassifiedA !== secClassifiedB) return secClassifiedA - secClassifiedB;
-    const secDiff = compareNullableDesc(a.sectorStrength5d, b.sectorStrength5d);
-    if (secDiff !== 0) return secDiff;
-    const rsDiff = compareNullableDesc(
-      a.evidence?.rs_percentile ?? a.candidate.rsPercentile,
-      b.evidence?.rs_percentile ?? b.candidate.rsPercentile,
-    );
-    if (rsDiff !== 0) return rsDiff;
-    const symDiff = a.candidate.symbol.localeCompare(b.candidate.symbol);
-    if (symDiff !== 0) return symDiff;
-    return a.candidate.conid - b.candidate.conid;
+    return compareMatchedRows(a, b).order;
   });
 }
 
@@ -331,6 +345,15 @@ export function reconcileSelection(
   };
 }
 
+export function liveQuoteExpiry(row: DiscoveryRow, nowMs: number): number | null {
+  const price = row.price;
+  if (!price || price.conid !== row.candidate.conid || price.state !== "live") return null;
+  if (!Number.isFinite(price.last) || price.last === null || price.last <= 0) return null;
+  const received = Date.parse(price.received_at ?? "");
+  const expiry = Math.min(Date.parse(price.valid_until ?? ""), received + 5000);
+  return received <= nowMs && nowMs < expiry ? expiry : null;
+}
+
 export function referenceLevelInfo(
   row: DiscoveryRow,
   playbookId: PlaybookId | null,
@@ -340,7 +363,7 @@ export function referenceLevelInfo(
   const meta = REFERENCE_RULES[pid];
   const evaluation = row.evidence.analysis.playbooks.find((p) => p.id === pid);
   const rule = evaluation?.rules.find((r) => r.rule === meta.rule);
-  if (!rule || typeof rule.required !== "number" || rule.required <= 0) return null;
+  if (!rule || typeof rule.required !== "number" || !Number.isFinite(rule.required) || rule.required <= 0) return null;
   const livePrice =
     row.price && (row.price.state === "live" || row.price.state === "delayed") ? row.price.last : null;
   const distancePct =

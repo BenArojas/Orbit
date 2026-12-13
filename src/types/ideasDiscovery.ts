@@ -7,7 +7,9 @@ import type {
 } from "@/types/marketScanner";
 import type { SectorRotationRow } from "@/types/sectorRotation";
 import type { Candidate, PlaybookId, Posture } from "@/orbit/foundation/ideas/api";
+import type { RefObject } from "react";
 import type { NearMissResult, SetupEvaluation } from "@/types/ideaSetup";
+import type { RowStamp, SetupComparisonControl } from "@/types/setupComparison";
 
 export type DiscoveryBucket = "matches" | "near" | "all";
 export type DiscoverySourceFilter = "all" | "broker" | "leaders" | "watchlists";
@@ -109,8 +111,11 @@ export interface DiscoveryState {
     checked: number;
   };
   allRows: DiscoveryRow[];
+  rankedVisibleRows: DiscoveryRow[];
   visibleRows: DiscoveryRow[];
   pageRows: DiscoveryRow[];
+  metadataByConid: ReadonlyMap<number, RowStamp>;
+  leaderRevision: string | null;
   page: number;
   pageSize: number;
   totalPages: number;
@@ -128,12 +133,14 @@ export interface DiscoveryState {
 
 export interface DiscoveryShortlistProps {
   discovery: DiscoveryState;
+  headingRef?: RefObject<HTMLHeadingElement | null>;
 }
 
 export interface SetupPreviewProps {
   discovery: DiscoveryState;
   open: (candidate: Candidate, compare?: boolean) => void;
   onAskAboutSetup?: (candidate: Candidate, evidence?: string) => void;
+  comparison?: SetupComparisonControl;
 }
 
 export interface DiscoveryControlsProps {
@@ -157,5 +164,6 @@ export interface EvidenceSchedule {
 export interface DiscoveryEvidenceState {
   evidence: Map<number, Evidence>;
   errors: Map<number, string>;
+  metadataByConid: Map<number, RowStamp>;
   checked: string | null;
 }

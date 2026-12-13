@@ -1,0 +1,324 @@
+.discovery-split-comparing {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+}
+
+.discovery-split-comparing .discovery-preview-pane {
+  border-right: 1px solid var(--edge);
+}
+
+.discovery-evidence-insight {
+  display: grid;
+  gap: 3px;
+}
+
+.setup-insight-headline {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.35;
+}
+
+.setup-insight-headline[data-tone="warn"] {
+  color: var(--warn, #e5a04b);
+}
+
+.setup-insight-sub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.setup-insight-rule {
+  margin: 4px 0 0;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--edge) 75%, transparent);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink2);
+}
+
+.discovery-preview-action-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.setup-compare-trigger {
+  background: var(--c30);
+  color: #fff;
+  border: 1px solid var(--c30);
+  font-size: 13.5px;
+  font-weight: 650;
+  padding: 8px 14px;
+  border-radius: 8px;
+  min-height: 40px;
+  cursor: pointer;
+  transition: filter 160ms ease;
+}
+
+.setup-compare-trigger:hover {
+  filter: brightness(1.07);
+}
+
+.setup-compare-trigger:focus-visible,
+.setup-comparison-close:focus-visible,
+.setup-comparison-refresh:focus-visible {
+  outline: 2px solid var(--c30);
+  outline-offset: 2px;
+}
+
+.setup-comparison-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 20px;
+  min-width: 0;
+}
+
+.setup-comparison-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.setup-comparison-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 750;
+  color: var(--ink);
+}
+
+.setup-comparison-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--ink2);
+}
+
+.setup-comparison-close {
+  border: 1px solid var(--edge);
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 8px;
+  min-height: 36px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 160ms ease, border-color 160ms ease;
+}
+
+.setup-comparison-close:hover {
+  background: var(--raise);
+  border-color: color-mix(in srgb, var(--c30) 50%, var(--edge));
+}
+
+.setup-comparison-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.setup-comparison-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.setup-comparison-table[data-dimmed="true"] {
+  opacity: 0.58;
+}
+
+.setup-comparison-table th,
+.setup-comparison-table td {
+  border-bottom: 1px solid var(--edge);
+  padding: 10px 6px;
+  vertical-align: middle;
+}
+
+.setup-comparison-table thead th {
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.setup-comparison-table thead th:first-child {
+  color: var(--ink2);
+  font-weight: 500;
+  width: 36%;
+}
+
+.setup-comparison-table tbody th {
+  color: var(--ink2);
+  font-weight: 500;
+}
+
+.setup-comparison-table th:not(:first-child),
+.setup-comparison-table td:not(:first-child) {
+  text-align: center;
+}
+
+.setup-comparison-table td {
+  font-family: var(--font-mono, monospace);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.setup-comparison-table td[data-lead="true"] {
+  color: var(--up);
+  font-weight: 700;
+}
+
+.setup-comparison-table td[data-muted="true"] {
+  color: var(--ink2);
+}
+
+.setup-comparison-table .is-selected {
+  background: color-mix(in srgb, var(--c30) 13%, var(--card));
+}
+
+.setup-comparison-col-sym {
+  display: block;
+  font-weight: 700;
+}
+
+.setup-comparison-tag {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--c30) 20%, var(--card));
+  color: var(--c30);
+}
+
+.setup-comparison-tag[data-tone="rank"] {
+  background: var(--raise);
+  color: var(--ink2);
+}
+
+.setup-comparison-note {
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: var(--raise);
+  border: 1px solid var(--edge);
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.setup-comparison-note strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.setup-comparison-note p {
+  margin: 0;
+}
+
+.setup-comparison-note-sub {
+  margin-top: 6px;
+  color: var(--ink2);
+  font-size: 12.5px;
+}
+
+.setup-comparison-changed {
+  border-left: 3px solid var(--warn, #e5a04b);
+  padding: 8px 0 8px 14px;
+  display: grid;
+  gap: 6px;
+}
+
+.setup-comparison-changed h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--warn, #e5a04b);
+}
+
+.setup-comparison-changed p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.setup-comparison-changed-actions {
+  margin-top: 4px;
+}
+
+.setup-comparison-refresh {
+  background: var(--c30);
+  color: #fff;
+  border-color: var(--c30);
+  font-weight: 650;
+  padding: 8px 14px;
+  border-radius: 8px;
+  min-height: 38px;
+}
+
+.setup-comparison-limits {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink2);
+}
+
+.setup-comparison-scope {
+  margin: auto 0 0;
+  font-size: 12px;
+  color: var(--ink2);
+  line-height: 1.4;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .setup-comparison-pane,
+  .setup-comparison-changed {
+    animation: setupComparisonAppear 180ms ease-out;
+  }
+
+  @keyframes setupComparisonAppear {
+    from {
+      opacity: 0.25;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+
+@media (max-width: 900px) {
+  .discovery-split-comparing {
+    grid-template-columns: 1fr;
+  }
+
+  .discovery-split-comparing .discovery-preview-pane {
+    border-right: 0;
+    border-bottom: 1px solid var(--edge);
+  }
+
+  .setup-comparison-pane {
+    padding: 14px 16px;
+  }
+}
+
+@media (max-width: 560px) {
+  .setup-comparison-table {
+    font-size: 12px;
+  }
+
+  .setup-comparison-table th,
+  .setup-comparison-table td {
+    padding: 9px 4px;
+  }
+}

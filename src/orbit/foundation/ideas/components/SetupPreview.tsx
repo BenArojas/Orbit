@@ -4,7 +4,7 @@ import type { CompactBar } from "@/types/marketScanner";
 import type { DiscoveryRow, SetupPreviewProps } from "@/types/ideasDiscovery";
 import type { SetupScanRow } from "@/types/ideaSetup";
 import { playbookNames } from "../api";
-import { evidenceSentence, referenceLevelInfo } from "../domain/discoveryRows";
+import { liveQuoteExpiry, evidenceSentence, referenceLevelInfo } from "../domain/discoveryRows";
 import { SetupDetailsPane } from "../SetupDetailsPane";
 
 function CompactCandlesChart({
@@ -136,14 +136,43 @@ function toSetupScanRow(row: DiscoveryRow): SetupScanRow {
   };
 }
 
-export function SetupPreview({ discovery, open, onAskAboutSetup }: SetupPreviewProps) {
+function EvidenceSummary({
+  sentence,
+  comparison,
+}: {
+  sentence: string;
+  comparison?: SetupPreviewProps["comparison"];
+}) {
+  if (!comparison) {
+    return <div className="discovery-evidence-box">{sentence}</div>;
+  }
+  const isChanged = comparison.status === "changed";
+  const sub = isChanged
+    ? "Refresh the comparison to check the current evaluation."
+    : comparison.counterpoint ?? (comparison.status === "limited" ? comparison.limitations[0] ?? null : null);
+
+  return (
+    <div className="discovery-evidence-box discovery-evidence-insight">
+      <strong className="setup-insight-headline" data-tone={isChanged ? "warn" : undefined}>
+        {isChanged ? "Evidence changed." : comparison.headline}
+      </strong>
+      {sub && <p className="setup-insight-sub">{sub}</p>}
+      <p className="setup-insight-rule">{sentence}</p>
+    </div>
+  );
+}
+
+export function SetupPreview({ discovery, open, onAskAboutSetup, comparison }: SetupPreviewProps) {
   const { selectedRow, selection, connected, activePlaybooks, posture } = discovery;
   const [whyOpen, setWhyOpen] = useState(false);
 
   useEffect(() => {
     if (!whyOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setWhyOpen(false);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setWhyOpen(false);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -188,7 +217,7 @@ export function SetupPreview({ discovery, open, onAskAboutSetup }: SetupPreviewP
           Daily · Completed bars
           {selectedRow.evidence?.daily_as_of ? ` (${selectedRow.evidence.daily_as_of})` : ""}
         </span>
-        {connected && ref && ref.distancePct !== null ? (
+        {connected && ref && ref.distancePct !== null && liveQuoteExpiry(selectedRow, Date.now()) !== null ? (
           <span className="discovery-preview-dist">
             {ref.distancePct >= 0 ? "+" : ""}{ref.distancePct.toFixed(2)}% vs {ref.label}
           </span>
@@ -205,7 +234,7 @@ export function SetupPreview({ discovery, open, onAskAboutSetup }: SetupPreviewP
         referenceLabel={ref ? ref.label.charAt(0).toUpperCase() + ref.label.slice(1) : null}
       />
 
-      <div className="discovery-evidence-box">{sentence}</div>
+      <EvidenceSummary sentence={sentence} comparison={comparison} />
 
       <div className="discovery-preview-actions">
         <button
@@ -216,13 +245,25 @@ export function SetupPreview({ discovery, open, onAskAboutSetup }: SetupPreviewP
         >
           {whyOpen ? "Hide rule details" : "Why this setup?"}
         </button>
-        <Button
-          type="button"
-          className="discovery-open-chart"
-          onClick={() => open(selectedRow.asCandidate)}
-        >
-          Open chart
-        </Button>
+        <div className="discovery-preview-action-group">
+          {comparison && comparison.canExpand && !comparison.expanded && (
+            <button
+              ref={comparison.triggerRef}
+              type="button"
+              className="setup-compare-trigger"
+              onClick={comparison.expand}
+            >
+              Compare {comparison.compareCount}
+            </button>
+          )}
+          <Button
+            type="button"
+            className="discovery-open-chart"
+            onClick={() => open(selectedRow.asCandidate)}
+          >
+            Open chart
+          </Button>
+        </div>
       </div>
 
       {whyOpen && (
