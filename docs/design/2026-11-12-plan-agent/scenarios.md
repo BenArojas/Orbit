@@ -178,3 +178,10 @@ selection stays pinned under the trader's hand, any reordering is deferred behin
 action, and stale or disconnected quotes hide live prices and reference distance while preserving
 dated completed-bar evidence. Clicking **Open chart** hands off to the existing chart workspace without
 drafting or submitting any order.
+
+**29. Opt-in market depth at the planned stock entry**
+Enable **Level 2 depth & liquidity card** in **Settings** (off by default) and open **Ideas → Chart** for a verified SMART equity.
+Beneath the candlestick chart, the compact **Liquidity** card shows feed status, spread, dated time-of-day RVOL (cutoff time and actual session count), and up to five ascending bid and ask levels scaled to the same largest visible size.
+Without an active stock draft, the left summary shows best bid and ask with their feed source.
+Opening **Draft a plan** and editing the stock entry price or switching between Long and Short updates the signed distance to the opposite best quote and the depth highlight locally without remounting the chart or re-reading RVOL history: exact price matches highlight in blue with the side labeled, in-between prices display a divider labeled *No displayed order at this price*, and out-of-range entries show *Outside visible depth*.
+If depth is denied, reset (IBKR 317), or quiet for more than 5 seconds (*No recent depth*), current depth sizes hide while independently fresh Level 1 quotes and RVOL remain visible, and delayed, crossed, or conflicting feeds suppress derived comparisons. Live paper broker acceptance remains a separate owner verification step.

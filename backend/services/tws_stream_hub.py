@@ -28,6 +28,7 @@ from models.tws_execution_assistant import (
     TwsStreamSubscribeRequest,
 )
 from services.market_data_quality import QUOTE_MAX_AGE_SECONDS, quote_quality
+from services.tws_depth import DepthStreams
 from services.tws_field_values import _EXPECTED_MDT_ERRORS, _MDT_MAP, _quote_val
 
 log = logging.getLogger("services.tws_broker_adapter")
@@ -74,6 +75,7 @@ def _bar_epoch(last: object) -> int | None:
 class TwsStreamHub:
     def __init__(self, adapter) -> None:
         self._a = adapter
+        self._depth = DepthStreams(adapter)
 
     def _stream_channel_key(self, req: TwsStreamSubscribeRequest) -> str:
         if req.channel == "bars":
@@ -94,6 +96,10 @@ class TwsStreamHub:
     async def stream_subscribe(self, websocket: WebSocket, req: TwsStreamSubscribeRequest) -> None:
         conids = self._a._stream_subscriptions.setdefault(websocket, {})
         channels = conids.setdefault(req.conid, set())
+        if req.channel == "quote" and "depth" in channels and req.conid not in self._a._quote_streams:
+            channels.add("depth_quote")
+            await self._depth.subscribe_quote(websocket, req.conid)
+            return
         channels.add(self._a._stream_channel_key(req))
         if req.channel == "quote":
             await self._a.subscribe_quote(websocket, req.conid)
@@ -105,6 +111,7 @@ class TwsStreamHub:
     async def stream_unsubscribe(self, websocket: WebSocket, req: TwsStreamSubscribeRequest) -> None:
         channel_key = self._a._stream_channel_key(req)
         if req.channel == "quote":
+            self._depth.unsubscribe_quote(websocket, req.conid)
             self._a.unsubscribe_quote(websocket, req.conid)
             return
         if req.channel == "bars":
@@ -121,6 +128,8 @@ class TwsStreamHub:
             for channel_key in list(channels):
                 if channel_key == "quote":
                     self._a.unsubscribe_quote(websocket, conid)
+                elif channel_key == "depth_quote":
+                    self._depth.unsubscribe_quote(websocket, conid)
                 elif channel_key.startswith("bars:"):
                     self._a.unsubscribe_bars(websocket, conid, channel_key.split(":", 1)[1])
                 elif channel_key == "depth":
@@ -138,9 +147,7 @@ class TwsStreamHub:
             a._ib.errorEvent -= state["error_handler"]
         for state in a._bar_streams.values():
             state["bar_data_list"].updateEvent -= state["update_handler"]
-        for state in a._depth_streams.values():
-            state["ticker"].updateEvent -= state["update_handler"]
-            a._ib.errorEvent -= state["error_handler"]
+        self._depth.reset()
         a._stream_subscriptions = {
             websocket: {}
             for websocket in list(a._stream_subscriptions)
@@ -381,80 +388,17 @@ class TwsStreamHub:
     def _depth_event_payload(
         self, conid: int, ticker: object, error_msg: str | None,
     ) -> TwsDepthUpdateEvent:
-        if error_msg is not None:
-            return TwsDepthUpdateEvent(
-                conid=conid, bids=[], asks=[],
-                entitlement="unavailable", unavailable_reason=error_msg,
-            )
-        bids = [
-            TwsDepthLevel(price=level.price, size=level.size, market_maker=level.marketMaker or None)
-            for level in getattr(ticker, "domBids", [])
-        ]
-        asks = [
-            TwsDepthLevel(price=level.price, size=level.size, market_maker=level.marketMaker or None)
-            for level in getattr(ticker, "domAsks", [])
-        ]
-        return TwsDepthUpdateEvent(conid=conid, bids=bids, asks=asks, entitlement="live")
+        return self._depth.snapshot_payload(conid, ticker, error_msg)
 
     async def _broadcast_depth_event(self, conid: int) -> None:
-        state = self._a._depth_streams.get(conid)
-        if not state:
-            return
-        event = self._a._depth_event_payload(conid, state["ticker"], state["error_msg"]).model_dump()
+        event = self._depth.snapshot_payload(conid).model_dump(mode="json")
         await self._send_to_sockets(lambda _ws, conids: "depth" in conids.get(conid, set()), event)
 
     async def subscribe_depth(self, websocket: WebSocket, conid: int) -> None:
-        a = self._a
-        if conid in a._depth_streams:
-            return
-
-        contract = Contract(conId=conid, exchange="SMART", currency="USD", secType="STK")
-        ticker = a._ib.reqMktDepth(contract, numRows=5)
-
-        def _on_error(_req_id: int, code: int, msg: str, contract_arg: object) -> None:
-            # Depth failures never surface via marketDataType/10089/10090 — reqMktDepth
-            # never raises and an unentitled sub just stays silently empty. The real
-            # error (309/2152/10092/etc.) only arrives here, scoped to this conid.
-            if getattr(contract_arg, "conId", None) != conid:
-                return
-            state = a._depth_streams.get(conid)
-            if not state:
-                return
-            state["error_msg"] = msg or f"Depth data unavailable (error {code})."
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                return
-            loop.create_task(self._a._broadcast_depth_event(conid))
-
-        def _on_update(*_args: object) -> None:
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                return
-            loop.create_task(self._a._broadcast_depth_event(conid))
-
-        a._ib.errorEvent += _on_error
-        ticker.updateEvent += _on_update
-        a._depth_streams[conid] = {
-            "contract": contract,
-            "ticker": ticker,
-            "error_handler": _on_error,
-            "update_handler": _on_update,
-            "error_msg": None,
-        }
+        await self._depth.subscribe(websocket, conid)
 
     def unsubscribe_depth(self, websocket: WebSocket, conid: int) -> None:
-        self._a._remove_stream_ownership(websocket, conid, "depth")
-        if self._a._stream_has_other_holder(websocket, conid, "depth"):
-            return
-        state = self._a._depth_streams.pop(conid, None)
-        if not state:
-            return
-        ticker = state["ticker"]
-        ticker.updateEvent -= state["update_handler"]
-        self._a._ib.errorEvent -= state["error_handler"]
-        self._a._ib.cancelMktDepth(state["contract"])
+        self._depth.unsubscribe(websocket, conid)
 
     async def _broadcast_stream_status(self, connected: bool) -> None:
         event = TwsStreamStatusEvent(connected=connected).model_dump()

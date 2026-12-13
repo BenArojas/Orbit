@@ -229,7 +229,8 @@ function useChartHistory(conid: number, timeframe: ChartTimeframe, includeExtend
     if (current?.candles.length) setLastLoaded({ conid, data: current });
   }, [conid, current]);
   const displayed = current?.candles.length ? current : lastLoaded?.conid === conid ? lastLoaded.data : current;
-  return { query, displayed, connection };
+  const connectionId = connected ? (status.data?.connection_id ?? null) : null;
+  return { query, displayed, connection, connectionId };
 }
 
 export default function IdeasChart({ name, draftPanel, draftAction, planLevels }: {
@@ -295,7 +296,7 @@ function ChartTopBar({ name, timeframe, setTimeframe, showOverlays, setShowOverl
 
 function ChartWorkspace({ name, preset, setPreset, active, toggle, showOverlays, setShowOverlays,
   showExtendedHours, onToggleExtended, draftPanel, draftAction, planLevels, data, liveBars,
-  feed, history: { query, connection }, historyMessage, retry, retryChart }: {
+  feed, history: { query, connection, connectionId }, historyMessage, retry, retryChart }: {
   name: Candidate; preset: ChartViewportPreset; setPreset: (next: ChartViewportPreset) => void;
   active: readonly ChartIndicatorId[]; toggle: (id: ChartIndicatorId) => void;
   showOverlays: boolean; setShowOverlays: (next: boolean) => void;
@@ -330,7 +331,9 @@ function ChartWorkspace({ name, preset, setPreset, active, toggle, showOverlays,
           planLevels={planLevels} showOverlays={showOverlays} historyMessage={offline ? null : historyMessage}
           liveBars={liveBars} empty={placeholder(emptyReason, retry)} />
       </PriceChartBoundary>
-      <MicrostructureCard conid={name.conid} symbol={name.symbol} connection={connection} />
+      <MicrostructureCard conid={name.conid} symbol={name.symbol} connection={connection} connectionId={connectionId}
+        entry={planLevels?.entry != null && Number.isFinite(planLevels.entry) && planLevels.entry > 0
+          ? { price: planLevels.entry, direction: planLevels.direction } : null} />
     </ChartPlotLayout>
     {hasCandles && !offline && query.data && <>
       <IndicatorCoverage data={query.data} active={active} />

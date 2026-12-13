@@ -225,6 +225,9 @@ class TwsBarUpdateEvent(BaseModel):
     bar: BarSnapshot
 
 
+DepthStreamStatus = Literal["waiting", "ready", "reset", "unavailable"]
+
+
 class TwsDepthLevel(BaseModel):
     price: float
     size: float
@@ -238,6 +241,12 @@ class TwsDepthUpdateEvent(BaseModel):
     asks: list[TwsDepthLevel] = []
     entitlement: MarketDataType = "unknown"
     unavailable_reason: str | None = None
+    connection_id: str | None = None
+    sequence: int = 0
+    observed_at: datetime | None = None
+    depth_status: DepthStreamStatus = "waiting"
+    error_code: int | None = None
+    is_smart_depth: bool = False
 
 
 class TwsOrderActionResult(BaseModel):
