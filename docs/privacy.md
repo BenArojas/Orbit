@@ -12,7 +12,9 @@ device. The optional agent is not required to use Ideas, Plans, Live, or alerts.
 | MCP | Separate authenticated loopback listener for market quotes. It never exposes holdings, broker sessions, order actions, settings, or credentials. |
 
 The selected API or gateway may charge separately from any subscription.
-Orbit does not reroute a failed request to another configured connection.
+Orbit checks active model retirement and readiness locally in `GET /agent/status`
+without contacting a provider, and never switches models or reroutes a failed
+request to another configured connection automatically.
 For direct OpenAI requests Orbit sets `store: false`. For OpenRouter it requests
 `data_collection: deny`. Neither is a promise of zero retention. See
 [OpenAI API data controls](https://platform.openai.com/docs/guides/your-data),

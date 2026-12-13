@@ -15,7 +15,7 @@ from services.agent_checkins import list_checkins
 from services.agent_coaching import run_devils_advocate, run_eod_debrief
 from services.agent_keychain import KeychainUnavailable
 from services.agent_memory import memory_preview
-from services.agent_model_catalog import CatalogUnavailable
+from services.agent_model_catalog import MODEL_POLICY, CatalogChecks, CatalogUnavailable, model_readiness
 from services.agent_privacy import build_model_context, load_settings, save_settings
 from services.agent_provider import ProviderUnavailable
 
@@ -34,23 +34,40 @@ QUOTE_TOOL = {"type": "function", "name": "market_quote", "description": "Read a
                              "required": ["symbol"], "additionalProperties": False}, "strict": True}
 
 
+def _checks(request: Request) -> CatalogChecks:
+    state = request.app.state
+    if not hasattr(state, "agent_catalog_checks"):
+        state.agent_catalog_checks = CatalogChecks()
+    return state.agent_catalog_checks
+
+
 @router.get("/status")
 async def status(request: Request, db=Depends(get_db)) -> AgentStatus:
     settings = await load_settings(db)
     connection = settings.connection
     credentials = {provider: await store.status() for provider, store in request.app.state.agent_keys.items()}
-    return AgentStatus(settings=settings, credential=credentials[connection.provider], credentials=credentials,
-                       supports_images=connection.supports_images, supports_tools=connection.supports_tools,
-                       memory=await memory_preview(db, settings.memory_level))
+    readiness = model_readiness(connection, _checks(request).for_selection(connection))
+    usable = readiness.state != "unavailable"
+    return AgentStatus(
+        settings=settings, credential=credentials[connection.provider], credentials=credentials,
+        supports_images=usable and connection.supports_images, supports_tools=usable and connection.supports_tools,
+        memory=await memory_preview(db, settings.memory_level), readiness=readiness, model_policy=MODEL_POLICY,
+    )
 
 
 @router.put("/settings")
-async def settings(value: AgentSettings, db=Depends(get_db)) -> AgentSettings:
+async def settings(value: AgentSettings, request: Request, db=Depends(get_db)) -> AgentSettings:
+    connection = value.connection
+    readiness = model_readiness(connection, _checks(request).for_selection(connection))
+    if readiness.state == "unavailable" and connection != (await load_settings(db)).connection:
+        raise HTTPException(422, detail={"message": "This model is unavailable. Choose a different model."})
     return await save_settings(db, value)
 
 
 @router.get("/models")
 async def model_catalog(provider: ProviderId, request: Request, response: Response) -> AgentModelCatalog:
+    checks = _checks(request)
+    generation = checks.generation(provider)
     try:
         key = await request.app.state.agent_keys[provider].load()
         if not key:
@@ -60,6 +77,9 @@ async def model_catalog(provider: ProviderId, request: Request, response: Respon
         raise HTTPException(503, detail={"message": "The provider’s key is unavailable in macOS Keychain."}) from None
     except CatalogUnavailable:
         raise HTTPException(503, detail={"message": "The model provider’s catalog is unavailable."}) from None
+    if generation != checks.generation(provider):
+        raise HTTPException(409, detail={"message": "The provider key changed. Reload the catalog."})
+    checks.remember(catalog)
     response.headers["Cache-Control"] = "no-store"
     return catalog
 
@@ -75,6 +95,7 @@ async def key_save(request: Request, provider: ProviderId = "openai"):
         raise HTTPException(422, detail={"message": "Enter a valid API key."}) from None
     try:
         await request.app.state.agent_keys[provider].save(value)
+        _checks(request).invalidate(provider)
     except KeychainUnavailable:
         raise HTTPException(503, detail={"message": "macOS Keychain is unavailable."}) from None
 
@@ -83,6 +104,7 @@ async def key_save(request: Request, provider: ProviderId = "openai"):
 async def key_delete(request: Request, provider: ProviderId = "openai"):
     try:
         await request.app.state.agent_keys[provider].delete()
+        _checks(request).invalidate(provider)
     except KeychainUnavailable:
         raise HTTPException(503, detail={"message": "macOS Keychain is unavailable."}) from None
 

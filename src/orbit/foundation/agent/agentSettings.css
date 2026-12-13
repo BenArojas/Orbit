@@ -9,6 +9,15 @@
   background: var(--card);
 }
 .agent-connection > h3 { padding-bottom: 12px; border-bottom: 1px solid var(--edge); font-size: 15px; }
+.agent-readiness-notice {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+  margin-top: 12px; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 8px;
+  background: var(--raise); font-size: 13px; color: var(--ink);
+}
+.agent-readiness-notice > p { flex: 1 1 260px; max-inline-size: none; }
+.agent-readiness-notice > button { flex: none; min-height: 32px; padding: 4px 10px; border: 1px solid var(--edge); background: var(--card); color: var(--ink); font-size: 12px; }
+.agent-readiness-retiring { border-color: color-mix(in srgb, var(--warn) 45%, var(--edge)); background: color-mix(in srgb, var(--warn) 10%, var(--card)); }
+.agent-readiness-unavailable { border-color: color-mix(in srgb, var(--down) 45%, var(--edge)); background: color-mix(in srgb, var(--down) 10%, var(--card)); }
 .agent-connection-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 18px; padding-top: 14px; }
 .agent-provider-form { display: grid; gap: 10px; min-inline-size: 0; }
 .agent-provider-form > small, .agent-custom-model > small { color: var(--ink2); }

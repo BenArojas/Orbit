@@ -8,11 +8,41 @@ DEFAULT_MODELS: dict[ProviderId, str] = {
 }
 
 
+ModelReadinessState = Literal["available", "retiring", "unavailable", "unknown"]
+ProviderEndpoint = Literal["responses", "chat_completions"]
+CapabilityTask = Literal["chat", "inspect", "critique", "debrief", "structured_review"]
+
+
 class CatalogModel(BaseModel):
     id: str
     label: str
     compatibility: Literal["compatible", "incompatible", "unknown"]
     reason: str | None = None
+    retirement_date: str | None = None
+
+
+class ModelReadiness(BaseModel):
+    effective_model: str
+    state: ModelReadinessState
+    retirement_date: str | None = None
+    replacement_candidate: str | None = None
+
+
+class CapabilityProfile(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    provider: ProviderId
+    endpoint: ProviderEndpoint
+    model: str
+    task: CapabilityTask
+    schema_version: str | None = None
+    supports_text: bool = False
+    supports_images: bool = False
+    supports_tools: bool = False
+    supports_strict_json: bool = False
+    chat_completions_tools_require_reasoning_none: bool = False
+    verified: bool = False
 
 
 class AgentModelCatalog(BaseModel):
@@ -70,6 +100,11 @@ class MemoryStat(BaseModel):
 CredentialStatus = Literal["missing", "configured", "unavailable"]
 
 
+class ModelPolicy(BaseModel):
+    openai_retirements: dict[str, str]
+    non_chat_prefixes: tuple[str, ...]
+
+
 class AgentStatus(BaseModel):
     settings: AgentSettings
     credential: CredentialStatus
@@ -78,6 +113,8 @@ class AgentStatus(BaseModel):
     supports_tools: bool
     memory: list[MemoryStat] | None
     cli_available: Literal[False] = False
+    readiness: ModelReadiness | None = None
+    model_policy: ModelPolicy | None = None
 
 
 class KeyInput(BaseModel):

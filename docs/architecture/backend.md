@@ -316,3 +316,25 @@ actually run.
   a truthful disconnected status, persisted events, and any unmatched broker
   executions or position changes in the inline catch-up payload without
   silently attaching external fills to an Orbit plan.
+
+## Agent model readiness
+
+- `models/agent_runtime.py` defines `ModelReadiness` and immutable
+  `CapabilityProfile` records keyed by `(provider, endpoint, model, task,
+  schema_version)`. `services/agent_model_catalog.py` exposes pure
+  `model_readiness(selection, catalog, as_of)`, `capability_profile`, and
+  `supports_strict_json`.
+- Published OpenAI API retirement dates are scoped strictly to direct OpenAI;
+  OpenRouter and Vercel AI Gateway availability is evaluated independently.
+- Catalog presence and `custom_tools` never establish strict JSON support;
+  strict structured output requires an explicit verified capability profile.
+- Authenticated `GET /agent/status` computes `readiness` locally without
+  contacting any provider and never mutates stored settings or privacy resets.
+  It also provides the direct retirement schedule and non-chat model prefixes
+  used to check picker defaults, suggestions and typed model IDs.
+- On an explicit catalog read, Orbit caches only model restrictions in memory
+  for five minutes per provider. Key changes invalidate the provider cache.
+  A superseded request cannot restore the old key's restrictions.
+- PUT /agent/settings rejects a change to a known retired or incompatible model
+  before persistence. An unchanged legacy connection can still edit privacy
+  preferences. A missing catalog alone does not prohibit custom IDs.

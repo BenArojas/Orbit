@@ -1,13 +1,17 @@
 """Phase 7 public routes, real provider request encoding, fake broker and credentials."""
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 from types import SimpleNamespace as NS
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
+from models.agent_runtime import AgentModelCatalog, CatalogModel, ProviderSelection
 from routers.agent_runtime import router as runtime_router
+from services.agent_model_catalog import CatalogChecks, capability_profile, model_readiness, supports_strict_json
+from services.agent_privacy import SETTING_KEY
 from routers.agent_thesis import router as thesis_router
 from services.agent_checkins import CheckIns
 from services.agent_mcp_reads import MarketReads
@@ -130,7 +134,10 @@ async def runtime(tmp_path):
             content = "Only you decide."
         output = [{"type": "message", "content": [{"type": "output_text", "text": content}]}]
         if switches["call"]:
-            output = [{"type": "function_call", "name": switches["call"], "arguments": "{}"}]
+            args = '{"symbol":"IREN"}' if switches["call"] == "market_quote" else "{}"
+            output = [{"type": "function_call", "name": switches["call"], "arguments": args}]
+            if switches["call"] == "market_quote":
+                switches["call"] = None
         return httpx.Response(200, json={"status": "completed", "output": output})
 
     broker = FakeBroker()
@@ -151,9 +158,13 @@ async def test_agent_refusal_privacy_and_quota_fallback(runtime):
     client, app, sent, switches = runtime
     assert (await client.get("/agent/status", headers={SESSION_HEADER: "wrong"})).status_code == 401
     initial = (await client.get("/agent/status")).json()
+    policy = initial.pop("model_policy")
+    assert policy["openai_retirements"]["gpt-4.1-nano"] == "2026-10-23"
+    assert "text-embedding-" in policy["non_chat_prefixes"]
     assert initial == {"settings": {"share_positions": False, "memory_level": 1, "connection": OPENAI_CONNECTION},
                        "credential": "missing", "credentials": dict.fromkeys(PROVIDER_KEYS, "missing"),
-                       "supports_images": True, "supports_tools": True, "memory": [], "cli_available": False}
+                       "supports_images": True, "supports_tools": True, "memory": [], "cli_available": False,
+                       "readiness": model_readiness(ProviderSelection()).model_dump()}
     blocked = (await client.post("/agent/turn", json={"message": "just place it"})).json()
     assert blocked["status"] == "blocked" and not sent
     invalid = await client.put("/agent/key", json={"key": {"secret": CANARY}})
@@ -377,7 +388,7 @@ async def test_model_catalog_returns_full_list_and_marks_incompatible_models(run
         if "api.openai.com/v1/models" in url:
             assert request.headers["authorization"] == f"Bearer {PROVIDER_KEYS['openai']}"
             return httpx.Response(200, json={"data": [
-                {"id": "gpt-4.1-mini"},
+                {"id": "gpt-4.1-mini", "shutdown_date": "2027-01-14"},
                 {"id": "text-embedding-3-large"},
                 {"id": "gpt-image-1"},
                 {"id": f"leak-{PROVIDER_KEYS['openai']}"},
@@ -385,7 +396,9 @@ async def test_model_catalog_returns_full_list_and_marks_incompatible_models(run
         if "openrouter.ai/api/v1/models" in url:
             assert request.headers["authorization"] == f"Bearer {PROVIDER_KEYS['openrouter']}"
             return httpx.Response(200, json={"data": [
-                {"id": "anthropic/claude-sonnet-4", "name": "Claude Sonnet 4", "endpoints": ["/api/v1/chat/completions"]},
+                {"id": "anthropic/claude-sonnet-4", "name": "Claude Sonnet 4", "endpoints": ["/api/v1/chat/completions"], "expiration_date": "2099-03-01T00:00:00Z"},
+                {"id": "acme/expired-v1", "name": "Expired v1", "endpoints": ["/api/v1/chat/completions"], "expiration_date": "2026-10-01"},
+                {"id": "acme/bad-date", "name": "Bad Date", "endpoints": ["/api/v1/chat/completions"], "expiration_date": "2026-01-01-garbage"},
                 {"id": "acme/embed-v1", "name": "Embed v1", "architecture": {"output_modalities": ["embeddings"]}},
                 {"id": "acme/completions-only", "name": "Legacy", "endpoints": ["/api/v1/completions"]},
             ]})
@@ -400,6 +413,7 @@ async def test_model_catalog_returns_full_list_and_marks_incompatible_models(run
     openai_items = {item["id"]: item for item in openai_resp.json()["items"]}
     assert set(openai_items) == {"gpt-4.1-mini", "text-embedding-3-large", "gpt-image-1"}
     assert openai_items["gpt-4.1-mini"]["compatibility"] == "unknown"
+    assert openai_items["gpt-4.1-mini"]["retirement_date"] == "2027-01-14"
     assert openai_items["text-embedding-3-large"]["compatibility"] == "incompatible"
     assert openai_items["gpt-image-1"]["compatibility"] == "incompatible"
 
@@ -407,9 +421,135 @@ async def test_model_catalog_returns_full_list_and_marks_incompatible_models(run
     assert or_resp.status_code == 200
     or_items = {item["id"]: item for item in or_resp.json()["items"]}
     assert or_items["anthropic/claude-sonnet-4"]["compatibility"] == "compatible"
+    assert or_items["anthropic/claude-sonnet-4"]["retirement_date"] == "2099-03-01"
+    expired = {"connection": {"provider": "openrouter", "model": "acme/expired-v1"}}
+    assert (await client.put("/agent/settings", json=expired)).status_code == 422
+    assert or_items["acme/expired-v1"]["compatibility"] == "incompatible" and "2026-10-01" in (or_items["acme/expired-v1"]["reason"] or "")
+    assert or_items["acme/bad-date"]["compatibility"] == "compatible" and or_items["acme/bad-date"]["retirement_date"] is None
     assert or_items["acme/embed-v1"]["compatibility"] == "incompatible"
     assert or_items["acme/completions-only"]["compatibility"] == "incompatible"
 
     vercel_resp = await client.get("/agent/models", params={"provider": "vercel"})
     assert vercel_resp.status_code == 503
 
+
+@pytest.mark.parametrize("gateway", ["openrouter", "vercel"])
+async def test_gateway_model_readiness_is_independent_of_openai_retirement(gateway):
+    before, after = date(2026, 12, 13), date(2027, 2, 1)
+    default_gw = ProviderSelection(provider=gateway, model=None)
+    assert model_readiness(default_gw, None, after).model_dump() == {"effective_model": "openai/gpt-4.1-mini", "state": "unknown", "retirement_date": None, "replacement_candidate": None}
+    catalog = AgentModelCatalog(provider=gateway, items=[
+        CatalogModel(id="openai/gpt-4.1-mini", label="Mini", compatibility="unknown"),
+        CatalogModel(id="acme/bad", label="Bad", compatibility="incompatible"),
+    ])
+    assert model_readiness(default_gw, catalog, after).state == "available"
+    assert model_readiness(default_gw, AgentModelCatalog(provider=gateway, items=[]), before).state == "unavailable"
+    assert model_readiness(ProviderSelection(provider=gateway, model="acme/bad"), catalog, before).state == "unavailable"
+    assert model_readiness(default_gw, AgentModelCatalog(provider="openai", items=[]), before).state == "unknown"
+    exp = AgentModelCatalog(provider=gateway, items=[CatalogModel(id="openai/gpt-4.1-mini", label="Mini", compatibility="compatible", retirement_date="2027-03-01")])
+    assert (model_readiness(default_gw, exp, before).state, model_readiness(default_gw, exp, date(2027, 3, 1)).state) == ("retiring", "unavailable")
+    custom = ProviderSelection(provider=gateway, model="google/gemini-2.5-flash", custom_tools=True)
+    custom_cat = AgentModelCatalog(provider=gateway, items=[CatalogModel(id="google/gemini-2.5-flash", label="Gemini", compatibility="compatible")])
+    assert model_readiness(custom, None, before).state == "unknown"
+    assert not supports_strict_json(custom, "structured_review", schema_version="comparison.v1", catalog=custom_cat)
+    assert capability_profile(ProviderSelection(provider=gateway, model="openai/gpt-6-luna"), "chat").chat_completions_tools_require_reasoning_none
+
+
+async def test_openai_direct_model_readiness_and_capability_profiles():
+    before, cutoff = date(2026, 12, 13), date(2027, 1, 14)
+    for model in (None, "gpt-4.1-mini", "gpt-4.1-mini-2025-04-14"):
+        sel = ProviderSelection(provider="openai", model=model)
+        assert model_readiness(sel, None, before).model_dump() == {"effective_model": model or "gpt-4.1-mini", "state": "retiring", "retirement_date": "2027-01-14", "replacement_candidate": "gpt-6-luna"}
+        assert sel.model == model and model_readiness(sel, None, cutoff).state == "unavailable"
+    assert model_readiness(ProviderSelection(provider="openai", model="gpt-4.1-nano"), None, before).state == "unavailable"
+    embed = ProviderSelection(provider="openai", model="text-embedding-3-large", custom_images=True, custom_tools=True)
+    assert model_readiness(embed, None, before).state == "unavailable"
+    embed_p = capability_profile(embed, "chat")
+    assert not (embed_p.supports_text or embed_p.supports_images or embed_p.supports_tools)
+    assert not capability_profile(ProviderSelection(provider="openrouter", model="acme/embed-v1"), "chat").supports_text
+    for raw in ("2026-01-01-garbage", "2026-12-01T99:99:99Z", "2026-12-01T12:00:00", "20260101", "2026-02-30"):
+        cat = AgentModelCatalog(provider="openrouter", items=[CatalogModel(id="openai/gpt-4.1-mini", label="Mini", compatibility="compatible", retirement_date=raw)])
+        res = model_readiness(ProviderSelection(provider="openrouter"), cat, before)
+        assert (res.state, res.retirement_date) == ("available", None)
+    luna = ProviderSelection(provider="openai", model="gpt-6-luna")
+    oa_cat = AgentModelCatalog(provider="openai", items=[CatalogModel(id="gpt-6-luna", label="GPT-6 Luna", compatibility="unknown")])
+    assert (model_readiness(luna, None, before).state, model_readiness(luna, oa_cat, before).state) == ("unknown", "available")
+    assert not supports_strict_json(luna, "structured_review", schema_version="comparison.v1", catalog=oa_cat)
+    assert capability_profile(luna, "structured_review", schema_version="comparison.v2").name == "unprofiled"
+
+
+async def test_status_readiness_legacy_settings_and_replacement_fixture(runtime):
+    client, app, sent, switches = runtime
+    await app.state.db.set_setting(SETTING_KEY, json.dumps({"share_positions": True, "memory_level": 1}))
+    assert (await client.put("/agent/key", json={"key": CANARY})).status_code == 204
+    original = app.state.agent_provider
+    app.state.agent_provider = Provider(transport=httpx.MockTransport(lambda req: (_ for _ in ()).throw(AssertionError(f"unexpected {req.url}"))))
+    status = (await client.get("/agent/status")).json()
+    assert status["settings"] == {"share_positions": True, "memory_level": 1, "connection": OPENAI_CONNECTION}
+    assert status["readiness"] == model_readiness(ProviderSelection()).model_dump()
+
+    app.state.agent_provider = original
+    conn = {"provider": "openai", "model": "gpt-6-luna", "custom_images": True, "custom_tools": True}
+    saved = await client.put("/agent/settings", json={"share_positions": True, "memory_level": 1, "connection": conn})
+    assert saved.status_code == 200 and saved.json()["share_positions"] is False
+    assert (await client.get("/agent/status")).json()["readiness"]["effective_model"] == "gpt-6-luna" and not sent
+    app.state.agent_mcp = NS(quote=AsyncMock(return_value={"bid": 18.64}))
+    assert (await client.post("/agent/turn", json={"message": "Explain the setup"})).json()["status"] == "answered"
+    assert sent[-1]["model"] == "gpt-6-luna" and "PRIVATE" not in sent[-1]["input"]
+    assert (await client.post("/agent/thesis/inspect", json={"symbol": "IREN", "image": PNG, "mime": "image/png"})).json()["status"] == "fresh"
+    switches["call"] = "market_quote"
+    assert (await client.post("/agent/turn", json={"message": "Check IREN quote"})).json()["status"] == "answered"
+    app.state.agent_mcp.quote.assert_awaited_once_with("IREN")
+    switches["call"] = "submit_order"
+    assert (await client.post("/agent/turn", json={"message": "Check IREN quote"})).json()["status"] == "blocked"
+    switches.update(call=None, status=429)
+    failed = (await client.post("/agent/turn", json={"message": "Check IREN"})).json()
+    assert failed["status"] == "unavailable" and CANARY not in failed["content"]
+
+
+async def test_invalid_model_changes_preserve_stored_settings_and_legacy_privacy_edits(runtime):
+    client, app, sent, _ = runtime
+    original = {"connection": OPENAI_CONNECTION, "share_positions": True, "memory_level": 1}
+    await app.state.db.set_setting(SETTING_KEY, json.dumps(original))
+    for model in ("gpt-4.1-nano", "text-embedding-3-large"):
+        invalid = {**OPENAI_CONNECTION, "model": model, "custom_images": True, "custom_tools": True}
+        assert (await client.put("/agent/settings", json={"connection": invalid})).status_code == 422
+        assert (await client.get("/agent/status")).json()["settings"] == original
+
+    legacy = {**original, "connection": invalid}
+    await app.state.db.set_setting(SETTING_KEY, json.dumps(legacy))
+    status = (await client.get("/agent/status")).json()
+    assert status["readiness"]["state"] == "unavailable"
+    assert not status["supports_images"] and not status["supports_tools"]
+    legacy["share_positions"] = False
+    assert (await client.put("/agent/settings", json=legacy)).json() == legacy
+    gateway = {"provider": "vercel", "model": "openai/gpt-4.1-nano"}
+    assert (await client.put("/agent/settings", json={"connection": gateway})).is_success
+    assert not sent
+
+
+def test_retirement_dates_validate_offsets_and_normalize_to_utc():
+    from services.agent_model_catalog import _parse_iso_date
+    for raw in ("2026-12-01T10:30:00+01:99", "2026-12-01T10:30:00-01:60",
+                "9999-12-31T23:30:00-08:00", "0001-01-01T00:00:00+08:00"):
+        assert _parse_iso_date(raw) is None
+    assert _parse_iso_date("2026-12-01T00:30:00.123+02:00") == date(2026, 11, 30)
+
+
+def test_catalog_checks_expire_and_reset_with_the_provider_key(monkeypatch):
+    clock = [0]
+    monkeypatch.setattr("services.agent_model_catalog.monotonic", lambda: clock[0])
+    checks = CatalogChecks()
+    selection = ProviderSelection(provider="openrouter")
+    catalog = AgentModelCatalog(provider="openrouter", items=[
+        CatalogModel(id=selection.model_id, label="Default", compatibility="incompatible"),
+    ])
+    checks.remember(catalog)
+    assert checks.for_selection(selection)
+    assert not checks.for_selection(ProviderSelection(provider="vercel"))
+    clock[0] = 300
+    assert not checks.for_selection(selection)
+    checks.remember(catalog)
+    checks.invalidate("openrouter")
+    assert not checks.for_selection(selection)
+    assert checks.generation("openrouter") == 1

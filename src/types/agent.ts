@@ -7,9 +7,21 @@ export type AgentModelOption = {
   label: string;
   compatibility?: "compatible" | "incompatible" | "unknown";
   reason?: string | null;
+  retirement_date?: string | null;
 };
 export type AgentModelCatalog = { provider: ProviderId; items: AgentModelOption[] };
 export type AgentModelChoice = { kind: "default" } | { kind: "suggestion"; id: string } | { kind: "custom" };
+export type ModelPolicy = {
+  openai_retirements: Record<string, string>;
+  non_chat_prefixes: string[];
+};
+export type ModelReadinessState = "available" | "retiring" | "unavailable" | "unknown";
+export type ModelReadiness = {
+  effective_model: string;
+  state: ModelReadinessState;
+  retirement_date: string | null;
+  replacement_candidate: string | null;
+};
 export type CredentialStatus = "configured" | "missing" | "unavailable";
 export type AgentSettings = { share_positions: boolean; memory_level: 0 | 1; connection: ProviderSelection };
 export type MemoryStat = { playbook: string; trades: number; wins: number; win_rate: string; average_r: string };
@@ -17,6 +29,8 @@ export type AgentStatus = {
   settings: AgentSettings; credential: CredentialStatus; credentials: Record<ProviderId, CredentialStatus>;
   supports_images: boolean; supports_tools: boolean;
   memory: MemoryStat[] | null; cli_available: false;
+  readiness?: ModelReadiness | null;
+  model_policy?: ModelPolicy | null;
 };
 export type AgentReply = { status: "answered" | "blocked" | "unavailable"; content: string };
 export type Choice = "keep_plan" | "stop_to_entry" | "exit_now" | "cancel_remainder";

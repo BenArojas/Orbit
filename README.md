@@ -219,6 +219,8 @@ need an AI account or subscription to use these workflows.
 
 Choose OpenAI, OpenRouter, or Vercel AI Gateway in **Settings → Agent and privacy**,
 then add that provider's API key. Orbit stores each key separately in macOS
-Keychain and sends requests only to the active connection. Position sharing is
-off by default and resets when you switch provider or model. See
+Keychain and sends requests only to the active connection. When an active model
+is retiring or unavailable, Settings shows an inline readiness notice without
+contacting the provider or changing your saved selection automatically. Position
+sharing is off by default and resets when you switch provider or model. See
 [Orbit privacy](docs/privacy.md) for what gets sent and how to turn it off.
