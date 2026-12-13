@@ -1,0 +1,167 @@
+import { describe, expect, it } from "vitest";
+import type { BoardSnapshot, Evidence, PriceObservation } from "@/types/marketScanner";
+import type { SectorRotationRow } from "@/types/sectorRotation";
+import type { CandidatePool } from "../api";
+import {
+  buildDiscoveryRows,
+  computeCoverage,
+  evidenceSentence,
+  filterVisibleRows,
+  mergeCandidates,
+  reconcileSelection,
+  referenceLevelInfo,
+  summarizeSectors,
+} from "./discoveryRows";
+
+function makeEvidence(
+  conid: number,
+  symbol: string,
+  sectorEtf: string | null,
+  match: boolean | null,
+  opts?: { rs?: number | null; filterState?: Evidence["filter_state"]; nearMiss?: boolean; proximity?: number },
+): Evidence {
+  return {
+    conid,
+    symbol,
+    sector_etf: sectorEtf,
+    sector_source: sectorEtf ? "ibkr" : null,
+    rs_percentile: opts?.rs ?? null,
+    analysis: {
+      conid,
+      source: "tws",
+      coverage: { daily: 100, weekly: 50, rs: "top_30_only", ath: "verified" },
+      indicators: {},
+      playbooks: [
+        {
+          id: "bo",
+          match,
+          near_miss: opts?.nearMiss ?? false,
+          proximity_pct: opts?.proximity ?? null,
+          missing_summary: opts?.nearMiss ? "0.8% away from base high." : null,
+          rules: [
+            { rule: "close_above_base_high", value: 142.08, required: 141.8, pass: match, coverage: match === null ? "unavailable" : "known" },
+            { rule: "break_volume_ratio", value: 1.9, required: 1.5, pass: true, coverage: "known" },
+          ],
+        },
+      ],
+    },
+    daily_as_of: "2026-12-12",
+    intraday_as_of: null,
+    valid_until: "2026-12-13T16:00:00Z",
+    avg_dollar_volume_20d: 18_000_000,
+    range_pct: 2.5,
+    session_dollar_volume: 15_000_000,
+    filter_state: opts?.filterState ?? "verified",
+    filter_reasons: [],
+    chart: [
+      { session: "2026-12-11", open: 140, high: 141.5, low: 139.5, close: 141.2, volume: 100000 },
+      { session: "2026-12-12", open: 141.3, high: 142.4, low: 141.0, close: 142.08, volume: 190000 },
+    ],
+    quality: "complete",
+    missing: [],
+  };
+}
+
+describe("discoveryRows pure domain logic", () => {
+  const sectors: SectorRotationRow[] = [
+    { symbol: "XLK", name: "Technology", conid: 1, rs_1w: 3.4, rs_1m: 4.1, rs_3m: 6.2, rs_intraday: 0.5, ret_1w: 4.0, ret_1m: 5.0, ret_3m: 8.0, ret_intraday: 0.6, coverage: "available" },
+    { symbol: "XLI", name: "Industrials", conid: 2, rs_1w: 2.2, rs_1m: 2.0, rs_3m: 3.1, rs_intraday: 0.2, ret_1w: 2.8, ret_1m: 3.0, ret_3m: 4.0, ret_intraday: 0.3, coverage: "available" },
+    { symbol: "XLU", name: "Utilities", conid: 3, rs_1w: null, rs_1m: null, rs_3m: null, rs_intraday: null, ret_1w: null, ret_1m: null, ret_3m: null, ret_intraday: null, coverage: "missing" },
+  ];
+
+  it("merges candidates by conid and deduplicates overlapping broker + leader items", () => {
+    const pool: CandidatePool = {
+      items: [{ conid: 101, symbol: "NVDA", name: "NVIDIA", lists: ["wl1"], leader: true }],
+      watchlists: [{ id: "wl1", name: "Focus" }],
+      rs: { status: "available", items: [{ conid: 101, symbol: "NVDA", company_name: "NVIDIA", sector: "Technology", raw_strength: 1.4, source_price: 142, avg_volume_50: 40_000_000, source_rank: 1, published_percentile: 96 }] } as CandidatePool["rs"],
+    };
+    const board: BoardSnapshot = {
+      connection_id: "c1", snapshot_id: "s1", preset_id: "top_gainers",
+      source_as_of: "2026-12-13T15:24:15Z", served_at: "2026-12-13T15:24:16Z", cached: false, state: "fresh", note: null,
+      rows: [
+        { conid: 101, symbol: "NVDA", company_name: "NVIDIA", provider_rank: 1, scan_value: "+4.1%" },
+        { conid: 102, symbol: "CAT", company_name: "Caterpillar", provider_rank: 2, scan_value: "+2.4%" },
+      ],
+    };
+    const merged = mergeCandidates(pool, board);
+    expect(merged).toHaveLength(2);
+    const nvda = merged.find((c) => c.conid === 101)!;
+    expect(nvda.fromBroker).toBe(true);
+    expect(nvda.fromLeaders).toBe(true);
+    expect(nvda.fromWatchlists).toBe(true);
+    expect(nvda.rsPercentile).toBe(96);
+  });
+
+  it("orders matches by 5D sector strength, then published RS, keeping unclassified last and unverified broker rows out of Matches", () => {
+    const candidates = [
+      { conid: 1, symbol: "UNCL", name: null, fromBroker: true, fromLeaders: false, fromWatchlists: false, lists: [], providerRank: 1, scanValue: null, rsPercentile: 99 },
+      { conid: 2, symbol: "CAT", name: null, fromBroker: true, fromLeaders: false, fromWatchlists: false, lists: [], providerRank: 2, scanValue: null, rsPercentile: 90 },
+      { conid: 3, symbol: "NVDA", name: null, fromBroker: true, fromLeaders: true, fromWatchlists: false, lists: [], providerRank: 3, scanValue: null, rsPercentile: 96 },
+      { conid: 4, symbol: "AVGO", name: null, fromBroker: true, fromLeaders: true, fromWatchlists: false, lists: [], providerRank: 4, scanValue: null, rsPercentile: 92 },
+      { conid: 5, symbol: "MISSING", name: null, fromBroker: true, fromLeaders: false, fromWatchlists: false, lists: [], providerRank: 5, scanValue: null, rsPercentile: null },
+    ];
+    const evMap = new Map<number, Evidence>([
+      [1, makeEvidence(1, "UNCL", null, true, { rs: 99 })],
+      [2, makeEvidence(2, "CAT", "XLI", true, { rs: 90 })],
+      [3, makeEvidence(3, "NVDA", "XLK", true, { rs: 96 })],
+      [4, makeEvidence(4, "AVGO", "XLK", true, { rs: 92 })],
+      [5, makeEvidence(5, "MISSING", "XLK", true, { filterState: "missing" })],
+    ]);
+    const priceMap = new Map<number, PriceObservation>([
+      [3, { conid: 3, last: 142.36, prior_close: 142.08, high: 143, low: 141, volume: 1e6, received_at: "2026-12-13T15:24:15Z", valid_until: "2026-12-13T15:24:20Z", market_data_type: "live", state: "live" }],
+    ]);
+
+    const rows = buildDiscoveryRows({
+      candidates,
+      evidenceByConid: evMap,
+      errorsByConid: new Map(),
+      pricesByConid: priceMap,
+      sectors,
+      activePlaybooks: ["bo"],
+      sourceFilter: "all",
+    });
+
+    const matches = filterVisibleRows(rows, { bucket: "matches", sector: null, playbook: "all" });
+    expect(matches.map((r) => r.candidate.symbol)).toEqual(["NVDA", "AVGO", "CAT", "UNCL"]);
+    expect(rows.find((r) => r.candidate.symbol === "MISSING")?.status).toBe("missing");
+
+    const nvdaRow = matches[0];
+    const ref = referenceLevelInfo(nvdaRow, "bo");
+    expect(ref?.reference).toBe(141.8);
+    expect(ref?.distancePct).toBeCloseTo(0.39, 1);
+    expect(evidenceSentence(nvdaRow, "bo")).toContain("142.08");
+    expect(evidenceSentence(nvdaRow, "bo")).toContain("1.9×");
+
+    const cov = computeCoverage(candidates, rows);
+    expect(cov.matched).toBe(4);
+    expect(cov.missing).toBe(1);
+
+    const secSum = summarizeSectors(sectors);
+    expect(secSum.ahead).toBe(2);
+    expect(secSum.available).toBe(2);
+    expect(secSum.missingNames).toEqual(["Utilities"]);
+  });
+
+  it("preserves read-only dropped inspector when selected stock no longer matches", () => {
+    const cand = { conid: 3, symbol: "NVDA", name: null, fromBroker: true, fromLeaders: true, fromWatchlists: false, lists: [], providerRank: 1, scanValue: null, rsPercentile: 96 };
+    const ev = makeEvidence(3, "NVDA", "XLK", false);
+    const allRows = buildDiscoveryRows({
+      candidates: [cand],
+      evidenceByConid: new Map([[3, ev]]),
+      errorsByConid: new Map(),
+      pricesByConid: new Map(),
+      sectors,
+      activePlaybooks: ["bo"],
+      sourceFilter: "all",
+    });
+    const visibleMatches = filterVisibleRows(allRows, { bucket: "matches", sector: null, playbook: "all" });
+    const next = reconcileSelection(
+      { selectedConid: 3, chosenPlaybook: "bo", droppedRow: null, noLongerMatches: false },
+      visibleMatches,
+      allRows,
+    );
+    expect(next.selectedConid).toBe(3);
+    expect(next.noLongerMatches).toBe(true);
+    expect(next.droppedRow?.candidate.symbol).toBe("NVDA");
+  });
+});

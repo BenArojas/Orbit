@@ -15,6 +15,7 @@ The RRG calculation:
 import asyncio
 import datetime
 import logging
+import math
 
 from cache import cache as _cache
 from config import SECTORS_CACHE_TTL_SEC
@@ -417,54 +418,66 @@ class SectorService:
         }
 
     async def get_sector_rotation_strip(self, force_refresh: bool = False) -> list[dict]:
-        """11-sector rotation strip: 1W, 1M, 3M, and Intraday RS vs SPY."""
+        """11-sector rotation strip: aligned 5D, 21D, 63D excess return vs SPY (pp) and Intraday RS."""
+        from services.plan_analysis import recent_completed_sessions
+
+        now = datetime.datetime.now(datetime.timezone.utc)
+        sessions = recent_completed_sessions(now, 64)
+        adapter = getattr(self.ibkr, "adapter", None)
+        connection = getattr(adapter, "_connection_id", None)
+        key = f"{self._CACHE_KEY_ROTATION_STRIP}:{connection}:{sessions[-1]}"
+        conids = await self._resolve_conids()
+        symbols = [SECTOR_BENCHMARK, *(etf["symbol"] for etf in SECTOR_ETFS)]
+        histories = {}
+        for offset in range(0, len(symbols), 2):
+            if connection != getattr(adapter, "_connection_id", None):
+                return []
+            group = symbols[offset:offset + 2]
+            results = await asyncio.gather(*(
+                self._sector_bars(conids.get(sym), key, sessions, now, force_refresh) for sym in group
+            ))
+            histories.update(zip(group, results))
+        if connection != getattr(adapter, "_connection_id", None):
+            return []
+        return _rotation_rows(self.ibkr, conids, histories, now.isoformat())
+
+    async def _sector_bars(self, conid, key, sessions, now, force_refresh):
+        from services.plan_analysis import completed_bars
+
+        if not conid:
+            return []
+        cache_key = f"{key}:{conid}"
         if not force_refresh and SECTORS_CACHE_TTL_SEC > 0:
-            hit = await _cache.get(self._CACHE_KEY_ROTATION_STRIP)
+            hit = await _cache.get(cache_key)
             if hit is not None:
                 return hit
-        result = await self._compute_sector_rotation_strip()
-        if SECTORS_CACHE_TTL_SEC > 0:
-            await _cache.set(self._CACHE_KEY_ROTATION_STRIP, result, ttl=SECTORS_CACHE_TTL_SEC)
-        return result
-
-    async def _compute_sector_rotation_strip(self) -> list[dict]:
-        conids = await self._resolve_conids()
-        spy_conid = conids.get(SECTOR_BENCHMARK)
-        if not spy_conid:
+        try:
+            raw = await self._fetch_sector_history(conid)
+            completed = completed_bars(raw, now)
+        except Exception as exc:
+            log.warning("rotation_strip: %s fetch failed: %s", conid, exc)
             return []
-        pairs = [(etf["symbol"], etf["name"], conids.get(etf["symbol"])) for etf in SECTOR_ETFS]
-        valid = [(sym, name, cid) for sym, name, cid in pairs if cid is not None]
-        hist_results = await asyncio.gather(
-            self.ibkr.history(spy_conid, period="4m", bar="1d"),
-            *(self.ibkr.history(cid, period="4m", bar="1d") for _, _, cid in valid),
-            return_exceptions=True,
-        )
-        spy_bars = hist_results[0].get("data", []) if not isinstance(hist_results[0], Exception) else []
-        spy_closes = [float(b["c"]) for b in spy_bars if "c" in b]
-        spy_ret = _window_returns(spy_closes)
-        spy_intra = _intraday_change_pct(self.ibkr, spy_conid, spy_closes)
+        by_date = {bar["date"]: bar for bar in completed}
+        tail = []
+        for day in reversed(sessions):
+            if day not in by_date:
+                break
+            tail.append(by_date[day])
+        tail.reverse()
+        if SECTORS_CACHE_TTL_SEC > 0 and len(tail) == len(sessions):
+            await _cache.set(cache_key, tail, ttl=3600)
+        return tail
 
-        rows: list[dict] = []
-        for (sym, name, cid), raw in zip(valid, hist_results[1:]):
-            bars = raw.get("data", []) if not isinstance(raw, Exception) else []
-            closes = [float(b["c"]) for b in bars if "c" in b]
-            sec_ret = _window_returns(closes)
-            sec_intra = _intraday_change_pct(self.ibkr, cid, closes)
-            rows.append({
-                "symbol": sym,
-                "name": name,
-                "conid": cid,
-                "rs_1w": _rs_diff(sec_ret["1w"], spy_ret["1w"]),
-                "rs_1m": _rs_diff(sec_ret["1m"], spy_ret["1m"]),
-                "rs_3m": _rs_diff(sec_ret["3m"], spy_ret["3m"]),
-                "rs_intraday": _rs_diff(sec_intra, spy_intra),
-                "ret_1w": sec_ret["1w"],
-                "ret_1m": sec_ret["1m"],
-                "ret_3m": sec_ret["3m"],
-                "ret_intraday": sec_intra,
-            })
-        rows.sort(key=lambda r: r["rs_1m"] if r["rs_1m"] is not None else -999.0, reverse=True)
-        return rows
+    async def _fetch_sector_history(self, conid: int) -> dict:
+        adapter = getattr(self.ibkr, "adapter", None)
+        budget = getattr(adapter, "_discovery_budget", None) if adapter is not None else None
+        if budget is not None:
+            return await budget.run(
+                f"sector_hist:{conid}:4m:1d",
+                lambda: self.ibkr.history(conid, period="4m", bar="1d"),
+                is_history=True,
+            )
+        return await self.ibkr.history(conid, period="4m", bar="1d")
 
     async def get_sector_rotation(self, force_refresh: bool = False) -> dict:
         """
@@ -627,19 +640,73 @@ def _window_returns(closes: list[float]) -> dict[str, float | None]:
     return {"1w": _ret(5), "1m": _ret(21), "3m": _ret(63)}
 
 
-def _intraday_change_pct(ibkr: TwsDataService, conid: int, closes: list[float]) -> float | None:
+def _rotation_rows(ibkr, conids, histories, source_as_of):
+    from domain.discovery import aligned_common_sessions, aligned_return_pct, aligned_sector_strength
+
+    spy_completed = histories[SECTOR_BENCHMARK]
+    spy_intra = _intraday_change_pct(ibkr, conids.get(SECTOR_BENCHMARK))
+    rows = []
+    for etf in SECTOR_ETFS:
+        sym, name, cid = etf["symbol"], etf["name"], conids.get(etf["symbol"])
+        sec_completed = histories[sym]
+        if not cid or not sec_completed:
+            rows.append(_missing_sector_row(sym, name, cid, source_as_of))
+            continue
+        common, _, _ = aligned_common_sessions(sec_completed, spy_completed)
+        rs_1w = aligned_sector_strength(sec_completed, spy_completed, 5)
+        rs_1m = aligned_sector_strength(sec_completed, spy_completed, 21)
+        rs_3m = aligned_sector_strength(sec_completed, spy_completed, 63)
+        sec_intra = _intraday_change_pct(ibkr, cid)
+        rows.append({
+            "symbol": sym,
+            "name": name,
+            "conid": cid,
+            "rs_1w": rs_1w,
+            "rs_1m": rs_1m,
+            "rs_3m": rs_3m,
+            "rs_intraday": _rs_diff(sec_intra, spy_intra),
+            "ret_1w": aligned_return_pct(sec_completed, common, 5),
+            "ret_1m": aligned_return_pct(sec_completed, common, 21),
+            "ret_3m": aligned_return_pct(sec_completed, common, 63),
+            "ret_intraday": sec_intra,
+            "session_date": common[-1] if common else None,
+            "coverage": "available" if rs_1w is not None else "missing",
+            "source_as_of": source_as_of,
+        })
+    rows.sort(key=lambda r: (r["rs_1w"] is not None, r["rs_1w"] if r["rs_1w"] is not None else -999.0), reverse=True)
+    return rows
+
+
+def _intraday_change_pct(ibkr: TwsDataService, conid: int | None) -> float | None:
     pool = getattr(getattr(ibkr, "adapter", None), "_quote_pool", None)
-    snap = pool.get_warm(conid, max_age_sec=60.0) if pool is not None else None
-    if snap is not None and snap.last is not None:
-        anchor = snap.close or (closes[-1] if closes else None)
-        if anchor and anchor != 0:
-            return round(((float(snap.last) - float(anchor)) / float(anchor)) * 100.0, 2)
-    if len(closes) >= 2 and closes[-2] != 0:
-        return round(((closes[-1] - closes[-2]) / closes[-2]) * 100.0, 2)
-    return None
+    snap = pool.get_warm(conid, max_age_sec=5.0) if pool and conid else None
+    if not snap or snap.market_data_type != "live":
+        return None
+    if not all(value and math.isfinite(value) and value > 0 for value in (snap.last, snap.close)):
+        return None
+    return round((snap.last / snap.close - 1) * 100, 2)
 
 
 def _rs_diff(sector_ret: float | None, spy_ret: float | None) -> float | None:
     if sector_ret is None or spy_ret is None:
         return None
     return round(sector_ret - spy_ret, 2)
+
+
+def _missing_sector_row(symbol: str, name: str, conid: int | None, source_as_of: str) -> dict:
+    return {
+        "symbol": symbol,
+        "name": name,
+        "conid": conid or 0,
+        "rs_1w": None,
+        "rs_1m": None,
+        "rs_3m": None,
+        "rs_intraday": None,
+        "ret_1w": None,
+        "ret_1m": None,
+        "ret_3m": None,
+        "ret_intraday": None,
+        "session_date": None,
+        "coverage": "missing",
+        "source_as_of": source_as_of,
+    }

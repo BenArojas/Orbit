@@ -14,6 +14,15 @@ from models.plan_engine import PlaybookSettings
 DEFAULT_PLAYBOOKS = PlaybookSettings().model_dump()
 
 
+def recent_completed_sessions(now: datetime, count: int) -> list[str]:
+    exchange = xcals.get_calendar("XNYS")
+    today = now.astimezone(ET).date()
+    sessions = exchange.sessions_in_range(today - timedelta(days=count * 2 + 10), today)
+    if len(sessions) and exchange.session_close(sessions[-1]).to_pydatetime() > now:
+        sessions = sessions[:-1]
+    return [day.date().isoformat() for day in sessions[-count:]]
+
+
 def completed_bars(history, now, *, weekly=False):
     exchange = xcals.get_calendar("XNYS")
     bars = []
@@ -197,3 +206,43 @@ def playbook_evidence(daily, weekly, indicators, *, posture, rating=None, ath_ve
         result = False if any(r["pass"] is False for r in rules) else None if any(r["pass"] is None for r in rules) else True
         out.append(enrich_playbook_proximity({"id": key, "parameters": p, "match": result, "rules": rules}))
     return out
+
+
+def assemble_analysis(
+    conid: int,
+    daily: list[dict],
+    weekly: list[dict],
+    intraday: list[dict],
+    *,
+    ath_status: str = "unknown",
+    posture: str | None = None,
+    rating: float | None = None,
+    params: dict | None = None,
+    spread: float | None = None,
+    catalyst=None,
+) -> dict:
+    indicators = indicator_evidence(daily, weekly, intraday)
+    return {
+        "conid": conid,
+        "source": "tws",
+        "completed_bars_only": True,
+        "indicators": indicators,
+        "coverage": {
+            "daily": len(daily),
+            "weekly": len(weekly),
+            "rs": "top_30_only",
+            "ath": ath_status,
+        },
+        "playbooks": playbook_evidence(
+            daily,
+            weekly,
+            indicators,
+            posture=posture,
+            rating=rating,
+            ath_verified=ath_status == "verified",
+            params=params,
+            intraday=intraday,
+            spread=spread,
+            catalyst=catalyst,
+        ),
+    }

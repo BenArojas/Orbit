@@ -60,6 +60,8 @@ from services.tws_quote_pool import TwsQuotePool
 from services.tws_account_cache import TwsAccountCache
 from services.tws_request_coalescer import TwsRequestCoalescer
 from services.plan_ledger_cache import PlanLedgerCache
+from services.discovery_budget import DiscoveryBudget
+from services.discovery_evidence import DiscoveryEvidenceService
 from services.tws_market_scanner import TwsMarketScanner
 from services.tws_catalysts import TwsCatalysts
 
@@ -105,6 +107,8 @@ class TwsBrokerAdapter:
         self._reads = TwsMarketReads(self)
         self._engine_orders = TwsEngineOrders(self)
         self._market_scanner = TwsMarketScanner(self)
+        self._discovery_budget = DiscoveryBudget()
+        self._discovery_evidence = DiscoveryEvidenceService(self)
         self._catalysts = TwsCatalysts(self)
 
     def _make_recon_changed_handler(self):
@@ -159,6 +163,8 @@ class TwsBrokerAdapter:
             self._history_cache.clear()
             self._quote_pool.reset()
             self._market_scanner.cancel_all()
+            self._discovery_budget.invalidate()
+            self._discovery_evidence.reset()
             self._account_cache.stop()
             self._coalescer.reset()
             self._ledger_cache.invalidate()
@@ -203,6 +209,8 @@ class TwsBrokerAdapter:
             observed_at = utc_timestamp()
             self._connected_port = port
             self._connection_id = uuid4().hex
+            self._discovery_budget.invalidate(self._connection_id)
+            self._discovery_evidence.reset()
             self._state = "connected"
             await self._quote_pool.probe_entitlement()
             account = self.connected_account_id()
@@ -254,6 +262,8 @@ class TwsBrokerAdapter:
         self._quote_pool.reset()
         self._coalescer.reset()
         self._market_scanner.cancel_all()
+        self._discovery_budget.invalidate()
+        self._discovery_evidence.reset()
         self._ledger_cache.invalidate()
         if self._ib.isConnected():
             self._ib.disconnect()

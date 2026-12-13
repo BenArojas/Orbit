@@ -4,6 +4,8 @@ Orbit is a local-first trading workspace. Start with leading sectors and playboo
 
 Connect an existing IB Gateway or TWS paper or live session in **Settings**. Orders require human authorization. The optional Agent sends only approved context to the configured provider. Review shows local records for the verified account and does not import older trades.
 
+In **Ideas → Setups**, Orbit reads the prior completed market stance, ranks the 11 SPDR sector ETFs by date-aligned 5-session excess return against SPY (in percentage points), and rescans the active IBKR preset every 20 seconds while Ideas is visible and connected. Broker candidates merge by `conid` with published RS leaders and local watchlists, evaluate progressively in bounded 3-symbol batches, and display up to five rows beside the selected stock's completed-bar candlestick chart and local evidence sentence. Clicking a sector filters locally. **Pause** stops new scanner cycles. Edit **Filters** and choose **Apply** to rescan. The Scanner tab shows six broker rows per page and labels delayed prices. Stale or disconnected quotes hide live prices and distance while retaining dated completed-bar evidence. See [Ideas shortlist](docs/design/2026-11-12-plan-agent/spec.md#ideas-shortlist-and-market-scanner).
+
 In **Plans → New scenario**, choose a primary plan, a matching alternative and a price condition. Edit the suggested names and levels, then save. **Add path** lets you prepare up to six alternatives in one scenario. Each keeps its own budget.
 
 Use **Watch live** for updates or **⋯ → Refresh** for a snapshot. Watching never places orders or cancels another plan. See the [scenario walkthrough](docs/design/2026-11-12-plan-agent/scenarios.md#scenario-planning).

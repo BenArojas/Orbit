@@ -3,6 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { Info } from "lucide-react";
 import type { MarketAssessmentResponse, MarketExtendedQuote } from "@/modules/parallax/api";
 import { easternMarketDate } from "./marketIndexReading";
+import type { SectorAheadSummary } from "@/types/ideasDiscovery";
 import type { IdeasMarket } from "./useIdeasMarket";
 
 const price = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -12,8 +13,8 @@ const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-dig
 const datedClock = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
 const date = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
 
-export function MarketStrip({ connection, assessment, liveIndices, detailsOpen, onToggleDetails, detailsId }: IdeasMarket & {
-  detailsOpen: boolean; onToggleDetails: () => void; detailsId: string;
+export function MarketStrip({ connection, assessment, liveIndices, detailsOpen, onToggleDetails, detailsId, sectorSummary }: IdeasMarket & {
+  detailsOpen: boolean; onToggleDetails: () => void; detailsId: string; sectorSummary?: SectorAheadSummary;
 }) {
   const market = assessment.data;
   const connected = connection === "connected";
@@ -30,7 +31,7 @@ export function MarketStrip({ connection, assessment, liveIndices, detailsOpen, 
     <dl className="market-prices" aria-label="Index prices and daily moves">
       {liveIndices.map((index) => <IndexPrice key={index.symbol} index={index} connected={connected} />)}
     </dl>
-    {hasEvidence && market && <CompletedSession market={market} />}
+    {hasEvidence && market && <CompletedSession market={market} sectorSummary={sectorSummary} />}
     {connected && !hasEvidence && <p className="market-message" role="status">
       {assessment.isFetching ? "Loading completed-session evidence…" : "Completed-session evidence is unavailable. Orbit will check again automatically."}
     </p>}
@@ -85,17 +86,34 @@ function IndexPrice({ index, connected }: { index: IdeasMarket["liveIndices"][nu
   </div>;
 }
 
-function CompletedSession({ market }: { market: MarketAssessmentResponse }) {
+function CompletedSession({ market, sectorSummary }: { market: MarketAssessmentResponse; sectorSummary?: SectorAheadSummary }) {
   const { participation } = market;
   const spyTrend = market.indices.find(({ symbol }) => symbol === "SPY")?.trend;
+  const showAhead = sectorSummary && sectorSummary.available > 0;
   return <div className="market-session">
     <dl className="market-summary">
       <div><dt>Completed session</dt>
         <dd>{market.evidence_session ? <time dateTime={market.evidence_session}>{date.format(new Date(market.evidence_session))}</time> : "Pending"}</dd></div>
-      <div><dt>Market stance</dt><dd className="market-stance" data-stance={market.posture}>{market.posture ?? "Pending"}</dd></div>
+      <div><dt>Prior stance</dt><dd className="market-stance" data-stance={market.posture}>{market.posture ?? "Pending"}</dd></div>
       <div><dt>SPY trend</dt><dd className="market-trend">{spyTrend ?? "Pending"}</dd></div>
-      <div><dt>Sectors above 50-day average</dt><dd>{participation.available ? `${participation.confirmed_above} of ${participation.total} confirmed` : "Pending"}</dd>
-        {participation.missing > 0 && <span>{participation.available} of {participation.total} available</span>}</div>
+      <div><dt>{showAhead ? "Ahead of SPY · 5D" : "Sectors above 50-day average"}</dt>
+        {showAhead ? (
+          <dd className="market-sector-pips">
+            <span>{sectorSummary.ahead} / {sectorSummary.available}</span>
+            <span className="market-pips-track" aria-hidden="true">
+              {Array.from({ length: sectorSummary.available }, (_, idx) => (
+                <span key={idx} className="market-pip" data-ahead={idx < sectorSummary.ahead} />
+              ))}
+            </span>
+          </dd>
+        ) : (
+          <dd>{participation.available ? `${participation.confirmed_above} of ${participation.total} confirmed` : "Pending"}</dd>
+        )}
+        {showAhead && sectorSummary.available < sectorSummary.total && (
+          <span>{sectorSummary.available} of {sectorSummary.total} available</span>
+        )}
+        {!showAhead && participation.missing > 0 && <span>{participation.available} of {participation.total} available</span>}
+      </div>
     </dl>
   </div>;
 }

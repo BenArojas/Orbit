@@ -29,7 +29,7 @@ from services.plan_live import LiveTradeService
 from services.plan_store import PlanConflict
 from services.plan_watch import watch_plan
 from services.tws_errors import TwsPlaceOrderGuardError
-from services.plan_analysis import completed_bars, indicator_evidence, compare, playbook_evidence, session_bars
+from services.plan_analysis import assemble_analysis, completed_bars, indicator_evidence, compare, playbook_evidence, session_bars
 from services.ideas_chart import chart_evidence, comparison_snapshot, history_or_empty
 from services.ideas_chart_live import LIVE_CHART_TIMEFRAMES, chart_updates
 from exceptions import IBKRConnectionError, IBKRError, SymbolNotFoundError
@@ -353,7 +353,6 @@ async def _evaluate_analysis(conid: int, data, rs, assessment, db, settings, pos
     )
     daily, weekly = completed_bars(daily_history, now), completed_bars(weekly_history, now, weekly=True)
     intraday = session_bars(intraday_history, now)
-    indicators = indicator_evidence(daily, weekly, intraday)
     try:
         quote = await data.adapter.get_quote(conid)
     except (IBKRError, RuntimeError, TimeoutError):
@@ -367,13 +366,18 @@ async def _evaluate_analysis(conid: int, data, rs, assessment, db, settings, pos
             catalyst = None
     snapshot = rs.get_snapshot()
     rating = next((item.published_percentile for item in snapshot.items if item.conid == conid), None) if snapshot.status == "available" else None
-    return {"conid": conid, "source": "tws", "completed_bars_only": True, "indicators": indicators,
-            "coverage": {"daily": len(daily), "weekly": len(weekly), "rs": "top_30_only",
-                         "ath": daily_history.get("coverage", {}).get("ath_status", "unknown")},
-            "playbooks": playbook_evidence(daily, weekly, indicators, posture=posture.posture, rating=rating,
-                                           ath_verified=daily_history.get("coverage", {}).get("ath_status") == "verified",
-                                           params=settings.model_dump(), intraday=intraday, spread=spread,
-                                           catalyst=catalyst)}
+    return assemble_analysis(
+        conid,
+        daily,
+        weekly,
+        intraday,
+        ath_status=daily_history.get("coverage", {}).get("ath_status", "unknown"),
+        posture=posture.posture,
+        rating=rating,
+        params=settings.model_dump(),
+        spread=spread,
+        catalyst=catalyst,
+    )
 
 
 @router.get("/analysis/{conid}")

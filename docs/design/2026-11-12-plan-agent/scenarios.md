@@ -168,3 +168,13 @@ Simulate an interrupted acknowledgement after a paper limit order is sent. Resta
 database. Verify that status is uncertain and that a retry or Flatten sends no second order. For a
 verified working order, request cancellation twice and confirm a single broker request. Switch to a
 live account and verify the paper ticket cannot submit or cancel orders.
+
+**28. Continually rescanning Ideas shortlist and sector filter**
+Open **Ideas → Setups** with a connected paper broker. Read the prior completed market stance and the
+11 sector ETFs sorted by 5-session excess return against SPY (in pp). Click a leading sector tile
+(such as Industrials / XLI): the shortlist filters locally with zero new broker scanner requests.
+Inspect a stock in the right-hand completed-bar candlestick preview while a 20-second rescan arrives:
+selection stays pinned under the trader's hand, any reordering is deferred behind a **New ranking**
+action, and stale or disconnected quotes hide live prices and reference distance while preserving
+dated completed-bar evidence. Clicking **Open chart** hands off to the existing chart workspace without
+drafting or submitting any order.

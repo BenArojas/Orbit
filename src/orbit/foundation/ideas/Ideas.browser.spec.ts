@@ -90,7 +90,7 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
   await page.goto(`${baseURL}/ideas`);
   await expect(page.locator(".market-stance")).toHaveText("selective");
   await expect(page.getByText(/10 of 11 available/)).toBeVisible();
-  await expect(page.getByRole("article", { name: "NVDA", exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "Why this setup?" }).click();
   expect(scripts.some((url) => /IdeasChart-|lightweight-charts/.test(url))).toBe(false);
   const nvdaSetup = page.getByRole("article", { name: "NVDA", exact: true });
   await expect(nvdaSetup.getByRole("columnheader", { name: "Observed", exact: true })).toBeVisible();
@@ -108,7 +108,7 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
   await page.getByRole("button", { name: "Save playbooks", exact: true }).click();
   await expect(page.getByText("Playbooks saved. Setups re-evaluated with the new rules.")).toBeVisible();
   await page.getByRole("button", { name: "Setups", exact: true }).click();
-  await expect(page.getByRole("article", { name: "NVDA", exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "Why this setup?" }).click();
   await page.getByRole("button", { name: "Compare NVDA", exact: true }).first().click();
   await expect(page.getByLabel("Strength timeframe")).toHaveValue("1min");
   await page.getByRole("button", { name: "Returns", exact: true }).click();
@@ -240,7 +240,7 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
     if (await page.locator(".plan-agent-shell").getAttribute("data-theme") !== theme) await page.getByRole("button", { name: "Toggle theme", exact: true }).click();
     for (const width of [1024, 1280, 1440, 1920]) {
       await page.setViewportSize({ width, height: 1100 });
-      for (const [tab, heading] of [["Setups", "Matching tickers"], ["Leaders", "Leaders"], ["Watchlists", "Local watchlists"], ["Alerts", "Alerts"], ["Thesis", "Start from a thesis"], ["Playbooks", "Your playbooks"]]) {
+      for (const [tab, heading] of [["Setups", "Setups"], ["Scanner", "Whole-Market Live Scanner"], ["Leaders", "Leaders"], ["Watchlists", "Local watchlists"], ["Alerts", "Alerts"], ["Thesis", "Start from a thesis"], ["Playbooks", "Your playbooks"]]) {
         await page.getByRole("button", { name: tab, exact: true }).click();
         await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll("main, .workspace-content, .foundation-top, .agent-dock, .foundation-card")].every((el) => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
@@ -693,11 +693,11 @@ if (!gateway) test("Ideas pauses offline, keeps published leaders, and resumes m
   const session = await installIdeasMarketFixture(page);
   await page.goto(`${baseURL}/ideas`);
   const market = page.getByRole("region", { name: "Market overview" });
-  const setups = page.getByRole("region", { name: "Matching tickers" });
+  const setups = page.getByRole("region", { name: "Setup shortlist and preview" });
   await expect(market.getByText("Broker disconnected", { exact: true })).toBeVisible();
   await expect(market.getByRole("link", { name: "Broker connection" })).toHaveAttribute("href", "/settings");
-  await expect(setups.getByText("Scan paused until the paper broker connects.")).toBeVisible();
-  await expect(setups.getByText(/checked|No matches/)).toHaveCount(0);
+  await expect(page.getByText(/Disconnected. Last scan/)).toBeVisible();
+  await expect(setups.getByRole("option")).toHaveCount(0);
   expect(session.marketReads).toBe(0);
   expect(session.analysisReads).toBe(0);
   await checkSavedLeaders(page);
@@ -705,9 +705,8 @@ if (!gateway) test("Ideas pauses offline, keeps published leaders, and resumes m
 
   session.connected = true;
   await expect(market.locator('time[datetime="2026-11-27"]')).toBeVisible({ timeout: 12_000 });
-  await expect(setups.getByText("There isn’t enough price data to evaluate these tickers.")).toBeVisible();
-  await expect(setups.getByText("Playbooks for this scan", { exact: true })).toBeVisible();
-  await expect(setups.getByText(/No matches among/)).toHaveCount(0);
+  await expect.poll(() => session.analysisReads).toBeGreaterThan(0);
+  await expect(setups.getByText(/No verified matches/)).toBeVisible();
   await expect(market.getByRole("button", { name: "Refresh market" })).toHaveCount(0);
   await pushMarketFixturePrice(page);
   await expect(market.getByText("$602.45", { exact: true })).toBeVisible();
@@ -719,11 +718,11 @@ if (!gateway) test("Ideas pauses offline, keeps published leaders, and resumes m
   await expect(marketDetails).toBeFocused();
 
   await expect(market.locator('time[datetime="2026-11-30"]')).toBeVisible({ timeout: 15_000 });
-  await expect(setups.getByRole("article", { name: "NVDA", exact: true })).toBeVisible();
+  await expect(setups.getByRole("article", { name: "Selected setup NVDA" })).toBeVisible();
   session.connected = false;
   await expect(market.getByText("Broker disconnected", { exact: true })).toBeVisible({ timeout: 12_000 });
-  await expect(setups.getByText(/Last checked/)).toBeVisible();
-  await expect(setups.getByRole("article", { name: "NVDA", exact: true })).toBeVisible();
+  await expect(page.getByText(/Disconnected. Last scan/)).toBeVisible();
+  await expect(setups.getByRole("article", { name: "Selected setup NVDA" })).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.controlledChart.streams.every((stream) => stream.aborted))).toBe(true);
   await page.getByRole("button", { name: "Alerts", exact: true }).click();
   await expect(market).toBeVisible();
@@ -774,12 +773,11 @@ async function installIdeasMarketFixture(page: Page) {
       return route.fulfill({ json: { ...body, status: "complete", indices, evidence_session: date,
         next_reconcile_at: new Date(first ? reconcileAt : reconcileAt + 3_600_000).toISOString() } });
     }
-    if (url.pathname.startsWith("/engine/analysis/")) {
+    if (url.pathname === "/scanner/evidence") {
       session.analysisReads++;
-      if (Date.now() < reconcileAt) return route.fulfill({ json: {
-        conid: Number(url.pathname.split("/").pop()), source: "tws", coverage: { daily: 0, weekly: 0, ath: "unknown" },
-        indicators: {}, playbooks: ["lpb", "bo", "bor", "ath", "orb"].map((id) => ({ id, match: false, rules: [] })),
-      } });
+      const body = await response.json();
+      if (Date.now() < reconcileAt) return route.fulfill({ json: { ...body, items: body.items.map((item: object) =>
+        ({ ...item, quality: "missing", analysis: { playbooks: [] } })) } });
     }
     if (url.pathname === "/engine/candidates") {
       const body = await response.json();

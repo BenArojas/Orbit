@@ -113,3 +113,52 @@ async def test_pool_enforces_hard_cap_even_when_all_entries_pinned():
     await pool.get_quote(3)
     assert len(pool._entries) == 2 and 1 in ib.canceled
     pool.reset()
+
+
+async def test_discovery_quote_admission_respects_reserve_cap_pins_and_cleanup():
+    ib = _FakeIB()
+    adapter = NS(_ib=ib, _require_data_connection=lambda: None)
+    pool = TwsQuotePool(adapter, max_lines=14)
+    await pool.probe_entitlement()
+
+    # Pin 1 existing stock line; discovery reuses it without taking ownership
+    pool.pin(1, owner="chart:1")
+    await pool.get_quote(1)
+    assert pool.try_discovery_quote(1, {"secType": "STK"}, "disc") is not None
+    assert pool._entries[1].created_by_discovery is False
+
+    # Reject option contracts unconditionally
+    assert pool.try_discovery_quote(99, {"secType": "OPT"}, "disc") is None
+    assert 99 not in pool._entries
+
+    # With max_lines=14, min_free_reserve=10, and 1 pinned entry, only 3 spare lines can be admitted
+    for cid in (10, 11, 12, 13):
+        pool.try_discovery_quote(cid, {"secType": "STK"}, "disc")
+    assert {10, 11, 12}.issubset(pool._entries.keys())
+    assert 13 not in pool._entries
+    assert 1 not in ib.canceled  # Never evicts pinned entry!
+
+    # If a trader pins a discovery-created line, release_discovery must preserve it
+    pool.pin(10, owner="plan:p1")
+    pool.release_discovery("disc")
+    assert 1 in pool._entries and 10 in pool._entries
+    assert 11 not in pool._entries and 12 not in pool._entries
+    pool.reset()
+
+
+async def test_discovery_lease_releases_unused_lines_without_canceling_replacements_or_pins():
+    ib = _FakeIB()
+    pool = TwsQuotePool(NS(_ib=ib, _require_data_connection=lambda: None), max_lines=16)
+    await pool.probe_entitlement()
+    pool.try_discovery_quote(100, {"secType": "STK"}, "scan")
+    old = pool._entries[100]
+    pool._expire_discovery(100, old)
+    assert 100 not in pool._entries
+    pool.try_discovery_quote(100, {"secType": "STK"}, "scan")
+    current = pool._entries[100]
+    pool._expire_discovery(100, old)
+    assert pool._entries[100] is current
+    pool.pin(100, owner="plan:1")
+    pool._expire_discovery(100, current)
+    assert pool._entries[100] is current
+    pool.reset()

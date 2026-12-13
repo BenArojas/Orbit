@@ -12,4 +12,7 @@ export interface SectorRotationRow {
   ret_1m: number | null;
   ret_3m: number | null;
   ret_intraday: number | null;
+  session_date?: string | null;
+  coverage?: "available" | "missing";
+  source_as_of?: string | null;
 }

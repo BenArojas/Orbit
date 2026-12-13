@@ -1,11 +1,9 @@
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { marketScannerApi } from "@/services/marketScannerApi";
-import type { ScannerHygieneFilters, ScannerPresetId, ScannerRow } from "@/types/marketScanner";
-import { CatalystBadge } from "../components/CatalystBadge";
+import type { DiscoveryRow, DiscoveryState } from "@/types/ideasDiscovery";
+import type { ScannerHygieneFilters, ScannerPresetId } from "@/types/marketScanner";
 import { Picker } from "../components/Picker";
-import { errorText, type Candidate } from "./api";
+import type { Candidate } from "./api";
 
 const PRESET_LIST: { id: ScannerPresetId; label: string }[] = [
   { id: "top_gainers", label: "Top Gainers" },
@@ -14,13 +12,6 @@ const PRESET_LIST: { id: ScannerPresetId; label: string }[] = [
   { id: "near_52w_highs", label: "Near 52W Highs" },
   { id: "high_option_activity", label: "High Option Activity" },
 ];
-
-const DEFAULT_FILTERS: ScannerHygieneFilters = {
-  min_price: 5,
-  min_avg_dollar_volume: 5_000_000,
-  min_daily_swing_pct: 1.5,
-  limit: 25,
-};
 
 function fmtCompactDollar(value: number | null): string {
   if (value === null) return "—";
@@ -32,136 +23,185 @@ function fmtCompactDollar(value: number | null): string {
 function ScannerNumberField({ label, min, step, value, onChange }: {
   label: string; min: number; step: number; value: number; onChange: (value: number) => void;
 }) {
-  return <label className="scanner-field"><span>{label}</span>
-    <input type="number" min={min} step={step} value={value}
-      onChange={(event) => onChange(Number(event.target.value))} />
-  </label>;
-}
-
-function ScannerPresetBar({ preset, onChange }: {
-  preset: ScannerPresetId; onChange: (preset: ScannerPresetId) => void;
-}) {
-  return <div className="scanner-presets" role="group" aria-label="Scanner presets">
-    {PRESET_LIST.map((item) => <Button key={item.id} aria-pressed={preset === item.id} onClick={() => onChange(item.id)}>
-      {item.label}
-    </Button>)}
-  </div>;
-}
-
-function ScannerResults({ items, open }: { items: ScannerRow[]; open: (candidate: Candidate, compare?: boolean) => void }) {
-  if (!items.length) return null;
-  return <div className="setup-results">
-    <div className="setup-heading" aria-hidden="true"><span>Ticker</span><span>Live scan snapshot</span><span>Actions</span></div>
-    {items.map((row) => <ScannerResultRow key={row.conid} row={row} open={open} />)}
-  </div>;
-}
-
-function ScannerFiltersBar({
-  filters,
-  onChange,
-}: {
-  filters: ScannerHygieneFilters;
-  onChange: (next: ScannerHygieneFilters) => void;
-}) {
   return (
-    <div className="scanner-hygiene" aria-label="Liquidity hygiene filters">
-      <ScannerNumberField label="Min price ($)" min={1} step={1} value={filters.min_price}
-        onChange={(value) => onChange({ ...filters, min_price: Math.max(0.5, value || 0.5) })} />
-      <ScannerNumberField label="Min avg $ vol ($M)" min={0} step={1} value={Math.round(filters.min_avg_dollar_volume / 1_000_000)}
-        onChange={(value) => onChange({ ...filters, min_avg_dollar_volume: Math.max(0, (value || 0) * 1_000_000) })} />
-      <ScannerNumberField label="Min daily swing (%)" min={0} step={0.5} value={filters.min_daily_swing_pct}
-        onChange={(value) => onChange({ ...filters, min_daily_swing_pct: Math.max(0, value || 0) })} />
-      <Picker
-        label="Rows"
-        accessibleLabel="Scanner row limit"
-        value={String(filters.limit)}
-        groups={[{ items: [{ value: "25", label: "Top 25" }, { value: "50", label: "Top 50" }] }]}
-        onChange={(v) => onChange({ ...filters, limit: Number(v) })}
+    <label className="scanner-field">
+      <span>{label}</span>
+      <input
+        type="number"
+        min={min}
+        step={step}
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
       />
-    </div>
+    </label>
   );
 }
 
-function ScannerResultRow({
+function ScannerRowItem({
   row,
+  connected,
   open,
 }: {
-  row: ScannerRow;
+  row: DiscoveryRow;
+  connected: boolean;
   open: (candidate: Candidate, compare?: boolean) => void;
 }) {
-  const candidate: Candidate = {
-    conid: row.conid,
-    symbol: row.symbol,
-    name: row.company_name,
-    lists: [],
-    leader: false,
-  };
+  const livePrice =
+    connected && row.price && (row.price.state === "live" || row.price.state === "delayed")
+      ? row.price.last
+      : null;
+  const adv20 = row.evidence?.avg_dollar_volume_20d ?? null;
+  const sessDv = row.evidence?.session_dollar_volume ?? null;
+  const rangePct = row.evidence?.range_pct ?? null;
+  const filterTag = row.evidence?.filter_state ?? "pending";
+
   return (
-    <article className="setup-row" aria-label={row.symbol}>
-      <button type="button" className="setup-ticker" onClick={() => open(candidate)}>
-        {row.symbol} <span aria-hidden="true">↗</span>
+    <article className="setup-row" aria-label={row.candidate.symbol}>
+      <button type="button" className="setup-ticker" onClick={() => open(row.asCandidate)}>
+        {row.candidate.symbol} <span aria-hidden="true">↗</span>
       </button>
       <div className="setup-reason">
         <strong>
-          {row.last_price !== null ? `$${row.last_price.toFixed(2)}` : "Price pending"}
-          {row.change_pct !== null ? ` · ${row.change_pct >= 0 ? "+" : ""}${row.change_pct.toFixed(2)}%` : ""}
+          {livePrice !== null ? `$${livePrice.toFixed(2)}` : "Price pending"}
+          {livePrice !== null && row.price?.state === "delayed" && " · Delayed"}
+          {connected && row.dayChangePct !== null
+            ? ` · ${row.dayChangePct >= 0 ? "+" : ""}${row.dayChangePct.toFixed(2)}%`
+            : ""}
         </strong>
         <span>
-          {row.company_name ?? `Rank #${row.rank}`}
-          {row.avg_dollar_volume !== null ? ` · $Vol ${fmtCompactDollar(row.avg_dollar_volume)}` : ""}
-          {row.daily_swing_pct !== null ? ` · Swing ${row.daily_swing_pct.toFixed(1)}%` : ""}
+          {row.candidate.name ?? `Rank #${row.candidate.providerRank ?? "—"}`}
+          {adv20 !== null ? ` · 20D Avg $Vol ${fmtCompactDollar(adv20)}` : ""}
+          {adv20 === null && sessDv !== null ? ` · Session $Vol ${fmtCompactDollar(sessDv)}` : ""}
+          {rangePct !== null ? ` · Range ${rangePct.toFixed(1)}%` : ""}
+          {` · ${filterTag}`}
         </span>
-        <CatalystBadge conid={row.conid} symbol={row.symbol} compact />
       </div>
       <div className="setup-actions">
-        <Button onClick={() => open(candidate, true)}>Compare</Button>
-        <Button onClick={() => open(candidate)}>Chart</Button>
+        <Button onClick={() => open(row.asCandidate, true)}>Compare</Button>
+        <Button onClick={() => open(row.asCandidate)}>Chart</Button>
       </div>
     </article>
   );
 }
 
-function ScannerHeader({ connected, fetching, onRefresh }: {
-  connected: boolean; fetching: boolean; onRefresh: () => void;
-}) {
-  return <div className="setup-scan-header"><div>
-    <h2>Whole-Market Live Scanner</h2>
-    <p role="status">Streams top 25–50 US stocks from IBKR with liquidity hygiene filters.</p>
-  </div><Button disabled={!connected || fetching} onClick={onRefresh}>{fetching ? "Scanning…" : "Refresh scan"}</Button></div>;
-}
-
 export function LiveScanner({
+  discovery,
   open,
-  connected,
 }: {
+  discovery: DiscoveryState;
   open: (candidate: Candidate, compare?: boolean) => void;
-  connected: boolean;
 }) {
-  const [preset, setPreset] = useState<ScannerPresetId>("top_gainers");
-  const [filters, setFilters] = useState<ScannerHygieneFilters>(DEFAULT_FILTERS);
-  const scan = useQuery({
-    queryKey: ["scanner", "run", preset, filters],
-    queryFn: () => marketScannerApi.run(preset, filters, false),
-    enabled: connected,
-    staleTime: 15_000,
-    retry: false,
-  });
+  const [draftPreset, setDraftPreset] = useState<ScannerPresetId>(discovery.filters.preset);
+  const [draftHygiene, setDraftHygiene] = useState<ScannerHygieneFilters>(discovery.filters.hygiene);
+
+  useEffect(() => {
+    setDraftPreset(discovery.filters.preset);
+    setDraftHygiene(discovery.filters.hygiene);
+  }, [discovery.filters.preset, discovery.filters.hygiene]);
+
+  const dirty =
+    draftPreset !== discovery.filters.preset ||
+    JSON.stringify(draftHygiene) !== JSON.stringify(discovery.filters.hygiene);
+
+  const { scanner } = discovery;
+  const applyLocal = () => {
+    discovery.applyFilters({ preset: draftPreset, hygiene: draftHygiene });
+  };
 
   return (
     <section className="foundation-card setup-scan" aria-label="Whole-market live scanner">
-      <ScannerHeader connected={connected} fetching={scan.isFetching} onRefresh={() => void scan.refetch()} />
+      <div className="setup-scan-header">
+        <div>
+          <h2>Whole-Market Live Scanner</h2>
+          <p role="status">
+            Shared 20-second IBKR preset discovery ({scanner.count} broker rows, {scanner.checked} checked).
+          </p>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          {dirty && (
+            <Button className="discovery-open-chart" onClick={applyLocal}>
+              Apply filters
+            </Button>
+          )}
+          <Button disabled={!discovery.connected} onClick={discovery.retry}>
+            Refresh scan
+          </Button>
+        </div>
+      </div>
 
-      <ScannerPresetBar preset={preset} onChange={setPreset} />
+      <div className="scanner-presets" role="group" aria-label="Scanner presets">
+        {PRESET_LIST.map((item) => (
+          <Button
+            key={item.id}
+            aria-pressed={draftPreset === item.id}
+            onClick={() => {
+              setDraftPreset(item.id);
+              discovery.applyFilters({ preset: item.id, hygiene: draftHygiene });
+            }}
+          >
+            {item.label}
+          </Button>
+        ))}
+      </div>
 
-      <ScannerFiltersBar filters={filters} onChange={setFilters} />
+      <div className="scanner-hygiene" aria-label="Liquidity hygiene filters">
+        <ScannerNumberField
+          label="Min price ($)"
+          min={1}
+          step={1}
+          value={draftHygiene.min_price}
+          onChange={(value) => setDraftHygiene({ ...draftHygiene, min_price: Math.max(0.5, value || 0.5) })}
+        />
+        <ScannerNumberField
+          label="Min 20D avg $ vol ($M)"
+          min={0}
+          step={1}
+          value={Math.round(draftHygiene.min_avg_dollar_volume / 1_000_000)}
+          onChange={(value) =>
+            setDraftHygiene({ ...draftHygiene, min_avg_dollar_volume: Math.max(0, (value || 0) * 1_000_000) })
+          }
+        />
+        <ScannerNumberField
+          label="Min daily range (%)"
+          min={0}
+          step={0.5}
+          value={draftHygiene.min_daily_swing_pct}
+          onChange={(value) => setDraftHygiene({ ...draftHygiene, min_daily_swing_pct: Math.max(0, value || 0) })}
+        />
+        <Picker
+          label="Rows"
+          accessibleLabel="Scanner row limit"
+          value={String(draftHygiene.limit)}
+          groups={[{ items: [{ value: "25", label: "Top 25" }, { value: "50", label: "Top 50" }] }]}
+          onChange={(v) => setDraftHygiene({ ...draftHygiene, limit: Number(v) })}
+        />
+      </div>
 
-      {!connected && <p role="status">Connect to TWS / IB Gateway to stream live whole-market scans.</p>}
-      {scan.error && <p role="alert">{errorText(scan.error)}</p>}
-      {scan.data?.note && <p role="status">{scan.data.note}</p>}
-      {scan.data && scan.data.items.length === 0 && !scan.data.note && (
-        <p role="status">No US stocks matched the current preset and liquidity filters.</p>
+      {!discovery.connected && <p role="status">Connect to TWS / IB Gateway to stream live whole-market scans.</p>}
+      {discovery.boardError && <p role="alert">{discovery.boardError}</p>}
+      {discovery.board?.note && <p role="status">{discovery.board.note}</p>}
+      {discovery.connected && scanner.count === 0 && !discovery.boardError && (
+        <p role="status">No US stocks returned for the current preset.</p>
       )}
-      {scan.data && <ScannerResults items={scan.data.items} open={open} />}
+      {scanner.count > 0 && (
+        <div className="setup-results">
+          <div className="setup-heading" aria-hidden="true">
+            <span>Ticker</span>
+            <span>Live scan snapshot</span>
+            <span>Actions</span>
+          </div>
+          {scanner.rows.map((row) => (
+            <ScannerRowItem key={row.candidate.conid} row={row} connected={discovery.connected} open={open} />
+          ))}
+          {scanner.pages > 1 && (
+            <div className="discovery-footer">
+              <Button disabled={!scanner.page} onClick={() => scanner.setPage(scanner.page - 1)}>Previous</Button>
+              <span>{scanner.page + 1} / {scanner.pages}</span>
+              <Button disabled={scanner.page + 1 >= scanner.pages} onClick={() => scanner.setPage(scanner.page + 1)}>Next</Button>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }

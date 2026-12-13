@@ -744,6 +744,17 @@ For a closing vertical, reconcile the sale of the long leg with the buyback of t
 verified combination summary once. An incomplete pair without a summary cannot establish realized
 P&L. On a lost acknowledgement, refresh status and inspect IBKR. Orbit does not resend on reconnect.
 
+### Ideas shortlist and market scanner
+
+Ideas → Setups is the landing view using **Design A (Shortlist with selected setup chart)** and continual rescanning while Ideas is open and connected:
+
+- **Membership** runs every 20 seconds across Ideas tabs while visible and connected. Pause and hidden views stop new cycles. Failures back off for 40, 80 and 120 seconds. After 40 seconds a retained roster is stale. The adapter coalesces identical scans for 15 seconds and preserves the original source time. Local hygiene thresholds keep independent snapshot IDs even when the broker scan is shared.
+- **Evidence** runs one batch of up to three contracts at a time, prioritizing visible rows and honoring pacing retries. Scanner and sector history share a limit of two concurrent requests and 30 starts per rolling minute. The 150-entry evidence cache is separate from completed history so changes to playbooks and market posture can reuse bars.
+- **Prices** refresh two seconds after the previous read completes, for up to six visible or selected contracts. The Scanner tab follows its own six-row page. Warm reads never open subscriptions. Delayed quotes are labeled. Prices expire locally after five seconds. Evidence can borrow up to six unpinned stock lines while reserving ten free lines. Unused discovery lines expire after eight seconds and shared subscriptions stay open.
+- **Data coverage** requires the last 20 completed exchange sessions for average dollar volume. Session turnover stays separate. Required broker filters must be verified for broker-only matches. Sector returns use matching completed sessions against SPY. Full daily histories are reused for up to an hour per connection and completed session. Intraday comparisons require fresh live quotes.
+- **Fixture verification** used an in-process ASGI client with a fake adapter and 25 rows. Eight concurrent board requests shared one subscription. Forty cached board requests measured 0.238 ms median and 0.318 ms p95 including routing and serialization. These timings exclude network and Gateway latency.
+- **Open real-Gateway acceptance**: Connected IB Gateway paper pacing under live RTH load, entitlement transitions, desktop sleep/resume, and packaged Tauri app verification remain separate acceptance steps.
+
 ## 8. Known risks and non-goals
 
 - `@ui-sdk/react` is beta; wrap it behind small adapters and pin the tested version.

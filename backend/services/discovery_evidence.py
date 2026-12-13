@@ -1,0 +1,462 @@
+"""Bounded discovery evidence evaluation and warm-only price reads."""
+from __future__ import annotations
+
+import asyncio
+import math
+import hashlib
+import json
+import time
+from collections import OrderedDict
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
+from zoneinfo import ZoneInfo
+
+from fastapi import HTTPException
+
+from domain.discovery import average_dollar_volume, filter_eligibility, session_range_pct
+from models.discovery import (
+    CompactBar,
+    Evidence,
+    EvidenceBatch,
+    EvidenceRequest,
+    FilterMetrics,
+    PriceBatch,
+    PriceObservation,
+    RowError,
+)
+from models.market_scanner import ScannerHygieneFilters
+from models.plan_engine import PlaybookSettings
+from services.discovery_budget import DiscoveryBudgetExhausted, DiscoveryGenerationInvalidated
+from services.ideas_chart import history_or_empty
+from services.session_clock_cache import cached_session_bounds
+from services.plan_analysis import assemble_analysis, completed_bars, recent_completed_sessions, session_bars
+
+_ET_ZONE = ZoneInfo("America/New_York")
+_MAX_EVIDENCE_CACHE = 150
+_QUOTE_FRESH_SEC = 5.0
+_CHART_BAR_LIMIT = 40
+_DISCOVERY_QUOTE_OWNER = "discovery:evidence"
+
+
+def _rules_revision(settings: PlaybookSettings) -> str:
+    payload = json.dumps(settings.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
+
+
+def _history_period(now: datetime) -> tuple[str, int | None]:
+    local = now.astimezone(_ET_ZONE)
+    bounds = cached_session_bounds(now)
+    phase = "closed" if bounds and now >= bounds[1] else "prior"
+    slot = int(now.timestamp() // 300) if bounds and bounds[0] <= now < bounds[1] else None
+    return f"{local.date()}:{phase}", slot
+
+
+def _displayable(snap, stamp, now):
+    price = getattr(snap, "last", None)
+    return (
+        getattr(snap, "market_data_type", None) in {"live", "delayed"}
+        and stamp is not None and stamp.tzinfo is not None
+        and 0 <= (now - stamp).total_seconds() < _QUOTE_FRESH_SEC
+        and isinstance(price, (float, int)) and math.isfinite(price) and price > 0
+    )
+
+
+def _compact_chart(daily: list[dict[str, Any]]) -> list[CompactBar]:
+    bars: list[CompactBar] = []
+    for row in daily[-_CHART_BAR_LIMIT:]:
+        bars.append(CompactBar(
+            session=str(row["date"]),
+            open=round(float(row["o"]), 4),
+            high=round(float(row["h"]), 4),
+            low=round(float(row["l"]), 4),
+            close=round(float(row["c"]), 4),
+            volume=float(row["v"]) if row.get("v") is not None else None,
+        ))
+    return bars
+
+
+def _price_obs_from_pool(
+    conid: int,
+    pool: Any,
+    now_utc: datetime,
+) -> PriceObservation:
+    if pool is None or not hasattr(pool, "get_warm_with_meta"):
+        return PriceObservation(conid=conid, state="missing")
+    snap, observed_utc, is_stale = pool.get_warm_with_meta(conid, max_age_sec=_QUOTE_FRESH_SEC)
+    if snap is None:
+        return PriceObservation(conid=conid, state="missing")
+    mdt = str(getattr(snap, "market_data_type", "unknown") or "unknown")
+    received_iso = observed_utc.isoformat() if observed_utc else None
+    valid_iso = (observed_utc + timedelta(seconds=_QUOTE_FRESH_SEC)).isoformat() if observed_utc else None
+    if is_stale or not _displayable(snap, observed_utc, now_utc):
+        return PriceObservation(
+            conid=conid,
+            prior_close=getattr(snap, "close", None),
+            received_at=received_iso,
+            valid_until=valid_iso,
+            market_data_type=mdt,
+            state="stale" if is_stale or mdt in ("frozen", "delayed_frozen") else "missing",
+        )
+    state = mdt
+    return PriceObservation(
+        conid=conid,
+        last=getattr(snap, "last", None),
+        prior_close=getattr(snap, "close", None),
+        high=getattr(snap, "high", None),
+        low=getattr(snap, "low", None),
+        volume=getattr(snap, "volume", None),
+        received_at=received_iso,
+        valid_until=valid_iso,
+        market_data_type=mdt,
+        state=state,
+    )
+
+
+class DiscoveryEvidenceService:
+    """Evaluates bounded batches of candidate evidence and serves warm-only visible prices."""
+
+    def __init__(
+        self,
+        adapter: Any,
+        *,
+        now_utc: Callable[[], datetime] | None = None,
+        mono: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._a = adapter
+        self._now_utc = now_utc or (lambda: datetime.now(timezone.utc))
+        self._mono = mono
+        self._cache: OrderedDict[tuple[Any, ...], Evidence] = OrderedDict()
+        self._histories: OrderedDict[tuple, tuple] = OrderedDict()
+
+    def reset(self) -> None:
+        self._cache.clear()
+        self._histories.clear()
+        pool = getattr(self._a, "_quote_pool", None)
+        if pool is not None and hasattr(pool, "release_discovery"):
+            pool.release_discovery(_DISCOVERY_QUOTE_OWNER)
+
+    def _active_connection_id(self) -> str | None:
+        if not self._a.is_connected():
+            return None
+        cid = getattr(self._a, "_connection_id", None)
+        return str(cid) if cid else None
+
+    async def _resolve_allowed_universe(
+        self,
+        connection_id: str,
+        snapshot_id: str | None,
+        db: Any,
+        rs: Any,
+    ) -> tuple[dict[int, str], ScannerHygieneFilters, str | None, dict[int, float]]:
+        allowed: dict[int, str] = {}
+        ratings: dict[int, float] = {}
+        filters = ScannerHygieneFilters()
+
+        if snapshot_id:
+            snap = self._a._market_scanner.get_snapshot(connection_id, snapshot_id)
+            if snap is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"code": "snapshot_refresh_required", "message": "Scanner snapshot expired; refresh board."},
+                )
+            filters = snap.filters
+            for row in snap.rows[:snap.filters.limit]:
+                allowed[row.conid] = row.symbol
+
+        rs_snap = rs.get_snapshot() if rs is not None else None
+        leader_rev = getattr(rs_snap, "source_revision", None) if rs_snap and rs_snap.status == "available" else None
+        if rs_snap and rs_snap.status == "available":
+            for item in rs_snap.items:
+                if item.conid:
+                    allowed.setdefault(item.conid, item.symbol)
+                    if item.published_percentile is not None:
+                        ratings[item.conid] = float(item.published_percentile)
+
+        if db is not None:
+            for wl in await db.local_watchlists():
+                for row in await db.local_watchlist_rows(wl["id"]):
+                    cid = int(row["conid"])
+                    if cid > 0:
+                        allowed.setdefault(cid, str(row.get("symbol") or cid))
+
+        return allowed, filters, leader_rev, ratings
+
+    def _put_cache(self, key: tuple[Any, ...], ev: Evidence) -> None:
+        self._cache[key] = ev
+        self._cache.move_to_end(key)
+        while len(self._cache) > _MAX_EVIDENCE_CACHE:
+            self._cache.popitem(last=False)
+
+    async def _fetch_history_bounded(
+        self,
+        data: Any,
+        conid: int,
+        period: str,
+        bar: str,
+        *,
+        include_earliest: bool = False,
+    ) -> dict[str, Any]:
+        budget = getattr(self._a, "_discovery_budget", None)
+        key = f"hist:{conid}:{period}:{bar}:{int(include_earliest)}"
+
+        async def _op() -> dict[str, Any]:
+            return await history_or_empty(data, conid, period, bar, include_earliest=include_earliest)
+
+        if budget is not None:
+            return await budget.run(key, _op, is_history=True)
+        return await _op()
+
+    def _check_connection(self, connection_id):
+        if connection_id != self._active_connection_id():
+            raise DiscoveryGenerationInvalidated()
+
+    async def _bars(self, data, conid, bar, now, connection_id, period_key):
+        key = connection_id, conid, bar
+        cached = self._histories.get(key)
+        if cached and cached[0] == period_key and cached[1] > self._mono():
+            self._histories.move_to_end(key)
+            return cached[2], cached[3]
+        self._check_connection(connection_id)
+        history = await self._fetch_history_bounded(
+            data, conid, "2d" if bar == "5min" else "3y", bar, include_earliest=bar == "1d",
+        )
+        self._check_connection(connection_id)
+        bars = (session_bars(history, now) if bar == "5min"
+                else completed_bars(history, now, weekly=bar == "1w"))
+        coverage = history.get("coverage", {}).get("ath_status", "unknown")
+        current = bars and (bar != "1d" or bars[-1]["date"] == recent_completed_sessions(now, 1)[-1])
+        expiry = float("inf") if current else self._mono() + 60
+        self._histories[key] = (period_key, expiry, bars, coverage)
+        self._histories.move_to_end(key)
+        while len(self._histories) > 3 * _MAX_EVIDENCE_CACHE:
+            self._histories.popitem(last=False)
+        return bars, coverage
+
+    async def _quote(self, conid, meta, connection_id):
+        pool = getattr(self._a, "_quote_pool", None)
+        if not pool:
+            return None
+        quote = pool.get_warm(conid, max_age_sec=_QUOTE_FRESH_SEC)
+        if not quote and hasattr(pool, "try_discovery_quote"):
+            quote = pool.try_discovery_quote(conid, meta, _DISCOVERY_QUOTE_OWNER)
+            if not quote and hasattr(pool, "await_discovery_tick"):
+                quote = await pool.await_discovery_tick(conid)
+        self._check_connection(connection_id)
+        if hasattr(pool, "get_warm_with_meta"):
+            quote, observed, stale = pool.get_warm_with_meta(conid, max_age_sec=_QUOTE_FRESH_SEC)
+            return quote if not stale and _displayable(quote, observed, self._now_utc()) else None
+        return quote if _displayable(quote, getattr(quote, "received_at", None), self._now_utc()) else None
+
+    async def _evaluate_one(
+        self, conid, fallback_symbol, *, connection_id, filters, settings, rules_rev,
+        leader_rev, rating, posture_val, data, now, session_date,
+    ) -> Evidence:
+        self._check_connection(connection_id)
+        period, slot = _history_period(now)
+        meta = await data.contract_info(conid) or {}
+        self._check_connection(connection_id)
+        symbol = str(meta.get("symbol") or "").upper()
+        if (not symbol or symbol != fallback_symbol.upper() or meta.get("conid", conid) != conid
+                or meta.get("secType", "STK") != "STK"):
+            raise ValueError("Unverified discovery contract")
+        quote = await self._quote(conid, meta, connection_id)
+        spread = (quote.ask - quote.bid if quote and quote.entry_data_eligible
+                  and quote.ask is not None and quote.bid is not None else None)
+        key = (connection_id, conid, period, slot, rules_rev, posture_val, leader_rev, rating,
+               meta.get("sector_etf"), symbol, spread)
+        cached = self._cache.get(key)
+        if cached and cached.valid_until and datetime.fromisoformat(cached.valid_until) > self._now_utc():
+            self._cache.move_to_end(key)
+            return self._refresh_quote_overlay(cached, filters, quote)
+        daily, ath = await self._bars(data, conid, "1d", now, connection_id, period)
+        weekly, _ = await self._bars(data, conid, "1w", now, connection_id, period)
+        intraday = []
+        if slot is not None and posture_val in settings.model_dump()["orb"]["postures"]:
+            intraday, _ = await self._bars(data, conid, "5min", now, connection_id, (period, slot))
+        quote = await self._quote(conid, meta, connection_id)
+        spread = (quote.ask - quote.bid if quote and quote.entry_data_eligible
+                  and quote.ask is not None and quote.bid is not None else None)
+        analysis = assemble_analysis(conid, daily, weekly, intraday, ath_status=ath, posture=posture_val,
+                                     rating=rating, params=settings.model_dump(), spread=spread, catalyst=None)
+        ev = self._build_evidence(conid=conid, symbol=symbol, meta=meta, rating=rating, analysis=analysis,
+                                 daily=daily, intraday=intraday, quote=quote, filters=filters, now=self._now_utc())
+        self._put_cache((*key[:-1], spread), ev)
+        return ev
+
+    def _build_evidence(
+        self,
+        *,
+        conid: int,
+        symbol: str,
+        meta: dict[str, Any],
+        rating: float | None,
+        analysis: dict[str, Any],
+        daily: list[dict[str, Any]],
+        intraday: list[dict[str, Any]],
+        quote: Any | None,
+        filters: ScannerHygieneFilters,
+        now: datetime,
+    ) -> Evidence:
+        dates = [bar["date"] for bar in daily[-20:]]
+        adv_20d = average_dollar_volume(daily, window=20) if dates == recent_completed_sessions(now, 20) else None
+        last_px = getattr(quote, "last", None) if quote is not None else None
+        high_px = getattr(quote, "high", None) if quote is not None else None
+        low_px = getattr(quote, "low", None) if quote is not None else None
+        vol = getattr(quote, "volume", None) if quote is not None else None
+        rng_pct = session_range_pct(high_px, low_px, last_px)
+        sess_dv = round(float(last_px) * float(vol), 2) if last_px and vol is not None else None
+
+        decision = filter_eligibility(
+            FilterMetrics(last_price=last_px, avg_dollar_volume_20d=adv_20d, range_pct=rng_pct),
+            filters,
+        )
+        missing: list[str] = []
+        if not daily:
+            missing.append("daily_history")
+        if adv_20d is None:
+            missing.append("avg_dollar_volume_20d")
+        if last_px is None:
+            missing.append("quote")
+        if not meta.get("sector_etf"):
+            missing.append("sector_mapping")
+
+        quality = "missing" if not daily else ("partial" if missing else "complete")
+        daily_as_of = daily[-1]["date"] if daily else None
+        intraday_as_of = (
+            datetime.fromtimestamp(intraday[-1]["t"] / 1000, timezone.utc).isoformat()
+            if intraday
+            else None
+        )
+        return Evidence(
+            conid=conid,
+            symbol=symbol,
+            sector_etf=meta.get("sector_etf"),
+            sector_source=meta.get("sector_etf_source"),
+            rs_percentile=rating,
+            analysis=analysis,
+            daily_as_of=daily_as_of,
+            intraday_as_of=intraday_as_of,
+            valid_until=(now + timedelta(seconds=60)).isoformat(),
+            avg_dollar_volume_20d=float(adv_20d) if adv_20d is not None else None,
+            range_pct=rng_pct,
+            session_dollar_volume=sess_dv,
+            filter_state=decision.state,
+            filter_reasons=decision.reasons,
+            chart=_compact_chart(daily),
+            quality=quality,
+            missing=missing,
+        )
+
+    def _refresh_quote_overlay(self, ev: Evidence, filters: ScannerHygieneFilters, quote) -> Evidence:
+        last_px = getattr(quote, "last", None)
+        rng_pct = session_range_pct(getattr(quote, "high", None), getattr(quote, "low", None), last_px)
+        vol = getattr(quote, "volume", None)
+        sess_dv = round(float(last_px) * float(vol), 2) if last_px and vol is not None else None
+        from decimal import Decimal
+        adv_dec = Decimal(str(ev.avg_dollar_volume_20d)) if ev.avg_dollar_volume_20d is not None else None
+        decision = filter_eligibility(
+            FilterMetrics(last_price=last_px, avg_dollar_volume_20d=adv_dec, range_pct=rng_pct),
+            filters,
+        )
+        missing = [m for m in ev.missing if m != "quote"]
+        if last_px is None:
+            missing.append("quote")
+        return ev.model_copy(update={
+            "range_pct": rng_pct,
+            "session_dollar_volume": sess_dv,
+            "filter_state": decision.state,
+            "filter_reasons": decision.reasons,
+            "missing": missing,
+            "quality": "missing" if not ev.chart else ("partial" if missing else "complete"),
+        })
+
+    async def evaluate(
+        self,
+        request: EvidenceRequest,
+        *,
+        data: Any,
+        rs: Any,
+        assessment: Any,
+        db: Any,
+    ) -> EvidenceBatch:
+        active_cid = self._active_connection_id()
+        if active_cid is None or active_cid != request.connection_id:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "connection_changed", "message": "Broker connection changed; refresh board."},
+            )
+        allowed, filters, leader_rev, ratings = await self._resolve_allowed_universe(
+            request.connection_id, request.snapshot_id, db, rs
+        )
+        now = self._now_utc()
+        session_date = now.astimezone(_ET_ZONE).date().isoformat()
+        raw_settings = await db.get_setting("orbit.engine.playbooks") if db is not None else None
+        settings = PlaybookSettings.model_validate_json(raw_settings) if raw_settings else PlaybookSettings()
+        rules_rev = _rules_revision(settings)
+        posture_obj = await assessment.get_assessment() if assessment is not None else None
+        posture_val = getattr(posture_obj, "posture", None)
+
+        items: list[Evidence] = []
+        errors: list[RowError] = []
+        for conid in request.conids:
+            if conid not in allowed:
+                errors.append(RowError(conid=conid, code="not_in_universe"))
+                continue
+            try:
+                ev = await self._evaluate_one(
+                    conid,
+                    allowed[conid],
+                    connection_id=request.connection_id,
+                    filters=filters,
+                    settings=settings,
+                    rules_rev=rules_rev,
+                    leader_rev=leader_rev,
+                    rating=ratings.get(conid),
+                    posture_val=posture_val,
+                    data=data,
+                    now=now,
+                    session_date=session_date,
+                )
+                items.append(ev)
+            except DiscoveryBudgetExhausted as exc:
+                errors.append(RowError(conid=conid, code=exc.code, retry_after_ms=exc.retry_after_ms))
+            except DiscoveryGenerationInvalidated:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"code": "connection_changed", "message": "Broker connection changed; refresh board."},
+                ) from None
+            except Exception:
+                errors.append(RowError(conid=conid, code="evaluation_unavailable"))
+
+        if self._active_connection_id() != request.connection_id:
+            raise HTTPException(status_code=409, detail={"code": "connection_changed"})
+        return EvidenceBatch(
+            connection_id=request.connection_id,
+            snapshot_id=request.snapshot_id,
+            checked_at=self._now_utc().isoformat(),
+            session_date=session_date,
+            posture=posture_val,
+            rules_revision=rules_rev,
+            leader_revision=leader_rev,
+            items=items,
+            errors=errors,
+        )
+
+    def prices(self, conids: list[int], connection_id: str | None) -> PriceBatch:
+        now = self._now_utc()
+        active_cid = self._active_connection_id()
+        if active_cid is None or (connection_id is not None and active_cid != connection_id):
+            return PriceBatch(
+                connection_id=None,
+                served_at=now.isoformat(),
+                items=[PriceObservation(conid=cid, state="missing") for cid in conids],
+            )
+        pool = getattr(self._a, "_quote_pool", None)
+        if pool and hasattr(pool, "renew_discovery"):
+            for conid in conids:
+                pool.renew_discovery(conid)
+        return PriceBatch(
+            connection_id=active_cid,
+            served_at=now.isoformat(),
+            items=[_price_obs_from_pool(cid, pool, now) for cid in conids],
+        )

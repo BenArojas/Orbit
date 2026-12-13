@@ -13,6 +13,9 @@ import { StockWatchlistControl } from "../ideas/StockWatchlistControl";
 import { StockWorkspaceHeader, type StockView } from "../ideas/StockWorkspaceHeader";
 import { Setups } from "../ideas/Setups";
 import { LiveScanner } from "../ideas/LiveScanner";
+import { DiscoveryControls } from "../ideas/components/DiscoveryControls";
+import { useIdeasDiscovery } from "../ideas/useIdeasDiscovery";
+import type { DiscoveryState } from "@/types/ideasDiscovery";
 import { CandidateLists } from "../ideas/CandidateLists";
 import { Alerts } from "../ideas/Alerts";
 import { Playbooks } from "../ideas/Playbooks";
@@ -29,16 +32,17 @@ const useNotes = create<{ notes: string; setNotes: (notes: string) => void }>((s
 const tabs = ["Setups", "Scanner", "Leaders", "Watchlists", "Alerts", "Thesis", "Playbooks"] as const;
 type IdeasTab = typeof tabs[number];
 
-function IdeasMarketLayout({ market, search, tab, setTab, children }: {
-  market: IdeasMarket; search: ReactNode; tab: IdeasTab; setTab: (tab: IdeasTab) => void; children: ReactNode;
+function IdeasMarketLayout({ market, discovery, search, tab, setTab, children }: {
+  market: IdeasMarket; discovery: DiscoveryState; search: ReactNode; tab: IdeasTab; setTab: (tab: IdeasTab) => void; children: ReactNode;
 }) {
   const id = useId();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const closeDetails = useCallback(() => setDetailsOpen(false), []);
   const assessment = market.assessment.data;
   return <>
-    <header className="ideas-heading"><h1>Ideas</h1>{search}</header>
-    <MarketStrip {...market} detailsOpen={detailsOpen} detailsId={id} onToggleDetails={() => setDetailsOpen(!detailsOpen)} />
+    <header className="ideas-heading"><h1>Ideas</h1>{search}<DiscoveryControls discovery={discovery} variant="header" /></header>
+    <DiscoveryControls discovery={discovery} variant="banner" />
+    <MarketStrip {...market} sectorSummary={discovery.sectorSummary} detailsOpen={detailsOpen} detailsId={id} onToggleDetails={() => setDetailsOpen(!detailsOpen)} />
     <nav className="ideas-tabs" aria-label="Ideas views">{tabs.map((name) =>
       <Button key={name} aria-current={tab === name ? "page" : undefined} onClick={() => setTab(name)}>{name}</Button>)}</nav>
     <div className="ideas-tab-body">
@@ -73,8 +77,15 @@ export default function Ideas() {
   const market = useIdeasMarket(!state.selected && !guide.requested);
   const pool = useQuery({ queryKey: ["ideas", "candidates"], queryFn: ideasApi.candidates,
     enabled: !guide.requested && market.sidecarStatus === "ready", retry: false });
+  const discovery = useIdeasDiscovery({
+    visible: !guide.requested,
+    chartOpen: !!state.selected,
+    scannerOpen: state.tab === "Scanner",
+    market,
+    pool: pool.data,
+  });
   if (guide.requested) return <div className="workspace-content"><GettingStarted guide={guide} /></div>;
-  return <IdeasWorkspace {...{ guide, state, market, pool }} />;
+  return <IdeasWorkspace {...{ guide, state, market, pool, discovery }} />;
 }
 
 type IdeasWorkspaceProps = {
@@ -82,9 +93,10 @@ type IdeasWorkspaceProps = {
   state: ReturnType<typeof useIdeasSelection>;
   market: IdeasMarket;
   pool: ReturnType<typeof useQuery<Awaited<ReturnType<typeof ideasApi.candidates>>>>;
+  discovery: DiscoveryState;
 };
 
-function IdeasWorkspace({ guide, state, market, pool }: IdeasWorkspaceProps) {
+function IdeasWorkspace({ guide, state, market, pool, discovery }: IdeasWorkspaceProps) {
   const { tab, setTab, selected, setSelected, open } = state;
   const results = useRef<HTMLDivElement>(null);
   const search = <TickerSearch label={selected ? "Change symbol" : "Search ticker"} candidates={pool.data?.items}
@@ -97,14 +109,14 @@ function IdeasWorkspace({ guide, state, market, pool }: IdeasWorkspaceProps) {
     {!selected && guide.invite && <FirstRunInvite begin={guide.begin} dismiss={guide.dismiss} />}
     {!selected && guide.exploring && <FirstRunExplore guide={guide} scan={scan} />}
     {selected ? <SelectedIdeasWorkspace {...{ guide, state, candidates: pool.data, search, stock: selected }} />
-      : <IdeasMarketLayout market={market} search={search} tab={tab} setTab={setTab}><div ref={results} tabIndex={-1}>
-      {(["Setups", "Leaders", "Watchlists"] as string[]).includes(tab) && !pool.data && <p role="status">
+      : <IdeasMarketLayout market={market} discovery={discovery} search={search} tab={tab} setTab={setTab}><div ref={results} tabIndex={-1}>
+      {(["Leaders", "Watchlists"] as string[]).includes(tab) && !pool.data && <p role="status">
         {pool.error ? errorText(pool.error) : market.sidecarStatus === "error" ? "Orbit’s data service is unavailable." : "Loading candidate pool…"}
         {pool.error && <Button onClick={() => void pool.refetch()}>Retry candidate pool</Button>}
       </p>}
-      {tab === "Setups" && pool.data && <Setups pool={pool.data} open={open} market={market}
+      {tab === "Setups" && <Setups discovery={discovery} open={open}
         onAskAboutSetup={guide.askAboutSetup} onInspectSymbol={state.setInspectedSymbol} />}
-      {tab === "Scanner" && <LiveScanner open={open} connected={market.connection === "connected"} />}
+      {tab === "Scanner" && <LiveScanner discovery={discovery} open={open} />}
       {tab === "Leaders" && pool.data && <Leaders pool={pool.data} open={open} onOpenWatchlists={() => setTab("Watchlists")} brokerConnected={market.connection === "connected"} />}
       {tab === "Watchlists" && pool.data && <CandidateLists pool={pool.data} open={open} />}
       {tab === "Alerts" && <Alerts open={open} connection={market.connection} />}{tab === "Playbooks" && <Playbooks />}

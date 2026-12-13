@@ -15,7 +15,9 @@ from deps import get_db, get_product_data, get_rs_leaders, get_market_assessment
 from models.market_assessment import MarketAssessmentResponse
 from models.rs import RSItem, RSLeadersResponse
 from models.tws_execution_assistant import QuoteSnapshot
-from routers import chart_plan_drafts, drawings, plan_engine, triggers, watchlist
+from services.discovery_evidence import DiscoveryEvidenceService
+from services.tws_market_scanner import TwsMarketScanner
+from routers import market_scanner, chart_plan_drafts, drawings, plan_engine, triggers, watchlist
 from services.db import DatabaseService
 from services.tws_data import TwsDataService
 from sidecar_security import SidecarSecurityMiddleware
@@ -51,6 +53,12 @@ class FixtureData:
     def __init__(self, db):
         self.db = db
         self.adapter = NS(get_quote=self.quote)
+        self._connection_id = "fixture-session"
+        self.is_connected = lambda: True
+        row = NS(rank=0, contractDetails=NS(contract=NS(conId=1, symbol="NVDA"), longName="Nvidia"))
+        self._ib = NS(reqScannerSubscription=lambda *args, **kwargs: [row], cancelScannerSubscription=lambda _: None)
+        self._market_scanner = TwsMarketScanner(self)
+        self._discovery_evidence = DiscoveryEvidenceService(self)
         self.local = TwsDataService(self.adapter, db)
         self.now = datetime.now(timezone.utc)
 
@@ -166,7 +174,7 @@ def fixture_app(path, *, gateway=False):
             await db.close()
 
     app = FastAPI(lifespan=lifespan)
-    for router in (plan_engine.router, chart_plan_drafts.router, drawings.router, triggers.router, watchlist.router):
+    for router in (market_scanner.router, plan_engine.router, chart_plan_drafts.router, drawings.router, triggers.router, watchlist.router):
         app.include_router(router)
     app.dependency_overrides[get_db] = lambda: db
     app.dependency_overrides[get_tws_adapter] = lambda: adapter if gateway else data
@@ -186,9 +194,13 @@ def fixture_app(path, *, gateway=False):
             return fixture_adapter.get_status(True)
         if adapter:
             return adapter.get_status(await adapter.check_api_server())
-        return {"connected": True, "adapter_state": "connected", "connected_port": 4002,
+        return {"connected": True, "connection_id": data._connection_id, "adapter_state": "connected", "connected_port": 4002,
                 "api_server_available": True, "kill_switch_active": False,
                 "reconciliation_summary": {"position_count": 0, "open_order_count": 0, "unmanaged_order_count": 0}}
+
+    @app.get("/sectors/rotation-strip")
+    async def sector_strip():
+        return []
 
     @app.get("/market/assessment")
     async def market():

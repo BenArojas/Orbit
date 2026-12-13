@@ -1,4 +1,4 @@
-"""Pydantic models for whole-market live IBKR scanner presets and rows."""
+"""Pydantic models for whole-market live IBKR scanner presets, snapshots, and legacy rows."""
 from __future__ import annotations
 
 from typing import Literal
@@ -12,6 +12,9 @@ ScannerPresetId = Literal[
     "near_52w_highs",
     "high_option_activity",
 ]
+
+BoardState = Literal["fresh", "partial", "unavailable", "disconnected"]
+LegacyFilterState = Literal["verified", "unverified"]
 
 
 class ScannerHygieneFilters(BaseModel):
@@ -49,9 +52,11 @@ class ScannerRow(BaseModel):
     gap_pct: float | None = None
     volume: float | None = None
     avg_dollar_volume: float | None = None
+    session_dollar_volume: float | None = None
     daily_swing_pct: float | None = None
     scan_value: str | None = None
     sector_etf: str | None = None
+    filter_state: LegacyFilterState = "unverified"
 
 
 class ScannerRunResponse(BaseModel):
@@ -62,5 +67,32 @@ class ScannerRunResponse(BaseModel):
     as_of: str
     cached: bool
     filtered_out_count: int
+    unverified_count: int = 0
     items: list[ScannerRow]
     note: str | None = None
+
+
+class BoardRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    preset_id: ScannerPresetId = "top_gainers"
+    filters: ScannerHygieneFilters = Field(default_factory=ScannerHygieneFilters)
+
+
+class BrokerCandidate(BaseModel):
+    conid: int
+    symbol: str
+    company_name: str | None = None
+    provider_rank: int
+    scan_value: str | None = None
+
+
+class BoardSnapshot(BaseModel):
+    connection_id: str | None = None
+    snapshot_id: str | None = None
+    preset_id: ScannerPresetId
+    source_as_of: str | None = None
+    served_at: str
+    cached: bool
+    state: BoardState
+    note: str | None = None
+    rows: list[BrokerCandidate]

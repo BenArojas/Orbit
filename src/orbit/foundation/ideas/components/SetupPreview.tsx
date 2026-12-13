@@ -1,0 +1,241 @@
+import { useEffect, useState } from "react";
+import { Button } from "@ui-sdk/react/button";
+import type { CompactBar } from "@/types/marketScanner";
+import type { DiscoveryRow, SetupPreviewProps } from "@/types/ideasDiscovery";
+import type { SetupScanRow } from "@/types/ideaSetup";
+import { playbookNames } from "../api";
+import { evidenceSentence, referenceLevelInfo } from "../domain/discoveryRows";
+import { SetupDetailsPane } from "../SetupDetailsPane";
+
+function CompactCandlesChart({
+  bars,
+  reference,
+  referenceLabel,
+}: {
+  bars: readonly CompactBar[];
+  reference: number | null;
+  referenceLabel: string | null;
+}) {
+  if (!bars.length) {
+    return <div className="discovery-chart-empty">Completed daily bars will appear once evidence loads.</div>;
+  }
+  const width = 440;
+  const height = 186;
+  const plotLeft = 8;
+  const plotRight = 382;
+  const priceTop = 18;
+  const priceBottom = 132;
+  const volTop = 144;
+  const volBottom = 176;
+
+  let minP = Math.min(...bars.map((b) => b.low));
+  let maxP = Math.max(...bars.map((b) => b.high));
+  if (reference !== null) {
+    minP = Math.min(minP, reference);
+    maxP = Math.max(maxP, reference);
+  }
+  const pad = Math.max((maxP - minP) * 0.08, 0.01);
+  minP -= pad;
+  maxP += pad;
+
+  const maxV = Math.max(1, ...bars.map((b) => b.volume ?? 0));
+  const stepX = (plotRight - plotLeft) / Math.max(1, bars.length);
+  const candleW = Math.max(2, Math.min(6, stepX * 0.62));
+  const yPrice = (p: number) => priceBottom - ((p - minP) / (maxP - minP)) * (priceBottom - priceTop);
+  const yRef = reference !== null ? yPrice(reference) : null;
+
+  return (
+    <div className="discovery-chart-box">
+      <svg
+        className="discovery-chart-svg"
+        viewBox={`0 0 ${width} ${height}`}
+        role="img"
+        aria-label="Completed daily candlestick and volume preview"
+      >
+        <line x1={plotLeft} y1={priceTop} x2={plotRight} y2={priceTop} stroke="var(--edge)" strokeOpacity={0.5} />
+        <line x1={plotLeft} y1={(priceTop + priceBottom) / 2} x2={plotRight} y2={(priceTop + priceBottom) / 2} stroke="var(--edge)" strokeOpacity={0.4} />
+        <line x1={plotLeft} y1={priceBottom} x2={plotRight} y2={priceBottom} stroke="var(--edge)" strokeOpacity={0.5} />
+
+        {yRef !== null && (
+          <>
+            <line
+              x1={plotLeft}
+              y1={yRef}
+              x2={plotRight}
+              y2={yRef}
+              stroke="var(--c30)"
+              strokeDasharray="4 3"
+              strokeWidth={1.2}
+            />
+            {referenceLabel && (
+              <text x={plotLeft + 2} y={Math.max(12, yRef - 6)} fill="var(--ink2)" fontSize={10}>
+                {referenceLabel}
+              </text>
+            )}
+            <rect x={plotRight + 4} y={yRef - 9} width={52} height={18} rx={4} fill="var(--c30)" fillOpacity={0.22} />
+            <text x={plotRight + 30} y={yRef + 3.5} textAnchor="middle" fill="var(--c30)" fontSize={10} fontFamily="var(--font-mono, monospace)">
+              {reference?.toFixed(2)}
+            </text>
+          </>
+        )}
+
+        <text x={plotRight + 52} y={priceTop + 4} textAnchor="end" fill="var(--ink2)" fontSize={10} fontFamily="var(--font-mono, monospace)">
+          {maxP.toFixed(2)}
+        </text>
+        <text x={plotRight + 52} y={priceBottom} textAnchor="end" fill="var(--ink2)" fontSize={10} fontFamily="var(--font-mono, monospace)">
+          {minP.toFixed(2)}
+        </text>
+        <text x={plotRight + 6} y={volBottom - 2} fill="var(--ink2)" fontSize={10}>
+          Vol
+        </text>
+
+        {bars.map((bar, i) => {
+          const cx = plotLeft + i * stepX + stepX / 2;
+          const up = bar.close >= bar.open;
+          const color = up ? "var(--up)" : "var(--down)";
+          const yHigh = yPrice(bar.high);
+          const yLow = yPrice(bar.low);
+          const yOpen = yPrice(bar.open);
+          const yClose = yPrice(bar.close);
+          const bodyTop = Math.min(yOpen, yClose);
+          const bodyH = Math.max(1.5, Math.abs(yClose - yOpen));
+          const volH = bar.volume !== null ? Math.max(1.5, (bar.volume / maxV) * (volBottom - volTop)) : 0;
+          return (
+            <g key={bar.session}>
+              <line x1={cx} y1={yHigh} x2={cx} y2={yLow} stroke={color} strokeWidth={1.1} />
+              <rect x={cx - candleW / 2} y={bodyTop} width={candleW} height={bodyH} fill={color} rx={0.5} />
+              {volH > 0 && (
+                <rect
+                  x={cx - candleW / 2}
+                  y={volBottom - volH}
+                  width={candleW}
+                  height={volH}
+                  fill={color}
+                  fillOpacity={0.38}
+                  rx={0.5}
+                />
+              )}
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+function toSetupScanRow(row: DiscoveryRow): SetupScanRow {
+  const analysis = row.evidence?.analysis;
+  const complete = row.evidence?.quality === "complete" || row.status === "matched" || row.status === "no_match";
+  return {
+    candidate: row.asCandidate,
+    analysis,
+    complete,
+    match: row.matchedPlaybooks[0] ?? undefined,
+    near: row.nearMiss ?? undefined,
+    issue: row.errorCode ? `Evidence error: ${row.errorCode}` : undefined,
+  };
+}
+
+export function SetupPreview({ discovery, open, onAskAboutSetup }: SetupPreviewProps) {
+  const { selectedRow, selection, connected, activePlaybooks, posture } = discovery;
+  const [whyOpen, setWhyOpen] = useState(false);
+
+  useEffect(() => {
+    if (!whyOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setWhyOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [whyOpen]);
+
+  if (!selectedRow) {
+    return (
+      <div className="discovery-preview-pane">
+        <div className="discovery-chart-empty" style={{ flex: 1 }}>
+          Select a setup from the shortlist to inspect its completed-bar chart and evidence.
+        </div>
+      </div>
+    );
+  }
+
+  const activePb = selection.chosenPlaybook ?? selectedRow.primaryPlaybook;
+  const ref = referenceLevelInfo(selectedRow, activePb);
+  const livePrice =
+    connected && selectedRow.price && (selectedRow.price.state === "live" || selectedRow.price.state === "delayed")
+      ? selectedRow.price.last
+      : null;
+  const sentence = evidenceSentence(selectedRow, activePb);
+
+  return (
+    <article className="discovery-preview-pane" aria-label={`Selected setup ${selectedRow.candidate.symbol}`}>
+      <header className="discovery-preview-head">
+        <div className="discovery-preview-title">
+          <h3>{selectedRow.candidate.symbol}</h3>
+          {activePb && <span className="discovery-playbook-badge">{playbookNames[activePb]}</span>}
+          {selection.noLongerMatches && (
+            <span className="discovery-dropped-badge">No longer matches</span>
+          )}
+        </div>
+        <div className="discovery-preview-price">
+          <strong>{livePrice !== null ? `$${livePrice.toFixed(2)}` : "—"}</strong>
+          {livePrice !== null && selectedRow.price?.state === "delayed" && <span>Delayed</span>}
+        </div>
+      </header>
+
+      <div className="discovery-preview-meta">
+        <span>
+          Daily · Completed bars
+          {selectedRow.evidence?.daily_as_of ? ` (${selectedRow.evidence.daily_as_of})` : ""}
+        </span>
+        {connected && ref && ref.distancePct !== null ? (
+          <span className="discovery-preview-dist">
+            {ref.distancePct >= 0 ? "+" : ""}{ref.distancePct.toFixed(2)}% vs {ref.label}
+          </span>
+        ) : (
+          <span className="discovery-preview-dist" data-tone="warn">
+            {connected ? "Quote unavailable" : "Quote unavailable"}
+          </span>
+        )}
+      </div>
+
+      <CompactCandlesChart
+        bars={selectedRow.evidence?.chart ?? []}
+        reference={ref?.reference ?? null}
+        referenceLabel={ref ? ref.label.charAt(0).toUpperCase() + ref.label.slice(1) : null}
+      />
+
+      <div className="discovery-evidence-box">{sentence}</div>
+
+      <div className="discovery-preview-actions">
+        <button
+          type="button"
+          className="discovery-why-link"
+          aria-expanded={whyOpen}
+          onClick={() => setWhyOpen((v) => !v)}
+        >
+          {whyOpen ? "Hide rule details" : "Why this setup?"}
+        </button>
+        <Button
+          type="button"
+          className="discovery-open-chart"
+          onClick={() => open(selectedRow.asCandidate)}
+        >
+          Open chart
+        </Button>
+      </div>
+
+      {whyOpen && (
+        <div className="discovery-why-panel">
+          <SetupDetailsPane
+            row={toSetupScanRow(selectedRow)}
+            active={activePlaybooks}
+            posture={posture}
+            open={open}
+            onAskAboutSetup={onAskAboutSetup}
+          />
+        </div>
+      )}
+    </article>
+  );
+}

@@ -44,6 +44,9 @@ class _PoolEntry:
     captured_errors: list[int] = field(default_factory=list)
     pins: set[str] = field(default_factory=set)
     subscribers: set[asyncio.Queue] = field(default_factory=set)
+    discovery_owners: set[str] = field(default_factory=set)
+    created_by_discovery: bool = False
+    lease: asyncio.TimerHandle | None = None
 
 
 def _has_price(ticker: object) -> bool:
@@ -146,6 +149,8 @@ class TwsQuotePool:
         entry = self._entries.pop(conid, None)
         if entry is None:
             return
+        if entry.lease:
+            entry.lease.cancel()
         try:
             entry.ticker.updateEvent -= entry.update_handler
         except Exception:
@@ -192,6 +197,11 @@ class TwsQuotePool:
     def _ensure_entry(self, conid: int, contract_info: dict | None = None) -> _PoolEntry:
         existing = self._entries.get(conid)
         if existing is not None:
+            if existing.created_by_discovery:
+                existing.created_by_discovery = False
+                existing.discovery_owners.clear()
+                if existing.lease:
+                    existing.lease.cancel()
             self._entries.move_to_end(conid)
             return existing
         self._evict_if_needed()
@@ -231,15 +241,91 @@ class TwsQuotePool:
             entry.pins.discard(owner)
 
     def get_warm(self, conid: int, *, max_age_sec: float = 5.0) -> QuoteSnapshot | None:
+        snap, _obs, is_stale = self.get_warm_with_meta(conid, max_age_sec=max_age_sec)
+        return None if (snap is None or is_stale) else snap
+
+    def get_warm_with_meta(
+        self, conid: int, *, max_age_sec: float = 5.0
+    ) -> tuple[QuoteSnapshot | None, datetime | None, bool]:
         entry = self._entries.get(conid)
         if entry is None or entry.observed_ns == 0:
-            return None
-        if (monotonic_ns() - entry.observed_ns) / 1e9 > max_age_sec:
-            return None
-        if entry.book_observed_ns > 0 and (monotonic_ns() - entry.book_observed_ns) / 1e9 > max_age_sec:
-            return None
+            return None, None, False
+        now_ns = monotonic_ns()
+        stale_obs = (now_ns - entry.observed_ns) / 1e9 > max_age_sec
+        stale_book = entry.book_observed_ns > 0 and (now_ns - entry.book_observed_ns) / 1e9 > max_age_sec
+        if stale_obs or stale_book:
+            return _build_snapshot(entry.ticker, entry.book_observed_utc, entry.captured_errors), entry.observed_utc, True
         self._entries.move_to_end(conid)
-        return _build_snapshot(entry.ticker, entry.book_observed_utc, entry.captured_errors)
+        return _build_snapshot(entry.ticker, entry.book_observed_utc, entry.captured_errors), entry.observed_utc, False
+
+    def try_discovery_quote(
+        self,
+        conid: int,
+        contract_info: dict | None,
+        owner: str,
+        *,
+        max_discovery_lines: int = 6,
+        min_free_reserve: int = 10,
+    ) -> QuoteSnapshot | None:
+        """Non-evicting discovery quote admission: reuses existing lines or admits only within spare reserve."""
+        if not self._a._ib.isConnected():
+            return None
+        if not contract_info or contract_info.get("secType") != "STK" or not self.is_active():
+            return None
+        existing = self._entries.get(conid)
+        if existing is not None:
+            return self.get_warm(conid)
+        discovery_count = sum(1 for e in self._entries.values() if e.created_by_discovery)
+        spare = self._max_lines - len(self._entries)
+        if discovery_count >= min(6, max_discovery_lines) or spare <= max(10, min_free_reserve):
+            return None
+        contract = self._contract_for(conid, contract_info)
+        if contract.secType != "STK":
+            return None
+        entry = self._ensure_entry(conid, contract_info)
+        entry.created_by_discovery = True
+        entry.discovery_owners.add(owner)
+        self.renew_discovery(conid)
+        return self.get_warm(conid)
+
+    def renew_discovery(self, conid: int) -> None:
+        entry = self._entries.get(conid)
+        if not entry or not entry.created_by_discovery:
+            return
+        if entry.lease:
+            entry.lease.cancel()
+        entry.lease = asyncio.get_running_loop().call_later(8, self._expire_discovery, conid, entry)
+
+    def _expire_discovery(self, conid: int, entry: _PoolEntry) -> None:
+        if self._entries.get(conid) is not entry:
+            return
+        entry.discovery_owners.clear()
+        if entry.pins or entry.subscribers:
+            entry.created_by_discovery = False
+            return
+        self._drop_entry(conid)
+
+    async def await_discovery_tick(self, conid: int) -> QuoteSnapshot | None:
+        entry = self._entries.get(conid)
+        if not entry or not entry.created_by_discovery:
+            return None
+        try:
+            await asyncio.wait_for(entry.first_tick.wait(), timeout=0.75)
+        except asyncio.TimeoutError:
+            return None
+        return self.get_warm(conid) if self._entries.get(conid) is entry else None
+
+    def release_discovery(self, owner: str) -> None:
+        """Release discovery ownership and drop only unshared discovery-created lines."""
+        for conid, entry in list(self._entries.items()):
+            entry.discovery_owners.discard(owner)
+            if (
+                entry.created_by_discovery
+                and not entry.discovery_owners
+                and not entry.pins
+                and not entry.subscribers
+            ):
+                self._drop_entry(conid)
 
     async def get_quote(
         self,

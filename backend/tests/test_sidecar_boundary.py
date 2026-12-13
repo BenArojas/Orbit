@@ -96,6 +96,8 @@ POST /data/options/copilot/compare
 POST /engine/scenarios
 POST /engine/scenarios/{tree_id}/branches
 DELETE /engine/scenarios/{tree_id}
+POST /scanner/board
+POST /scanner/evidence
 POST /scanner/run
 POST /engine/catalysts/batch
 POST /engine/playbooks/presets

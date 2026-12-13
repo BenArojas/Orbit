@@ -72,7 +72,8 @@ export function useIdeasMarket(visible: boolean) {
   const spy = useMarketIndex("SPY", "S&P 500", assessment.data, enabled);
   const qqq = useMarketIndex("QQQ", "Nasdaq 100", assessment.data, enabled);
   const iwm = useMarketIndex("IWM", "Russell 2000", assessment.data, enabled);
-  return { connection, sidecarStatus: sidecar.status, assessment, liveIndices: [spy, qqq, iwm] };
+  const connectionId = status.data?.connected ? (status.data.connection_id ?? null) : null;
+  return { connection, connectionId, sidecarStatus: sidecar.status, assessment, liveIndices: [spy, qqq, iwm] };
 }
 
 export type IdeasMarket = ReturnType<typeof useIdeasMarket>;
