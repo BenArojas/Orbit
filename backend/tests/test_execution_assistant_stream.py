@@ -209,6 +209,42 @@ class _WsStub:
         self.sent.append(payload)
 
 
+def test_normal_scanner_cancellation_does_not_reduce_history_budget():
+    adapter = TwsBrokerAdapter()
+    original = adapter._coalescer.current_limit()
+    adapter._ib.errorEvent.emit(1, 162, "API scanner subscription cancelled: 1", None)
+    adapter._ib.errorEvent.emit(2, 162, "API historical data query cancelled: 2", None)
+    assert adapter._coalescer.current_limit() == original
+    adapter._ib.errorEvent.emit(2, 162, "Historical data pacing violation", None)
+    assert adapter._coalescer.current_limit() < original
+
+
+def test_bar_stream_requests_and_releases_every_supported_timeframe():
+    from typing import get_args
+    from models.tws_execution_assistant import TwsTimeframe
+
+    async def run():
+        adapter = TwsBrokerAdapter()
+        ws = _WsStub()
+        cancelled = []
+
+        async def request(contract, **kwargs):
+            assert contract.conId == 123 and kwargs["keepUpToDate"] and kwargs["useRTH"]
+            assert kwargs["barSizeSetting"] and kwargs["durationStr"]
+            return SimpleNamespace(updateEvent=_CallableEvent())
+
+        adapter._ib = SimpleNamespace(reqHistoricalDataAsync=request, cancelHistoricalData=cancelled.append)
+        for tf in get_args(TwsTimeframe):
+            req = TwsStreamSubscribeRequest(action="subscribe", channel="bars", conid=123, timeframe=tf)
+            await adapter.stream_subscribe(ws, req)
+            assert (123, tf) in adapter._bar_streams
+            adapter.stream_cleanup(ws)
+            assert not adapter._bar_streams
+        assert len(cancelled) == len(get_args(TwsTimeframe))
+
+    asyncio.run(run())
+
+
 def _make_depth_adapter(ib: _DepthFakeIB, *, connection_id: str = "conn-1") -> TwsBrokerAdapter:
     adapter = TwsBrokerAdapter()
     adapter._ib = ib  # type: ignore[assignment]

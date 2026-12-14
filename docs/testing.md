@@ -49,6 +49,7 @@ low-risk one-off bug may use manual verification.
 | Promise | Existing anchors |
 |---|---|
 | Trading safety | `backend/tests/test_sidecar_boundary.py`, `backend/tests/test_orders_router.py`, `backend/tests/test_phase5_submission.py`, `backend/tests/test_phase6_live.py`, `backend/tests/test_phase10_live_gate.py`, and `src/orbit/foundation/PlanAgentShell.browser.spec.ts` |
+| IBKR market data | `backend/tests/test_tws_quote_pool.py` covers split quote ticks and shared subscriptions. `backend/tests/test_execution_assistant_stream.py` covers chart intervals, cleanup and pacing after normal cancellation. `scripts/check-phase1-paper.py` checks real Paper snapshots and option Greeks. |
 | Stored-data integrity | `backend/tests/test_db_concurrent_writes.py` |
 | Review and migration recovery | `backend/tests/test_review_workflow.py`, `backend/tests/test_db_migrations.py`, and `src/orbit/foundation/review/Review.browser.spec.ts`; fake broker and temporary SQLite only |
 | Sidecar/external failure | `backend/tests/test_execution_assistant_connect.py`, `src/lib/sidecarClient.test.ts`, `scripts/check-sidecar-boundary.py` |

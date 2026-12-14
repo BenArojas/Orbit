@@ -28,6 +28,52 @@ from services.scanner import ScannerService
 from sidecar_security import SidecarSecurityMiddleware
 
 
+@pytest.mark.asyncio
+async def test_disconnect_releases_pending_daily_pnl_before_socket_close(monkeypatch):
+    adapter = TwsBrokerAdapter()
+    adapter._state = "connected"
+    ib = adapter._ib
+    calls = []
+    monkeypatch.setattr(ib, "isConnected", lambda: True)
+    monkeypatch.setattr(ib.client, "getReqId", iter([41, 42]).__next__)
+    monkeypatch.setattr(ib.client, "reqPnLSingle", lambda *args: None)
+    monkeypatch.setattr(ib.client, "cancelPnLSingle", calls.append)
+    monkeypatch.setattr(ib, "disconnect", lambda: calls.append("disconnect"))
+    for cid in (10, 20):
+        adapter._pnl_singles[cid] = ib.reqPnLSingle("DU12345", "", cid)
+    await adapter.disconnect()
+    assert calls == [41, 42, "disconnect"]
+    assert not adapter._pnl_singles and not ib.wrapper.reqId2PnlSingle
+
+
+def test_daily_pnl_retries_only_its_own_duplicate_once_per_holding(monkeypatch):
+    adapter = TwsBrokerAdapter()
+    adapter._state = "connected"
+    ib = adapter._ib
+    positions = [NS(account="DU12345", contract=Contract(conId=10))]
+    calls = []
+    monkeypatch.setattr(ib, "isConnected", lambda: True)
+    monkeypatch.setattr(ib, "managedAccounts", lambda: ["DU12345"])
+    monkeypatch.setattr(ib, "positions", lambda: positions)
+    monkeypatch.setattr(ib.client, "getReqId", iter([41, 42, 43]).__next__)
+    monkeypatch.setattr(ib.client, "reqPnLSingle", lambda rid, *_: calls.append(rid))
+    adapter._reads._sync_pnl_singles(positions, {10})
+    ib.errorEvent.emit(99, 102, "Unrelated", None)
+    ib.errorEvent.emit(41, 162, "Other error", None)
+    assert calls == [41]
+    ib.errorEvent.emit(41, 102, "Duplicate ticker id", None)
+    assert calls == [41, 42]
+    assert adapter._pnl_singles[10] is ib.wrapper.reqId2PnlSingle[42]
+    ib.errorEvent.emit(41, 102, "Late duplicate", None)
+    ib.errorEvent.emit(42, 102, "Duplicate ticker id", None)
+    adapter._reads._sync_pnl_singles(positions, {10})
+    assert calls == [41, 42]
+    assert not adapter._pnl_singles and not ib.wrapper.reqId2PnlSingle
+    adapter._reads._sync_pnl_singles([], set())
+    adapter._reads._sync_pnl_singles(positions, {10})
+    assert calls == [41, 42, 43]
+
+
 class FakeIB:
     def __init__(self):
         for name in ("connectedEvent", "disconnectedEvent", "orderStatusEvent",

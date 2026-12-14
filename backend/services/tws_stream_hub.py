@@ -33,6 +33,16 @@ from services.tws_field_values import _EXPECTED_MDT_ERRORS, _MDT_MAP, _quote_val
 
 log = logging.getLogger("services.tws_broker_adapter")
 
+_BAR_REQUESTS = {
+    "1m": ("1 min", "1 D"),
+    "5m": ("5 mins", "5 D"),
+    "15m": ("15 mins", "10 D"),
+    "30m": ("30 mins", "20 D"),
+    "4h": ("4 hours", "30 D"),
+    "1D": ("1 day", "1 Y"),
+    "1W": ("1 week", "3 Y"),
+}
+
 
 @dataclass(frozen=True)
 class TimedQuote:
@@ -243,11 +253,16 @@ class TwsStreamHub:
         if state:
             return state
 
-        a._ib.reqMarketDataType(4)
-        info = contract_info or {}
-        contract = Contract(conId=conid, exchange="SMART", currency=info.get("currency", "USD"),
-                            secType=info.get("secType", "STK"))
-        ticker = a._ib.reqMktData(contract, snapshot=False)
+        pool = a._quote_pool if a._quote_pool.is_active() else None
+        if pool is not None:
+            ticker = pool.acquire_stream(conid, contract_info)
+            contract = ticker.contract
+        else:
+            a._ib.reqMarketDataType(4)
+            info = contract_info or {}
+            contract = Contract(conId=conid, exchange="SMART", currency=info.get("currency", "USD"),
+                                secType=info.get("secType", "STK"))
+            ticker = a._ib.reqMktData(contract, snapshot=False)
         captured_errors: list[int] = []
 
         def _on_error(_req_id: int, code: int, _msg: str, contract_arg: object) -> None:
@@ -260,6 +275,7 @@ class TwsStreamHub:
         a._ib.errorEvent += _on_error
         ticker.updateEvent += _on_update
         state = a._quote_streams[conid] = {
+            "pool": pool,
             "contract": contract,
             "ticker": ticker,
             "error_handler": _on_error,
@@ -313,7 +329,10 @@ class TwsStreamHub:
         ticker = state["ticker"]
         ticker.updateEvent -= state["update_handler"]
         self._a._ib.errorEvent -= state["error_handler"]
-        self._a._ib.cancelMktData(state["contract"])
+        if state["pool"] is not None:
+            state["pool"].unpin(conid, owner="stream_hub")
+        else:
+            self._a._ib.cancelMktData(state["contract"])
 
     async def _broadcast_bar_event(self, conid: int, timeframe: str) -> None:
         state = self._a._bar_streams.get((conid, timeframe))
@@ -343,7 +362,7 @@ class TwsStreamHub:
         if key in a._bar_streams:
             return
 
-        bar_size, duration = a._TF_MAP[timeframe]  # router/model validates; KeyError here is a bug
+        bar_size, duration = _BAR_REQUESTS[timeframe]  # router/model validates; KeyError here is a bug
         contract = Contract(conId=conid, secType="STK", exchange="SMART", currency="USD")
         try:
             bar_data_list = await a._ib.reqHistoricalDataAsync(

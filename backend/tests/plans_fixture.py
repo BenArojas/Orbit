@@ -66,6 +66,10 @@ def app(path):
     application.include_router(options.router)
     application.dependency_overrides[require_product_data] = lambda: OptionData()
 
+    @application.get("/engine/scenarios")
+    async def list_scenario_trees():
+        return {"items": []}
+
     @application.post("/fixture/broker")
     async def control_broker(payload: dict = Body(default={})):
         if "connected" in payload:

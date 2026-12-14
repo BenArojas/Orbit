@@ -118,6 +118,27 @@ class TwsMarketReads:
             unavailable_reason="Market data unavailable.",
         )
 
+    def on_pnl_error(self, req_id, code, *_args):
+        a = self._a
+        if code != 102 or not a.is_connected():
+            return
+        wrapper = a._ib.wrapper
+        pnl = wrapper.reqId2PnlSingle.get(req_id)
+        if pnl is None or a._pnl_singles.get(pnl.conId) is not pnl:
+            return
+        key = (pnl.account, pnl.modelCode, pnl.conId)
+        if wrapper.pnlSingleKey2ReqId.get(key) != req_id:
+            return
+        wrapper.pnlSingleKey2ReqId.pop(key)
+        wrapper.reqId2PnlSingle.pop(req_id)
+        a._pnl_singles.pop(pnl.conId)
+        if pnl.conId in a._pnl_retried or a.connected_account_id() != pnl.account:
+            return
+        if not any(p.account == pnl.account and p.contract.conId == pnl.conId for p in a._ib.positions()):
+            return
+        a._pnl_retried.add(pnl.conId)
+        a._pnl_singles[pnl.conId] = a._ib.reqPnLSingle(*key)
+
     def _sync_pnl_singles(self, raw_positions, held_conids):
         # Daily P&L: lazy sync-on-recon against reqPnLSingle subscriptions, no
         # dedicated event lifecycle. First read after subscribing is None until
@@ -127,7 +148,8 @@ class TwsMarketReads:
         # supported case; portfolio() enrichment and the day-P&L strip likewise
         # cover the default account only.
         account_by_conid = {p.contract.conId: p.account for p in raw_positions}
-        for conid in held_conids - self._a._pnl_singles.keys():
+        self._a._pnl_retried.intersection_update(held_conids)
+        for conid in held_conids - self._a._pnl_singles.keys() - self._a._pnl_retried:
             self._a._pnl_singles[conid] = self._a._ib.reqPnLSingle(account_by_conid[conid], "", conid)
         for conid in self._a._pnl_singles.keys() - held_conids:
             stale = self._a._pnl_singles.pop(conid)

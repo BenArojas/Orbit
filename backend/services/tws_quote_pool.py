@@ -36,6 +36,7 @@ class _PoolEntry:
     update_handler: object
     error_handler: object
     first_tick: asyncio.Event = field(default_factory=asyncio.Event)
+    snapshot_ready: asyncio.Event = field(default_factory=asyncio.Event)
     observed_ns: int = 0
     observed_utc: datetime | None = None
     book_observed_ns: int = 0
@@ -185,6 +186,11 @@ class TwsQuotePool:
             entry.book_observed_utc = now_utc
             entry.last_book = curr_book
         entry.first_tick.set()
+        if entry.book_observed_ns and (
+            entry.contract.secType != "OPT"
+            or _quote_val(getattr(getattr(ticker, "modelGreeks", None), "impliedVol", None)) is not None
+        ):
+            entry.snapshot_ready.set()
         if entry.subscribers:
             snap = _build_snapshot(ticker, entry.book_observed_utc, entry.captured_errors)
             item = PooledQuote(conid=conid, snapshot=snap, observed_monotonic_ns=now_ns,
@@ -221,6 +227,7 @@ class TwsQuotePool:
             if getattr(err_contract, "conId", None) == conid and code in _EXPECTED_MDT_ERRORS:
                 entry.captured_errors.append(code)
                 entry.first_tick.set()
+                entry.snapshot_ready.set()
 
         entry.update_handler = _on_update
         entry.error_handler = _on_error
@@ -228,6 +235,11 @@ class TwsQuotePool:
         self._a._ib.errorEvent += _on_error
         self._entries[conid] = entry
         return entry
+
+    def acquire_stream(self, conid: int, contract_info: dict | None = None):
+        entry = self._ensure_entry(conid, contract_info)
+        entry.pins.add("stream_hub")
+        return entry.ticker
 
     def pin(self, conid: int, contract_info: dict | None = None, *, owner: str) -> None:
         if not self._a._ib.isConnected():
@@ -342,7 +354,10 @@ class TwsQuotePool:
             return warm
         entry = self._ensure_entry(conid, contract_info)
         try:
-            await asyncio.wait_for(entry.first_tick.wait(), timeout=timeout_sec)
+            async with asyncio.timeout(timeout_sec):
+                await entry.first_tick.wait()
+                if not entry.snapshot_ready.is_set():
+                    await asyncio.wait_for(entry.snapshot_ready.wait(), timeout=0.75)
         except asyncio.TimeoutError:
             pass
         return _build_snapshot(entry.ticker, entry.book_observed_utc, entry.captured_errors)

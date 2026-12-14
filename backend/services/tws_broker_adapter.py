@@ -89,6 +89,7 @@ class TwsBrokerAdapter:
         self._depth_streams: dict[int, dict[str, object]] = {}
         self._recon_changed_task: asyncio.Task | None = None
         self._pnl_singles: dict[int, PnLSingle] = {}
+        self._pnl_retried: set[int] = set()
         self._data_semaphore = asyncio.Semaphore(4)
         self._entry_account_lock = asyncio.Lock()
         self._storage = None
@@ -158,6 +159,7 @@ class TwsBrokerAdapter:
             await self._broadcast_stream_status(False)
             self._clear_stream_registry()
             self._pnl_singles.clear()
+            self._pnl_retried.clear()
             self._contract_metadata_cache.clear()
             self._option_params_cache.clear()
             self._history_cache.clear()
@@ -170,7 +172,10 @@ class TwsBrokerAdapter:
             self._ledger_cache.invalidate()
 
         def _on_pacing_error(_req_id: int, code: int, *_args: object) -> None:
-            if code == 162:
+            if code != 162:
+                return
+            message = str(_args[0]).lower() if _args else ""
+            if "scanner subscription cancelled" not in message and "historical data query cancelled" not in message:
                 self._coalescer.record_pacing_warning()
 
         self._stream_connected_handler = _on_connected
@@ -181,6 +186,7 @@ class TwsBrokerAdapter:
         self._ib.connectedEvent += self._stream_connected_handler
         self._ib.disconnectedEvent += self._stream_disconnected_handler
         self._ib.errorEvent += self._pacing_error_handler
+        self._ib.errorEvent += self._reads.on_pnl_error
         self._ib.orderStatusEvent += self._recon_changed_handler
         self._ib.execDetailsEvent += self._recon_changed_handler
         self._ib.execDetailsEvent += self._exec_details_handler
@@ -266,7 +272,14 @@ class TwsBrokerAdapter:
         self._discovery_evidence.reset()
         self._ledger_cache.invalidate()
         if self._ib.isConnected():
+            for conid, pnl in list(self._pnl_singles.items()):
+                try:
+                    self._ib.cancelPnLSingle(pnl.account, "", conid)
+                except (RuntimeError, OSError):
+                    log.warning("Daily P&L subscription cleanup failed during disconnect")
             self._ib.disconnect()
+        self._pnl_singles.clear()
+        self._pnl_retried.clear()
         self._state = "disconnected"
 
     def is_connected(self) -> bool:

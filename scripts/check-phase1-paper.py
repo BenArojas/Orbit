@@ -36,6 +36,18 @@ def established_api_clients(port: int) -> list[str]:
     return [line.strip() for line in result.stdout.splitlines() if "ESTABLISHED" in line]
 
 
+async def option_snapshot(adapter, contract):
+    quote = await adapter.get_quote(contract["conid"], contract_info=contract)
+    for _ in range(8):
+        if quote.greeks and all(value is not None for value in quote.greeks.values()):
+            break
+        if quote.market_data_type != "live":
+            break
+        await asyncio.sleep(0.25)
+        quote = await adapter.get_quote(contract["conid"], contract_info=contract)
+    return quote
+
+
 async def verify(port: int) -> dict:
     report = {
         "checked_at": datetime.now(timezone.utc).isoformat(),
@@ -112,6 +124,8 @@ async def verify(port: int) -> dict:
                         chains = await adapter.option_parameters(conid)
                         suitable = [c for c in chains if c["expirations"] and c["strikes"]]
                         reference = quote.last if quote.last is not None else quote.close
+                        if quote.entry_data_eligible and quote.bid is not None and quote.ask is not None:
+                            reference = (quote.bid + quote.ask) / 2
                         if suitable and reference is not None:
                             chain = suitable[0]
                             target = (datetime.now(timezone.utc).date().toordinal() + 30)
@@ -126,7 +140,7 @@ async def verify(port: int) -> dict:
                                     contracts = []
                                 if contracts:
                                     break
-                            option_quote = await adapter.get_quote(contracts[0]["conid"], contract_info=contracts[0]) if contracts else None
+                            option_quote = await option_snapshot(adapter, contracts[0]) if contracts else None
                             greeks = option_quote.greeks if option_quote else None
                             report["checks"]["option_greeks"] = {
                                 "status": "observed" if greeks and all(v is not None for v in greeks.values()) else "unavailable",

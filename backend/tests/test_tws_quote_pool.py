@@ -56,6 +56,46 @@ class _FakeIB:
         self.canceled.append(contract.conId)
 
 
+async def test_stream_and_snapshot_share_line_until_pool_reset():
+    from services.tws_broker_adapter import TwsBrokerAdapter
+
+    adapter = TwsBrokerAdapter()
+    ib = adapter._ib = _FakeIB()
+    pool = adapter._quote_pool
+    await pool.probe_entitlement()
+    await pool.get_quote(1)
+    await adapter.subscribe_quote(None, 1)
+    assert ib.subscribed == [1]
+    assert pool._entries[1].pins
+    adapter.unsubscribe_quote(None, 1)
+    assert not pool._entries[1].pins and not ib.canceled
+    pool.reset()
+    assert ib.canceled == [1]
+
+
+async def test_cold_snapshot_waits_for_split_book_and_option_ticks():
+    ib = _FakeIB()
+    pool = TwsQuotePool(NS(_ib=ib))
+    entry = pool._ensure_entry(123)
+    entry.contract.secType = "OPT"
+    ticker = entry.ticker
+    ticker.ask = None
+    read = asyncio.create_task(pool.get_quote(123))
+    await asyncio.sleep(0)
+    ticker.updateEvent.emit(ticker)
+    await asyncio.sleep(0.02)
+    assert not read.done()
+    ticker.ask = 105.01
+    ticker.updateEvent.emit(ticker)
+    await asyncio.sleep(0)
+    assert not read.done()
+    ticker.modelGreeks = NS(impliedVol=0.3)
+    ticker.updateEvent.emit(ticker)
+    quote = await read
+    assert quote.entry_data_eligible and quote.greeks["impliedVol"] == 0.3
+    pool.reset()
+
+
 async def test_quote_pool_warms_and_serves_from_ram_with_lru_eviction():
     ib = _FakeIB()
     adapter = NS(_ib=ib, _require_data_connection=lambda: None)
