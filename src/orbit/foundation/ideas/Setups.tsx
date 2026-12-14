@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { DiscoveryState } from "@/types/ideasDiscovery";
+import type { ChallengeAvailability } from "@/types/setupChallenge";
 import type { SetupComparisonControl } from "@/types/setupComparison";
 import type { Candidate } from "./api";
 import { SectorRotationStrip } from "./SectorRotationStrip";
@@ -8,6 +9,7 @@ import { SetupPreview } from "./components/SetupPreview";
 import { SetupComparison } from "./components/SetupComparison";
 import { DiscoveryControls } from "./components/DiscoveryControls";
 import { useSetupComparison } from "./useSetupComparison";
+import { useSetupChallenge } from "./useSetupChallenge";
 import "./discovery.css";
 import "./setupComparison.css";
 
@@ -16,13 +18,14 @@ type AskAboutSetup = (candidate: Candidate, evidence?: string) => void;
 
 function useComparisonFocus(
   expanded: boolean,
+  pendingChallenge: boolean,
+  cancelChallenge: () => void,
   close: () => void,
   closeRef: React.RefObject<HTMLButtonElement | null>,
   triggerRef: React.RefObject<HTMLButtonElement | null>,
   headingRef: React.RefObject<HTMLHeadingElement | null>,
 ) {
   const wasExpandedRef = useRef(false);
-
   useEffect(() => {
     if (expanded) {
       wasExpandedRef.current = true;
@@ -36,41 +39,38 @@ function useComparisonFocus(
       }
     }
   }, [expanded, closeRef, triggerRef, headingRef]);
-
   useEffect(() => {
     if (!expanded) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) {
-        e.preventDefault();
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      if (pendingChallenge) {
+        event.stopImmediatePropagation();
+        cancelChallenge();
+      } else {
         close();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [expanded, close]);
+    window.addEventListener("keydown", onEscape, pendingChallenge);
+    return () => window.removeEventListener("keydown", onEscape, pendingChallenge);
+  }, [expanded, pendingChallenge, cancelChallenge, close]);
 }
 
-export function Setups({
-  discovery,
-  open,
-  onAskAboutSetup,
-  onInspectSymbol,
-}: {
-  discovery: DiscoveryState;
-  open: OpenCandidate;
-  onAskAboutSetup?: AskAboutSetup;
-  onInspectSymbol?: (symbol: string | null) => void;
-}) {
-  const inspectedSymbol = discovery.selectedRow?.candidate.symbol ?? null;
-  useEffect(() => {
-    onInspectSymbol?.(inspectedSymbol);
-  }, [inspectedSymbol, onInspectSymbol]);
-
+function useComparisonControls(discovery: DiscoveryState, challengeAvailability: ChallengeAvailability | null) {
   const comparison = useSetupComparison(discovery);
+  const challenge = useSetupChallenge(discovery, comparison, challengeAvailability);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
-  useComparisonFocus(comparison.expanded, comparison.close, closeRef, triggerRef, headingRef);
+  useComparisonFocus(
+    comparison.expanded,
+    challenge.state.kind === "pending",
+    challenge.cancel,
+    comparison.close,
+    closeRef,
+    triggerRef,
+    headingRef,
+  );
 
   const comparisonControl = useMemo<SetupComparisonControl>(
     () => ({
@@ -84,11 +84,63 @@ export function Setups({
       changeReason: comparison.changeReason,
       expand: comparison.expand,
       refresh: comparison.refresh,
+      reviewed: challenge.reviewed,
       triggerRef,
     }),
-    [comparison],
+    [comparison, challenge.reviewed],
   );
+  return { comparison, comparisonControl, headingRef, closeRef, challenge };
+}
 
+function SetupPanes({ discovery, open, onAskAboutSetup, controls }: {
+  discovery: DiscoveryState;
+  open: OpenCandidate;
+  onAskAboutSetup?: AskAboutSetup;
+  controls: ReturnType<typeof useComparisonControls>;
+}) {
+  const { comparison, comparisonControl, headingRef, closeRef, challenge } = controls;
+  return (
+    <section
+      className={comparison.expanded ? "discovery-split discovery-split-comparing" : "discovery-split"}
+      aria-label={comparison.expanded ? "Setup preview and comparison" : "Setup shortlist and preview"}
+    >
+      {!comparison.expanded && (
+        <DiscoveryShortlist key="shortlist" discovery={discovery} headingRef={headingRef} />
+      )}
+      <SetupPreview
+        key="preview"
+        discovery={discovery}
+        open={open}
+        onAskAboutSetup={onAskAboutSetup}
+        comparison={comparisonControl}
+      />
+      {comparison.expanded && (
+        <SetupComparison
+          key="comparison"
+          comparison={comparison}
+          challenge={challenge}
+          closeRef={closeRef}
+        />
+      )}
+    </section>
+  );
+}
+
+export function Setups({
+  discovery, open, onAskAboutSetup, onInspectSymbol, challengeAvailability = null,
+}: {
+  discovery: DiscoveryState;
+  open: OpenCandidate;
+  onAskAboutSetup?: AskAboutSetup;
+  onInspectSymbol?: (symbol: string | null) => void;
+  challengeAvailability?: ChallengeAvailability | null;
+}) {
+  const inspectedSymbol = discovery.selectedRow?.candidate.symbol ?? null;
+  useEffect(() => {
+    onInspectSymbol?.(inspectedSymbol);
+  }, [inspectedSymbol, onInspectSymbol]);
+
+  const controls = useComparisonControls(discovery, challengeAvailability);
   return (
     <div className="discovery-setups-view">
       <div className="sr-only" role="status" aria-live="polite">
@@ -105,24 +157,7 @@ export function Setups({
         />
       )}
 
-      <section
-        className={comparison.expanded ? "discovery-split discovery-split-comparing" : "discovery-split"}
-        aria-label={comparison.expanded ? "Setup preview and comparison" : "Setup shortlist and preview"}
-      >
-        {!comparison.expanded && (
-          <DiscoveryShortlist key="shortlist" discovery={discovery} headingRef={headingRef} />
-        )}
-        <SetupPreview
-          key="preview"
-          discovery={discovery}
-          open={open}
-          onAskAboutSetup={onAskAboutSetup}
-          comparison={comparisonControl}
-        />
-        {comparison.expanded && (
-          <SetupComparison key="comparison" comparison={comparison} closeRef={closeRef} />
-        )}
-      </section>
+      <SetupPanes discovery={discovery} open={open} onAskAboutSetup={onAskAboutSetup} controls={controls} />
 
       <DiscoveryControls discovery={discovery} variant="footer" />
     </div>

@@ -4,6 +4,7 @@ import type {
   DebriefRequest, DebriefResponse, ProviderId, ProviderSelection, SavedThesis,
   Screenshot, ScreenshotCheck, ThesisInput, ThesisProposal,
 } from "@/types/agent";
+import type { ChallengeReply, ChallengeRequest } from "@/types/setupChallenge";
 
 export const agentApi = {
   status: (signal?: AbortSignal) => sidecarRequest<AgentStatus>("GET", "/agent/status", undefined, signal),
@@ -23,4 +24,6 @@ export const agentApi = {
     sidecarRequest<ScreenshotCheck>("POST", "/agent/thesis/inspect", { symbol, ...screenshot, connection }),
   propose: (value: ThesisInput) => sidecarRequest<ThesisProposal>("POST", "/agent/thesis/propose", value),
   accept: (proposal_id: string) => sidecarRequest<SavedThesis>("POST", "/agent/thesis/accept", { proposal_id, accept: true }),
+  challengeComparison: (body: ChallengeRequest, signal: AbortSignal) =>
+    sidecarRequest<ChallengeReply>("POST", "/agent/comparison/challenge", body, signal),
 };

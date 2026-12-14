@@ -3,6 +3,7 @@ import type { BoardSnapshot } from "@/types/marketScanner";
 import type { SectorRotationRow } from "@/types/sectorRotation";
 import type { DiscoveryFilters, DiscoveryRow, SelectionState } from "@/types/ideasDiscovery";
 import type { PlaybookId, Posture } from "@/orbit/foundation/ideas/api";
+import type { ChallengeControl } from "@/types/setupChallenge";
 
 export type ComparisonReason =
   | "sector_mapping"
@@ -129,10 +130,12 @@ export interface SetupComparisonControl {
   changeReason: string | null;
   expand: () => void;
   refresh: () => void;
+  reviewed?: boolean;
   triggerRef?: RefObject<HTMLButtonElement | null>;
 }
 
 export interface SetupComparisonProps {
   comparison: ComparisonState;
+  challenge?: ChallengeControl;
   closeRef?: RefObject<HTMLButtonElement | null>;
 }

@@ -335,4 +335,87 @@ describe("Shortlist A UI (Setups + DiscoveryControls)", () => {
     expect(screen.queryByRole("button", { name: /Compare \d/ })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Setups" }));
   });
+
+  it("supports opt-in synthetic Agent challenge below the table, Escape-to-cancel-first, highlights, and dismiss restore", async () => {
+    const { agentApi } = await import("@/services/agentApi");
+    let resolveReply!: (val: import("@/types/setupChallenge").ChallengeReply) => void;
+    let capturedReqId = "";
+    const spy = vi.spyOn(agentApi, "challengeComparison").mockImplementation((body) => {
+      capturedReqId = body.request_id;
+      return new Promise((res) => {
+        resolveReply = res;
+      });
+    });
+
+    const nvda = makeRow(101, "NVDA", "XLK", 142.36);
+    const cat = makeRow(102, "CAT", "XLI", 388.9);
+    nvda.evidence!.evidence_ref = "ev_11111111111111111111111111";
+    cat.evidence!.evidence_ref = "ev_22222222222222222222222222";
+    cat.sectorStrength5d = 2.2;
+    cat.evidence!.rs_percentile = 98;
+    cat.candidate.rsPercentile = 98;
+    const base = makeDiscovery({
+      allRows: [nvda, cat],
+      rankedVisibleRows: [nvda, cat],
+      visibleRows: [nvda, cat],
+      pageRows: [nvda, cat],
+      selectedRow: nvda,
+      sectors: [
+        { symbol: "XLK", name: "Technology", conid: 1, rs_1w: 3.4, rs_1m: 4, rs_3m: 6, rs_intraday: 0.5, ret_1w: 4, ret_1m: 5, ret_3m: 7, ret_intraday: 0.6, coverage: "available", session_date: "2026-12-12", sector_ref: "sr_11111111111111111111111111" },
+        { symbol: "XLI", name: "Industrials", conid: 2, rs_1w: 2.2, rs_1m: 2, rs_3m: 3, rs_intraday: 0.2, ret_1w: 2.5, ret_1m: 3, ret_3m: 4, ret_intraday: 0.3, coverage: "available", session_date: "2026-12-12", sector_ref: "sr_11111111111111111111111111" },
+      ],
+    });
+
+    render(
+      <Setups
+        discovery={base}
+        open={vi.fn()}
+        challengeAvailability={{ provider: "openai", model: "gpt-5.4-mini", capabilityKey: "openai:gpt-5.4-mini" }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Compare 2" }));
+    expect(screen.getByText(/What could weaken NVDA’s case\?/i)).toBeTruthy();
+    const trigger = screen.getByRole("button", { name: /Challenge comparison/i });
+    fireEvent.click(trigger);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Checking the comparison…")).toBeTruthy();
+
+    // First Escape cancels pending challenge without closing comparison
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByRole("table", { name: "Setup comparison table" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Challenge comparison/i })).toBeTruthy();
+
+    // Run again and resolve reviewed reply
+    fireEvent.click(screen.getByRole("button", { name: /Challenge comparison/i }));
+    await act(async () => {
+      resolveReply({
+        request_id: capturedReqId,
+        status: "reviewed",
+        valid_until: "2099-12-13T16:00:00Z",
+        finding: {
+          objection_code: "peer_rs_stronger",
+          selected_alias: "A",
+          peer_alias: "B",
+          supporting_fact_ids: ["rs_greater:B:A"],
+          counterpoint_fact_id: "sector_excess_greater:A:B",
+          recheck_code: "recheck_next_published_rs_update",
+          limitations: [],
+        },
+      });
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText("Why first?")).toBeNull();
+    expect(screen.getByText("CAT has stronger stock RS")).toBeTruthy();
+    expect(screen.getByText(/Does CAT still lead when RS updates\?/i)).toBeTruthy();
+    expect(screen.getByRole("cell", { name: /98, Peer advantage in Agent challenge/i })).toBeTruthy();
+    expect(screen.getByRole("cell", { name: /\+3\.4 pp, Selected stock counterpoint in Agent challenge/i })).toBeTruthy();
+
+    // Dismiss restores Why first? and full preview summary
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss Agent challenge" }));
+    expect(screen.getByText("Why first?")).toBeTruthy();
+    expect(screen.getByText(/NVDA leads this compared set/i)).toBeTruthy();
+    spy.mockRestore();
+  });
 });

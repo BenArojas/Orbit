@@ -52,7 +52,7 @@ low-risk one-off bug may use manual verification.
 | Stored-data integrity | `backend/tests/test_db_concurrent_writes.py` |
 | Review and migration recovery | `backend/tests/test_review_workflow.py`, `backend/tests/test_db_migrations.py`, and `src/orbit/foundation/review/Review.browser.spec.ts`; fake broker and temporary SQLite only |
 | Sidecar/external failure | `backend/tests/test_execution_assistant_connect.py`, `src/lib/sidecarClient.test.ts`, `scripts/check-sidecar-boundary.py` |
-| Module entry/main flows | tests beside `src/orbit/` (including `src/orbit/foundation/guide/Guide.browser.spec.ts`) and each `src/modules/<module>/` surface |
+| Module entry/main flows | tests beside `src/orbit/` (including `src/orbit/foundation/guide/Guide.browser.spec.ts`, `src/orbit/foundation/ideas/SetupComparison.browser.spec.ts`, `src/orbit/foundation/ideas/domain/setupChallenge.test.ts`, and `src/orbit/foundation/ideas/useSetupChallenge.test.tsx`) and each `src/modules/<module>/` surface |
 | Backend trust boundaries | `backend/tests/test_agent_manifest.py`, `backend/tests/test_mcp_readonly.py`, `backend/tests/test_agent_runtime.py`, `backend/tests/test_agent_comparison.py`, `backend/tests/test_comparison_lifetime.py`, `backend/tests/test_agent_challenge.py`, and `backend/tests/test_agent_challenge_provider.py` |
 
 These are discovery pointers, not commands to read or run every listed file.

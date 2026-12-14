@@ -31,6 +31,7 @@ export type AgentStatus = {
   memory: MemoryStat[] | null; cli_available: false;
   readiness?: ModelReadiness | null;
   model_policy?: ModelPolicy | null;
+  comparison_challenge_available?: boolean;
 };
 export type AgentReply = { status: "answered" | "blocked" | "unavailable"; content: string };
 export type Choice = "keep_plan" | "stop_to_entry" | "exit_now" | "cancel_remainder";

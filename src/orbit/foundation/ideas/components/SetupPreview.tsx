@@ -147,6 +147,13 @@ function EvidenceSummary({
     return <div className="discovery-evidence-box">{sentence}</div>;
   }
   const isChanged = comparison.status === "changed";
+  if (!isChanged && comparison.reviewed) {
+    return (
+      <div className="discovery-evidence-box discovery-evidence-insight">
+        <p className="setup-insight-rule setup-insight-rule-solo">{sentence}</p>
+      </div>
+    );
+  }
   const sub = isChanged
     ? "Refresh the comparison to check the current evaluation."
     : comparison.counterpoint ?? (comparison.status === "limited" ? comparison.limitations[0] ?? null : null);

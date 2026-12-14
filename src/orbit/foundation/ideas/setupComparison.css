@@ -179,10 +179,252 @@
   background: color-mix(in srgb, var(--c30) 13%, var(--card));
 }
 
+.setup-insight-rule-solo {
+  margin: 0;
+  padding-top: 0;
+  border-top: 0;
+  color: var(--ink);
+  font-size: 13px;
+}
+
 .setup-comparison-col-sym {
   display: block;
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
+
+.setup-comparison-table td[data-challenge="objection"] {
+  background: color-mix(in srgb, var(--warn) 18%, var(--card));
+  color: color-mix(in srgb, var(--warn) 73%, var(--ink));
+  font-weight: 700;
+  box-shadow: inset 0 -2px 0 var(--warn);
+}
+
+.setup-comparison-table td[data-challenge="counterpoint"] {
+  background: color-mix(in srgb, var(--up) 16%, var(--card));
+  color: color-mix(in srgb, var(--up) 73%, var(--ink));
+  font-weight: 700;
+  box-shadow: inset 0 -2px 0 var(--up);
+}
+
+.setup-challenge-prompt,
+.setup-challenge-pending {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.setup-challenge-prompt-text,
+.setup-challenge-pending-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--ink2);
+  overflow-wrap: anywhere;
+}
+
+.setup-challenge-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid color-mix(in srgb, var(--c30) 55%, var(--edge));
+  background: color-mix(in srgb, var(--c30) 14%, var(--card));
+  color: color-mix(in srgb, var(--c30) 72%, var(--ink));
+  font-size: 14px;
+  font-weight: 650;
+  padding: 7px 13px;
+  border-radius: 8px;
+  min-height: 36px;
+  cursor: pointer;
+  transition: background 160ms ease, border-color 160ms ease;
+}
+
+.setup-challenge-trigger:hover {
+  background: color-mix(in srgb, var(--c30) 22%, var(--card));
+  border-color: color-mix(in srgb, var(--c30) 72%, var(--ink));
+}
+
+.setup-challenge-cancel {
+  border: 1px solid var(--edge);
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+  padding: 6px 11px;
+  border-radius: 8px;
+  min-height: 34px;
+  cursor: pointer;
+  transition: background 160ms ease, border-color 160ms ease;
+}
+
+.setup-challenge-cancel:hover {
+  background: var(--raise);
+  border-color: color-mix(in srgb, var(--c30) 50%, var(--edge));
+}
+
+.setup-challenge-trigger:focus-visible,
+.setup-challenge-cancel:focus-visible,
+.setup-challenge-dismiss:focus-visible {
+  outline: 2px solid var(--c30);
+  outline-offset: 2px;
+}
+
+.setup-comparison-pane .setup-challenge-card {
+  display: grid;
+  align-content: start;
+  gap: 9px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--raise);
+  border: 1px solid var(--edge);
+  color: var(--ink);
+}
+
+.setup-challenge-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.setup-challenge-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 650;
+  color: color-mix(in srgb, var(--c30) 72%, var(--ink));
+}
+
+.setup-comparison-pane .setup-challenge-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink2);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.setup-comparison-pane .setup-challenge-dismiss:hover {
+  background: color-mix(in srgb, var(--edge) 60%, transparent);
+  color: var(--ink);
+}
+
+.setup-challenge-card .setup-challenge-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.setup-challenge-card .setup-challenge-body {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink2);
+  overflow-wrap: anywhere;
+}
+
+.setup-challenge-lead {
+  color: color-mix(in srgb, var(--warn) 73%, var(--ink));
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.setup-challenge-card .setup-challenge-recheck {
+  margin: 2px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--edge) 75%, transparent);
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.setup-challenge-recheck svg {
+  margin-top: 2px;
+  color: color-mix(in srgb, var(--c30) 72%, var(--ink));
+  flex-shrink: 0;
+}
+
+.setup-challenge-limits {
+  margin: 2px 0 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink2);
+}
+
+.setup-challenge-inline {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--raise);
+  border: 1px solid var(--edge);
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.setup-challenge-inline[data-tone="warn"] {
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--edge));
+}
+
+.setup-challenge-inline-icon {
+  margin-top: 2px;
+  color: var(--ink2);
+  flex-shrink: 0;
+}
+
+.setup-challenge-inline[data-tone="warn"] .setup-challenge-inline-icon {
+  color: var(--warn);
+}
+
+.setup-challenge-inline-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.setup-challenge-inline-copy strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.setup-challenge-inline-copy p {
+  margin: 0;
+  color: var(--ink2);
+  overflow-wrap: anywhere;
+}
+
+.setup-challenge-inline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 
 .setup-comparison-tag {
   display: inline-block;
@@ -285,6 +527,11 @@
     animation: setupComparisonAppear 180ms ease-out;
   }
 
+  .setup-challenge-card,
+  .setup-challenge-inline {
+    animation: setupComparisonAppear 160ms ease-out;
+  }
+
   @keyframes setupComparisonAppear {
     from {
       opacity: 0.25;
@@ -320,5 +567,30 @@
   .setup-comparison-table th,
   .setup-comparison-table td {
     padding: 9px 4px;
+  }
+
+  .setup-challenge-prompt,
+  .setup-challenge-pending {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .setup-challenge-inline {
+    flex-wrap: wrap;
+  }
+
+  .setup-challenge-inline-copy {
+    flex: 1 1 75%;
+  }
+
+  .setup-challenge-inline-actions {
+    margin-left: auto;
+    max-width: 100%;
+  }
+
+  .setup-challenge-trigger,
+  .setup-challenge-cancel {
+    justify-content: center;
+    width: 100%;
   }
 }

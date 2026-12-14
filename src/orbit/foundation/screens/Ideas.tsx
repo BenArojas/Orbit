@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
@@ -12,6 +12,7 @@ import { MarketDetailsPanel } from "../ideas/MarketDetailsPanel";
 import { StockWatchlistControl } from "../ideas/StockWatchlistControl";
 import { StockWorkspaceHeader, type StockView } from "../ideas/StockWorkspaceHeader";
 import { Setups } from "../ideas/Setups";
+import { challengeAvailability } from "../ideas/domain/setupChallenge";
 import { LiveScanner } from "../ideas/LiveScanner";
 import { DiscoveryControls } from "../ideas/components/DiscoveryControls";
 import { useIdeasDiscovery } from "../ideas/useIdeasDiscovery";
@@ -99,6 +100,10 @@ type IdeasWorkspaceProps = {
 function IdeasWorkspace({ guide, state, market, pool, discovery }: IdeasWorkspaceProps) {
   const { tab, setTab, selected, setSelected, open } = state;
   const results = useRef<HTMLDivElement>(null);
+  const challengeCap = useMemo(
+    () => guide.runtime.isError ? null : challengeAvailability(guide.runtime.data),
+    [guide.runtime.data, guide.runtime.isError],
+  );
   const search = <TickerSearch label={selected ? "Change symbol" : "Search ticker"} candidates={pool.data?.items}
     onSelect={(stock) => { guide.closeDraft(); if (selected) setSelected(stock); else open(stock); }} />;
   function scan() {
@@ -115,7 +120,8 @@ function IdeasWorkspace({ guide, state, market, pool, discovery }: IdeasWorkspac
         {pool.error && <Button onClick={() => void pool.refetch()}>Retry candidate pool</Button>}
       </p>}
       {tab === "Setups" && <Setups discovery={discovery} open={open}
-        onAskAboutSetup={guide.askAboutSetup} onInspectSymbol={state.setInspectedSymbol} />}
+        onAskAboutSetup={guide.askAboutSetup} onInspectSymbol={state.setInspectedSymbol}
+        challengeAvailability={challengeCap} />}
       {tab === "Scanner" && <LiveScanner discovery={discovery} open={open} />}
       {tab === "Leaders" && pool.data && <Leaders pool={pool.data} open={open} onOpenWatchlists={() => setTab("Watchlists")} brokerConnected={market.connection === "connected"} />}
       {tab === "Watchlists" && pool.data && <CandidateLists pool={pool.data} open={open} />}
