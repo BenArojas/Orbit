@@ -241,3 +241,30 @@ async def test_strip_reuses_completed_sessions_and_never_substitutes_yesterday_f
     bars.pop(-3)
     missing = await service.get_sector_rotation_strip(force_refresh=True)
     assert all(row["rs_1w"] is None and row["coverage"] == "missing" for row in missing)
+
+
+@pytest.mark.asyncio
+async def test_rotation_strip_router_preserves_499_cancellation_and_resets_scope():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from deps import get_sectors, get_tws_adapter
+    from request_cancellation import ClientDisconnected
+    from routers import sectors as sectors_router
+
+    adapter, _ = _make_adapter([], connection_id="conn-cancel")
+    adapter.connected_account_id = lambda: "DU111222"
+    adapter._discovery_evidence = DiscoveryEvidenceService(adapter)
+
+    async def _raise_disconnect():
+        raise ClientDisconnected("client gone")
+
+    service = SimpleNamespace(get_sector_rotation_strip=_raise_disconnect)
+    app = FastAPI()
+    app.include_router(sectors_router.router)
+    app.dependency_overrides[get_tws_adapter] = lambda: adapter
+    app.dependency_overrides[get_sectors] = lambda: service
+
+    client = TestClient(app)
+    resp = client.get("/sectors/rotation-strip")
+    assert resp.status_code == 499
+    assert not adapter._discovery_evidence.comparisons._sectors

@@ -71,6 +71,7 @@ class Evidence(BaseModel):
     chart: list[CompactBar] = Field(default_factory=list)
     quality: EvidenceQuality = "complete"
     missing: list[str] = Field(default_factory=list)
+    evidence_ref: str | None = None
 
 
 class EvidenceBatch(BaseModel):

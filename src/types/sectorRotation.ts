@@ -15,4 +15,5 @@ export interface SectorRotationRow {
   session_date?: string | null;
   coverage?: "available" | "missing";
   source_as_of?: string | null;
+  sector_ref?: string | null;
 }

@@ -142,6 +142,21 @@ class MarketAssessmentService:
         eligible = [session_date for session_date in session_dates if session_date <= expected]
         return expected, eligible, is_open, next_close
 
+    def peek_current_assessment(self) -> MarketAssessmentResponse | None:
+        """Read-only cache check using expected-session and expiry rules; no fetches, writes, or tasks."""
+        now = self._now().astimezone(EASTERN)
+        try:
+            expected, _sessions, market_open, next_reconcile = self._session_context()
+        except Exception:
+            return None
+        hit = self._cache.get(expected.isoformat())
+        if not hit or hit[0] <= now.timestamp():
+            return None
+        return hit[1].model_copy(update={
+            "next_reconcile_at": _iso_utc(next_reconcile),
+            "market_open": market_open,
+        })
+
     async def get_assessment(self) -> MarketAssessmentResponse:
         now = self._now().astimezone(EASTERN)
         try:

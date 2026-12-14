@@ -121,6 +121,7 @@ export interface Evidence {
   chart: CompactBar[];
   quality: EvidenceQuality;
   missing: string[];
+  evidence_ref?: string | null;
 }
 
 export interface EvidenceBatch {

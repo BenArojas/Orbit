@@ -21,8 +21,9 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from deps import get_sectors
+from deps import get_sectors, get_tws_adapter
 from request_cancellation import ClientDisconnected, run_cancelling_on_disconnect
+from services.comparison_registry import extract_scope_guard
 from services.sectors import SectorService
 
 log = logging.getLogger("parallax.routers.sectors")
@@ -100,6 +101,16 @@ async def get_sector_rotation(
 async def get_sector_rotation_strip(
     request: Request,
     service: SectorService = Depends(get_sectors),
+    adapter=Depends(get_tws_adapter),
 ):
     """11-sector rotation strip: 1W, 1M, 3M, and Intraday RS vs SPY."""
-    return await _guarded(request, service.get_sector_rotation_strip(), "sectors/rotation-strip")
+    comparisons = getattr(getattr(adapter, "_discovery_evidence", None), "comparisons", None)
+    ticket = comparisons.begin(extract_scope_guard(adapter)) if comparisons is not None else None
+    rows = await _guarded(request, service.get_sector_rotation_strip(), "sectors/rotation-strip")
+    if comparisons is not None and ticket is not None:
+        try:
+            if comparisons.accepts(ticket, extract_scope_guard(adapter)):
+                return comparisons.record_sectors(ticket, rows)
+        except Exception:
+            comparisons.reject(ticket)
+    return rows

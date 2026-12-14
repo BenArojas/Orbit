@@ -132,8 +132,15 @@ their blocked actions do not imply live trading is available.
 ### Tests
 
 ```bash
-cd backend && uv run pytest -v
+cd backend
+uv run pytest -v
+# Offline comparison evidence checks
+.venv/bin/pytest tests/test_agent_comparison.py tests/test_comparison_lifetime.py tests/test_discovery.py tests/test_discovery_acceptance.py -q
 ```
+
+Discovery responses (`Evidence` and `SectorRotationRow`) include optional nullable
+`evidence_ref` and `sector_ref` tokens backed by a bounded, in-memory sidecar
+comparison registry with local-only resolution and revalidation.
 
 ---
 

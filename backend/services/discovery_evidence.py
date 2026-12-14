@@ -24,8 +24,16 @@ from models.discovery import (
     PriceObservation,
     RowError,
 )
+from models.agent_comparison import SourceMembership
 from models.market_scanner import ScannerHygieneFilters
 from models.plan_engine import PlaybookSettings
+from services.comparison_registry import (
+    ComparisonRegistry,
+    RowBatchProvenance,
+    RowProvenance,
+    extract_scope_guard,
+    normalize_filter_scope,
+)
 from services.discovery_budget import DiscoveryBudgetExhausted, DiscoveryGenerationInvalidated
 from services.ideas_chart import history_or_empty
 from services.session_clock_cache import cached_session_bounds
@@ -127,10 +135,12 @@ class DiscoveryEvidenceService:
         self._mono = mono
         self._cache: OrderedDict[tuple[Any, ...], Evidence] = OrderedDict()
         self._histories: OrderedDict[tuple, tuple] = OrderedDict()
+        self.comparisons = ComparisonRegistry(now_utc=self._now_utc, mono=self._mono)
 
     def reset(self) -> None:
         self._cache.clear()
         self._histories.clear()
+        self.comparisons.reset()
         pool = getattr(self._a, "_quote_pool", None)
         if pool is not None and hasattr(pool, "release_discovery"):
             pool.release_discovery(_DISCOVERY_QUOTE_OWNER)
@@ -141,27 +151,31 @@ class DiscoveryEvidenceService:
         cid = getattr(self._a, "_connection_id", None)
         return str(cid) if cid else None
 
+    def _broker_members(self, connection_id: str, snapshot_id: str) -> tuple[ScannerHygieneFilters, dict[int, str]]:
+        snap = self._a._market_scanner.get_snapshot(connection_id, snapshot_id)
+        if snap is None:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "snapshot_refresh_required", "message": "Scanner snapshot expired; refresh board."},
+            )
+        return snap.filters, {row.conid: row.symbol for row in snap.rows[:snap.filters.limit]}
+
     async def _resolve_allowed_universe(
         self,
         connection_id: str,
         snapshot_id: str | None,
         db: Any,
         rs: Any,
-    ) -> tuple[dict[int, str], ScannerHygieneFilters, str | None, dict[int, float]]:
+    ) -> tuple[dict[int, str], ScannerHygieneFilters, str | None, dict[int, float], dict[int, SourceMembership]]:
         allowed: dict[int, str] = {}
         ratings: dict[int, float] = {}
+        broker_ids: set[int] = set()
+        leader_ids: set[int] = set()
         filters = ScannerHygieneFilters()
 
         if snapshot_id:
-            snap = self._a._market_scanner.get_snapshot(connection_id, snapshot_id)
-            if snap is None:
-                raise HTTPException(
-                    status_code=409,
-                    detail={"code": "snapshot_refresh_required", "message": "Scanner snapshot expired; refresh board."},
-                )
-            filters = snap.filters
-            for row in snap.rows[:snap.filters.limit]:
-                allowed[row.conid] = row.symbol
+            filters, allowed = self._broker_members(connection_id, snapshot_id)
+            broker_ids.update(allowed)
 
         rs_snap = rs.get_snapshot() if rs is not None else None
         leader_rev = getattr(rs_snap, "source_revision", None) if rs_snap and rs_snap.status == "available" else None
@@ -169,17 +183,32 @@ class DiscoveryEvidenceService:
             for item in rs_snap.items:
                 if item.conid:
                     allowed.setdefault(item.conid, item.symbol)
+                    leader_ids.add(item.conid)
                     if item.published_percentile is not None:
                         ratings[item.conid] = float(item.published_percentile)
 
+        watchlist_ids = await self._watchlist_members(db, allowed)
+        memberships = {
+            cid: SourceMembership(
+                broker=cid in broker_ids,
+                leaders=cid in leader_ids,
+                watchlists=cid in watchlist_ids,
+            )
+            for cid in allowed
+        }
+        return allowed, filters, leader_rev, ratings, memberships
+
+    @staticmethod
+    async def _watchlist_members(db, allowed: dict[int, str]) -> set[int]:
+        memberships = set()
         if db is not None:
             for wl in await db.local_watchlists():
                 for row in await db.local_watchlist_rows(wl["id"]):
                     cid = int(row["conid"])
                     if cid > 0:
                         allowed.setdefault(cid, str(row.get("symbol") or cid))
-
-        return allowed, filters, leader_rev, ratings
+                        memberships.add(cid)
+        return memberships
 
     def _put_cache(self, key: tuple[Any, ...], ev: Evidence) -> None:
         self._cache[key] = ev
@@ -232,25 +261,50 @@ class DiscoveryEvidenceService:
             self._histories.popitem(last=False)
         return bars, coverage
 
-    async def _quote(self, conid, meta, connection_id):
+    async def _quote_with_observed(self, conid, meta, connection_id) -> tuple[Any | None, datetime | None]:
         pool = getattr(self._a, "_quote_pool", None)
         if not pool:
-            return None
+            return None, None
         quote = pool.get_warm(conid, max_age_sec=_QUOTE_FRESH_SEC)
         if not quote and hasattr(pool, "try_discovery_quote"):
             quote = pool.try_discovery_quote(conid, meta, _DISCOVERY_QUOTE_OWNER)
             if not quote and hasattr(pool, "await_discovery_tick"):
                 quote = await pool.await_discovery_tick(conid)
         self._check_connection(connection_id)
+        now = self._now_utc()
         if hasattr(pool, "get_warm_with_meta"):
             quote, observed, stale = pool.get_warm_with_meta(conid, max_age_sec=_QUOTE_FRESH_SEC)
-            return quote if not stale and _displayable(quote, observed, self._now_utc()) else None
-        return quote if _displayable(quote, getattr(quote, "received_at", None), self._now_utc()) else None
+            return (quote, observed) if not stale and _displayable(quote, observed, now) else (None, None)
+        observed = getattr(quote, "received_at", None)
+        return (quote, observed) if _displayable(quote, observed, now) else (None, None)
+
+    def _orb_spread_deadlines(
+        self, quote: Any | None, observed: datetime | None, now: datetime
+    ) -> tuple[datetime | None, float | None]:
+        if (
+            quote is None
+            or observed is None
+            or observed.tzinfo is None
+            or not getattr(quote, "entry_data_eligible", False)
+            or getattr(quote, "ask", None) is None
+            or getattr(quote, "bid", None) is None
+        ):
+            return None, None
+        book = getattr(quote, "received_at", None)
+        if not isinstance(book, datetime) or book.tzinfo is None or book > now:
+            return None, None
+        observed = min(observed, book)
+        age = (now - observed).total_seconds()
+        if age < 0 or age >= _QUOTE_FRESH_SEC:
+            return None, None
+        valid_utc = observed.astimezone(timezone.utc) + timedelta(seconds=_QUOTE_FRESH_SEC)
+        remaining = max(0.0, (valid_utc - now).total_seconds())
+        return valid_utc, self._mono() + remaining
 
     async def _evaluate_one(
         self, conid, fallback_symbol, *, connection_id, filters, settings, rules_rev,
         leader_rev, rating, posture_val, data, now, session_date,
-    ) -> Evidence:
+    ) -> tuple[Evidence, datetime | None, float | None]:
         self._check_connection(connection_id)
         period, slot = _history_period(now)
         meta = await data.contract_info(conid) or {}
@@ -259,7 +313,7 @@ class DiscoveryEvidenceService:
         if (not symbol or symbol != fallback_symbol.upper() or meta.get("conid", conid) != conid
                 or meta.get("secType", "STK") != "STK"):
             raise ValueError("Unverified discovery contract")
-        quote = await self._quote(conid, meta, connection_id)
+        quote, observed = await self._quote_with_observed(conid, meta, connection_id)
         spread = (quote.ask - quote.bid if quote and quote.entry_data_eligible
                   and quote.ask is not None and quote.bid is not None else None)
         key = (connection_id, conid, period, slot, rules_rev, posture_val, leader_rev, rating,
@@ -267,21 +321,24 @@ class DiscoveryEvidenceService:
         cached = self._cache.get(key)
         if cached and cached.valid_until and datetime.fromisoformat(cached.valid_until) > self._now_utc():
             self._cache.move_to_end(key)
-            return self._refresh_quote_overlay(cached, filters, quote)
+            orb_utc, orb_mono = self._orb_spread_deadlines(quote, observed, self._now_utc())
+            return self._refresh_quote_overlay(cached, filters, quote), orb_utc, orb_mono
         daily, ath = await self._bars(data, conid, "1d", now, connection_id, period)
         weekly, _ = await self._bars(data, conid, "1w", now, connection_id, period)
         intraday = []
         if slot is not None and posture_val in settings.model_dump()["orb"]["postures"]:
             intraday, _ = await self._bars(data, conid, "5min", now, connection_id, (period, slot))
-        quote = await self._quote(conid, meta, connection_id)
+        quote, observed = await self._quote_with_observed(conid, meta, connection_id)
         spread = (quote.ask - quote.bid if quote and quote.entry_data_eligible
                   and quote.ask is not None and quote.bid is not None else None)
         analysis = assemble_analysis(conid, daily, weekly, intraday, ath_status=ath, posture=posture_val,
                                      rating=rating, params=settings.model_dump(), spread=spread, catalyst=None)
+        ev_now = self._now_utc()
         ev = self._build_evidence(conid=conid, symbol=symbol, meta=meta, rating=rating, analysis=analysis,
-                                 daily=daily, intraday=intraday, quote=quote, filters=filters, now=self._now_utc())
+                                 daily=daily, intraday=intraday, quote=quote, filters=filters, now=ev_now)
         self._put_cache((*key[:-1], spread), ev)
-        return ev
+        orb_utc, orb_mono = self._orb_spread_deadlines(quote, observed, ev_now)
+        return ev, orb_utc, orb_mono
 
     def _build_evidence(
         self,
@@ -385,7 +442,8 @@ class DiscoveryEvidenceService:
                 status_code=409,
                 detail={"code": "connection_changed", "message": "Broker connection changed; refresh board."},
             )
-        allowed, filters, leader_rev, ratings = await self._resolve_allowed_universe(
+        ticket = self.comparisons.begin(extract_scope_guard(self._a))
+        allowed, filters, leader_rev, ratings, memberships = await self._resolve_allowed_universe(
             request.connection_id, request.snapshot_id, db, rs
         )
         now = self._now_utc()
@@ -395,29 +453,41 @@ class DiscoveryEvidenceService:
         rules_rev = _rules_revision(settings)
         posture_obj = await assessment.get_assessment() if assessment is not None else None
         posture_val = getattr(posture_obj, "posture", None)
+        assessment_session = getattr(posture_obj, "evidence_session", None)
+        filter_scope = normalize_filter_scope(filters) if request.snapshot_id else None
 
+        items, errors, row_provenance = await self._evaluate_rows(
+            request, allowed, ratings, memberships, filter_scope, filters=filters, settings=settings,
+            rules_rev=rules_rev, leader_rev=leader_rev, posture_val=posture_val, data=data, now=now, session_date=session_date,
+        )
+        if self._active_connection_id() != request.connection_id:
+            raise HTTPException(status_code=409, detail={"code": "connection_changed"})
+        batch = EvidenceBatch(
+            connection_id=request.connection_id, snapshot_id=request.snapshot_id, checked_at=self._now_utc().isoformat(),
+            session_date=session_date, posture=posture_val, rules_revision=rules_rev, leader_revision=leader_rev,
+            items=items, errors=errors,
+        )
+        return self._publish_rows(ticket, batch, assessment_session, row_provenance)
+
+    async def _evaluate_rows(self, request, allowed, ratings, memberships, filter_scope, **inputs):
         items: list[Evidence] = []
         errors: list[RowError] = []
+        row_provenance: dict[int, RowProvenance] = {}
         for conid in request.conids:
             if conid not in allowed:
                 errors.append(RowError(conid=conid, code="not_in_universe"))
                 continue
             try:
-                ev = await self._evaluate_one(
-                    conid,
-                    allowed[conid],
-                    connection_id=request.connection_id,
-                    filters=filters,
-                    settings=settings,
-                    rules_rev=rules_rev,
-                    leader_rev=leader_rev,
-                    rating=ratings.get(conid),
-                    posture_val=posture_val,
-                    data=data,
-                    now=now,
-                    session_date=session_date,
+                ev, orb_utc, orb_mono = await self._evaluate_one(
+                    conid, allowed[conid], connection_id=request.connection_id, rating=ratings.get(conid), **inputs,
                 )
                 items.append(ev)
+                row_provenance[conid] = RowProvenance(
+                    sources=memberships[conid],
+                    filter_scope=filter_scope if memberships[conid].broker else None,
+                    orb_spread_valid_until_utc=orb_utc,
+                    orb_spread_valid_until_mono=orb_mono,
+                )
             except DiscoveryBudgetExhausted as exc:
                 errors.append(RowError(conid=conid, code=exc.code, retry_after_ms=exc.retry_after_ms))
             except DiscoveryGenerationInvalidated:
@@ -427,20 +497,19 @@ class DiscoveryEvidenceService:
                 ) from None
             except Exception:
                 errors.append(RowError(conid=conid, code="evaluation_unavailable"))
+        return items, errors, row_provenance
 
-        if self._active_connection_id() != request.connection_id:
-            raise HTTPException(status_code=409, detail={"code": "connection_changed"})
-        return EvidenceBatch(
-            connection_id=request.connection_id,
-            snapshot_id=request.snapshot_id,
-            checked_at=self._now_utc().isoformat(),
-            session_date=session_date,
-            posture=posture_val,
-            rules_revision=rules_rev,
-            leader_revision=leader_rev,
-            items=items,
-            errors=errors,
-        )
+    def _publish_rows(self, ticket, batch: EvidenceBatch, assessment_session, row_provenance) -> EvidenceBatch:
+        try:
+            if self.comparisons.accepts(ticket, extract_scope_guard(self._a)):
+                return self.comparisons.record_rows(
+                    ticket,
+                    batch,
+                    RowBatchProvenance(assessment_session=assessment_session, rows_by_conid=row_provenance),
+                )
+        except Exception:
+            self.comparisons.reject(ticket)
+        return batch
 
     def prices(self, conids: list[int], connection_id: str | None) -> PriceBatch:
         now = self._now_utc()

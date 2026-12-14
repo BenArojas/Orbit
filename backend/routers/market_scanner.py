@@ -12,6 +12,7 @@ from models.market_scanner import (
     ScannerRunRequest,
     ScannerRunResponse,
 )
+from services.comparison_registry import extract_scope_guard
 from services.tws_market_scanner import list_scanner_presets
 
 router = APIRouter(prefix="/scanner", tags=["scanner"])
@@ -27,7 +28,16 @@ async def scanner_board(
     request: BoardRequest,
     adapter=Depends(get_tws_adapter),
 ) -> BoardSnapshot:
-    return await adapter._market_scanner.board(request)
+    comparisons = getattr(getattr(adapter, "_discovery_evidence", None), "comparisons", None)
+    ticket = comparisons.begin(extract_scope_guard(adapter)) if comparisons is not None else None
+    board = await adapter._market_scanner.board(request)
+    if comparisons is not None and ticket is not None:
+        try:
+            if comparisons.accepts(ticket, extract_scope_guard(adapter)):
+                comparisons.record_board(ticket, board, request.filters)
+        except Exception:
+            comparisons.reject(ticket)
+    return board
 
 
 @router.post("/evidence", response_model=EvidenceBatch)
