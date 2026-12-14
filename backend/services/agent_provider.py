@@ -1,5 +1,7 @@
 """Fixed-destination provider. The model never runs locally or receives credentials."""
 import asyncio
+import json
+import time
 from dataclasses import dataclass
 from typing import Literal
 
@@ -75,6 +77,30 @@ class Provider:
         except (TimeoutError, httpx.HTTPError, ValueError, AttributeError, TypeError, LookupError):
             raise ProviderUnavailable from None
 
+    async def structured_review(
+        self, packet, *, route, key: str, client: httpx.AsyncClient, deadline: float,
+        mono=time.monotonic,
+    ):
+        """Send one bounded structured comparison review to an approved fixed destination."""
+        expected_url = self.endpoints.get(route.provider)
+        if not expected_url or expected_url != route.url:
+            raise StructuredReviewInvalidResponse("unapproved destination")
+        body_bytes = _structured_review_body(packet, route)
+        remaining = deadline - mono()
+        if remaining <= 0:
+            raise StructuredReviewTimeout
+        headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+        buf = await _stream_review_bytes(client, route.url, body_bytes, headers, remaining)
+        payload = _strict_json_loads(bytes(buf))
+        if not isinstance(payload, dict):
+            raise StructuredReviewInvalidResponse("response must be JSON object")
+        raw_text = (
+            _extract_openai_review_text(payload, route)
+            if route.provider == "openai"
+            else _extract_chat_review_text(payload, route)
+        )
+        return _parse_model_choice(raw_text, packet)
+
 
 def _responses_body(task, context, connection):
     return {"model": connection.model_id, "store": False, "max_output_tokens": 600,
@@ -127,3 +153,189 @@ def _responses_result(payload):
     if not texts and not calls:
         raise ProviderUnavailable
     return ProviderResult("\n".join(texts)[:5000], tuple(calls))
+
+
+MAX_REVIEW_REQUEST_BYTES = 8192
+MAX_REVIEW_RESPONSE_BYTES = 65536
+MAX_REVIEW_OUTPUT_TOKENS = 128
+
+STRUCTURED_REVIEW_INSTRUCTION = (
+    "You are reviewing a verified categorical setup comparison. "
+    "Select the single most consequential supported objection ID from the offered options against favoring A, "
+    "or select 'abstain' when no useful distinction exists. "
+    "Use ONLY the supplied categorical facts and option IDs. Return strict JSON with only the 'choice' property."
+)
+
+
+class StructuredReviewTimeout(ProviderUnavailable):
+    pass
+
+
+class StructuredReviewProviderError(ProviderUnavailable):
+    pass
+
+
+class StructuredReviewInvalidResponse(ProviderUnavailable):
+    pass
+
+
+def _no_dup_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    out: dict[str, object] = {}
+    for key, val in pairs:
+        if key in out:
+            raise StructuredReviewInvalidResponse("duplicate JSON key")
+        out[key] = val
+    return out
+
+
+def _reject_nonfinite(_token: str) -> None:
+    raise StructuredReviewInvalidResponse("non-finite JSON constant")
+
+
+def _strict_json_loads(raw: str | bytes) -> object:
+    try:
+        return json.loads(raw, object_pairs_hook=_no_dup_pairs, parse_constant=_reject_nonfinite)
+    except StructuredReviewInvalidResponse:
+        raise
+    except (ValueError, TypeError, RecursionError):
+        raise StructuredReviewInvalidResponse("malformed JSON") from None
+
+
+def _review_json_schema(packet) -> dict:
+    allowed = [opt.id for opt in packet.options] + ["abstain"]
+    return {
+        "type": "object",
+        "properties": {"choice": {"type": "string", "enum": allowed}},
+        "required": ["choice"],
+        "additionalProperties": False,
+    }
+
+
+async def _stream_review_bytes(
+    client: httpx.AsyncClient, url: str, body_bytes: bytes, headers: dict, remaining: float,
+) -> bytes:
+    try:
+        async with asyncio.timeout(remaining):
+            async with client.stream("POST", url, content=body_bytes, headers=headers) as resp:
+                if resp.status_code != 200:
+                    raise StructuredReviewProviderError(f"HTTP {resp.status_code}")
+                buf = bytearray()
+                async for chunk in resp.aiter_bytes():
+                    if len(buf) + len(chunk) > MAX_REVIEW_RESPONSE_BYTES:
+                        raise StructuredReviewInvalidResponse("response exceeds 64 KiB")
+                    buf.extend(chunk)
+                return bytes(buf)
+    except (TimeoutError, httpx.TimeoutException):
+        raise StructuredReviewTimeout from None
+    except (StructuredReviewInvalidResponse, StructuredReviewProviderError):
+        raise
+    except httpx.HTTPError:
+        raise StructuredReviewProviderError from None
+
+
+def _gateway_review_dict(packet_json: str, schema: dict, route) -> dict:
+    body: dict = {
+        "model": route.model, "max_tokens": MAX_REVIEW_OUTPUT_TOKENS, "stream": False,
+        "messages": [
+            {"role": "system", "content": STRUCTURED_REVIEW_INSTRUCTION},
+            {"role": "user", "content": packet_json},
+        ],
+        "response_format": {"type": "json_schema", "json_schema": {
+            "name": "comparison_challenge_v1", "strict": True, "schema": schema,
+        }},
+    }
+    if route.provider == "openrouter":
+        body["provider"] = {
+            "only": [route.upstream], "allow_fallbacks": False,
+            "require_parameters": True, "data_collection": "deny",
+            **({"zdr": True} if route.zero_data_retention else {}),
+        }
+    elif route.provider == "vercel":
+        body["providerOptions"] = {"gateway": {
+            "only": [route.upstream], "zeroDataRetention": bool(route.zero_data_retention),
+        }}
+    return body
+
+
+def _structured_review_body(packet, route) -> bytes:
+    schema = _review_json_schema(packet)
+    packet_json = packet.model_dump_json(exclude_none=True)
+    if route.provider == "openai":
+        body = {
+            "model": route.model, "store": False, "max_output_tokens": MAX_REVIEW_OUTPUT_TOKENS,
+            "instructions": STRUCTURED_REVIEW_INSTRUCTION, "input": packet_json,
+            "text": {"format": {"type": "json_schema", "name": "comparison_challenge_v1", "strict": True, "schema": schema}},
+        }
+    else:
+        body = _gateway_review_dict(packet_json, schema, route)
+    encoded = json.dumps(body, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    if len(encoded) > MAX_REVIEW_REQUEST_BYTES:
+        raise StructuredReviewInvalidResponse("outbound review payload exceeds 8 KiB")
+    return encoded
+
+
+def _check_response_metadata(payload: dict, route) -> None:
+    if payload.get("model") != route.model or payload.get("error") is not None:
+        raise StructuredReviewInvalidResponse("unverified model response")
+    upstreams = [payload["provider"]] if "provider" in payload else []
+    gateway = payload.get("gateway")
+    if isinstance(gateway, dict) and "provider" in gateway:
+        upstreams.append(gateway["provider"])
+    if route.provider != "openai" and not upstreams:
+        raise StructuredReviewInvalidResponse("missing upstream metadata")
+    if any(not isinstance(p, str) or p.lower() != route.upstream.lower() for p in upstreams):
+        raise StructuredReviewInvalidResponse("mismatched upstream metadata")
+
+
+def _extract_openai_review_text(payload: dict, route) -> str:
+    if payload.get("status") != "completed":
+        raise StructuredReviewInvalidResponse("incomplete OpenAI response")
+    _check_response_metadata(payload, route)
+    output = payload.get("output")
+    if not isinstance(output, list) or len(output) != 1:
+        raise StructuredReviewInvalidResponse("expected single output item")
+    item = output[0]
+    if not isinstance(item, dict) or item.get("type") != "message" or item.get("role") != "assistant":
+        raise StructuredReviewInvalidResponse("expected assistant message output")
+    if item.get("status", "completed") != "completed" or any(
+        item.get(field) for field in ("tool_calls", "function_call", "refusal")
+    ):
+        raise StructuredReviewInvalidResponse("unexpected or incomplete assistant output")
+    content = item.get("content")
+    if not isinstance(content, list) or len(content) != 1:
+        raise StructuredReviewInvalidResponse("expected single content part")
+    part = content[0]
+    if not isinstance(part, dict) or part.get("type") != "output_text" or not isinstance(part.get("text"), str):
+        raise StructuredReviewInvalidResponse("expected output_text content")
+    return part["text"]
+
+
+def _extract_chat_review_text(payload: dict, route) -> str:
+    _check_response_metadata(payload, route)
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or len(choices) != 1:
+        raise StructuredReviewInvalidResponse("expected single choice")
+    first = choices[0]
+    if not isinstance(first, dict) or first.get("finish_reason") != "stop":
+        raise StructuredReviewInvalidResponse("non-stop finish_reason")
+    msg = first.get("message")
+    if not isinstance(msg, dict) or msg.get("role") != "assistant":
+        raise StructuredReviewInvalidResponse("expected assistant message")
+    if msg.get("tool_calls") or msg.get("function_call") or msg.get("refusal"):
+        raise StructuredReviewInvalidResponse("unexpected tool call or refusal")
+    text = msg.get("content")
+    if not isinstance(text, str) or not text.strip():
+        raise StructuredReviewInvalidResponse("missing string content")
+    return text
+
+
+def _parse_model_choice(raw_text: str, packet):
+    from models.agent_challenge import ModelChoice
+    parsed = _strict_json_loads(raw_text)
+    if not isinstance(parsed, dict) or set(parsed.keys()) != {"choice"}:
+        raise StructuredReviewInvalidResponse("unexpected choice object keys")
+    allowed = {opt.id for opt in packet.options} | {"abstain"}
+    val = parsed.get("choice")
+    if not isinstance(val, str) or val not in allowed:
+        raise StructuredReviewInvalidResponse("choice not in offered menu")
+    return ModelChoice(choice=val)  # type: ignore[arg-type]

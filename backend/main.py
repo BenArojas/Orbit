@@ -32,6 +32,7 @@ from services.agent_keychain import KeyStore
 from services.agent_checkins import CheckIns
 from services.agent_mcp_reads import MarketReads
 from services.agent_mcp_transport import start_mcp, stop_mcp
+from services.agent_challenge import ComparisonChallengeService
 from services.agent_provider import Provider
 from services.agent_thesis_plans import Proposals
 from services.tws_broker_adapter import TwsBrokerAdapter
@@ -131,6 +132,7 @@ async def lifespan(app: FastAPI):
 
     app.state.agent_keys = {provider: KeyStore(provider) for provider in DEFAULT_MODELS}
     app.state.agent_provider = Provider()
+    app.state.agent_comparison_challenge = ComparisonChallengeService(provider=app.state.agent_provider)
     app.state.agent_market = MarketReads(data, tws_adapter)
     app.state.agent_proposals = Proposals()
     app.state.agent_checkins = CheckIns()
@@ -143,6 +145,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        await app.state.agent_comparison_challenge.aclose()
         if app.state.agent_mcp:
             await stop_mcp(app.state.agent_mcp)
 

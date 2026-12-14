@@ -10,6 +10,7 @@ device. The optional agent is not required to use Ideas, Plans, Live, or alerts.
 | Holdings and P&L | Off by default and reset when you change the provider or model. If enabled in Settings, Orbit can send symbols, quantities, and P&L without account numbers, balances, or credentials. Turning it off affects new requests; it cannot retract data already sent. It does not redact financial details you type or attach yourself. |
 | Memory | Level 0 sends no trade history. Level 1 (default) sends computed closed-trade counts, win rates, and average R by playbook. Review shows the payload. Orbit does not send individual fills or notes as memory. |
 | MCP | Separate authenticated loopback listener for market quotes. It never exposes holdings, broker sessions, order actions, settings, or credentials. |
+| Comparison challenges (disabled) | Live comparison model requests remain disabled in production (`POST /agent/comparison/challenge` returns `unavailable/disabled` before reading Keychain or evidence). Simulated tests send only categorical aliases (`A`/`B`/`C`), verified fact relations, coverage codes, and option IDs (`O1`–`O4`) with zero symbols, prices, dates, source flags, account IDs, or private notes. |
 
 The selected API or gateway may charge separately from any subscription.
 Orbit checks active model retirement and readiness locally in `GET /agent/status`

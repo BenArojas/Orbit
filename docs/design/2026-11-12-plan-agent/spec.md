@@ -791,6 +791,13 @@ Embedded local evidence summary and expandable side-by-side comparison inside **
 - Each broker result is bound to its preset and filter settings. A watchlist can independently qualify a stock only while the stock is still on that list. The opening-range spread expires five seconds after the bid and ask were observed, even if a newer trade arrives.
 - **Repeatable offline checks:** `cd backend && .venv/bin/pytest tests/test_agent_comparison.py tests/test_comparison_lifetime.py tests/test_discovery.py tests/test_discovery_acceptance.py -q`.
 
+### Setup comparison challenge backend (Phase 2B, live calls disabled)
+
+- **Closed production default:** `POST /agent/comparison/challenge` is authenticated via `SidecarSecurityMiddleware`, sets `Cache-Control: no-store`, caps requests at 8 KiB with sanitized 422 errors, and uses `PRODUCTION_POLICY` (zero approved routes), returning HTTP 200 `{status: "unavailable", code: "disabled"}` before evidence resolution, Keychain reads, or HTTP traffic. Live comparison model traffic remains disabled.
+- **Categorical review & strict verification:** `domain/agent_challenge.py` (`build_options`, `build_packet`, `validate_choice`) derives up to four peer-over-A objections (`O1`–`O4`) with same-peer counterpoints and recheck codes, strips `source`, symbols, metrics, dates, and refs from `ReviewPacket`, and rejects any choice whose meaning changed after 2A `revalidate(...)`.
+- **Simulated provider adapters & concurrency:** `Provider.structured_review` exercises OpenAI Responses (`store: false`, `text.format`), OpenRouter (`provider.only`, `allow_fallbacks: false`, `require_parameters: true`, `data_collection: deny`, `zdr: true`), and Vercel AI Gateway (`providerOptions.gateway.only`, `zeroDataRetention: true`) through `httpx.MockTransport` with strict JSON parsing, 64 KiB response cap, zero retries, and a 6 s monotonic deadline. `ComparisonChallengeService` enforces one foreground job, exact duplicate coalescing, latest-only replacement, and invalidation on settings/key mutations. Both gateway simulations require an explicit model and a matching upstream in every reply. The six-second budget includes the initial local checks.
+- **Repeatable offline checks:** `cd backend && .venv/bin/pytest tests/test_agent_challenge.py tests/test_agent_challenge_provider.py tests/test_sidecar_boundary.py -q`.
+
 ## 8. Known risks and non-goals
 
 - `@ui-sdk/react` is beta; wrap it behind small adapters and pin the tested version.

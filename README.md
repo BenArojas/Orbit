@@ -134,8 +134,8 @@ their blocked actions do not imply live trading is available.
 ```bash
 cd backend
 uv run pytest -v
-# Offline comparison evidence checks
-.venv/bin/pytest tests/test_agent_comparison.py tests/test_comparison_lifetime.py tests/test_discovery.py tests/test_discovery_acceptance.py -q
+# Offline comparison checks with live calls disabled
+.venv/bin/pytest tests/test_agent_comparison.py tests/test_comparison_lifetime.py tests/test_agent_challenge.py tests/test_agent_challenge_provider.py tests/test_discovery.py tests/test_discovery_acceptance.py -q
 ```
 
 Discovery responses (`Evidence` and `SectorRotationRow`) include optional nullable

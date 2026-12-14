@@ -55,6 +55,7 @@ DELETE /agent/key
 POST /agent/turn
 POST /agent/critique
 POST /agent/debrief
+POST /agent/comparison/challenge
 POST /agent/thesis/inspect
 POST /agent/thesis/propose
 POST /agent/thesis/accept

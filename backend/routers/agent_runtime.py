@@ -6,11 +6,18 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastmcp.exceptions import FastMCPError
 from pydantic import ValidationError
 
-from deps import get_db
+from deps import get_db, get_market_assessment, get_rs_leaders, get_tws_adapter
+from models.agent_challenge import (
+    MAX_CHALLENGE_BODY_BYTES,
+    ChallengeReply,
+    ChallengeRequest,
+)
 from models.agent_runtime import (
     AgentModelCatalog, AgentReply, AgentSettings, AgentStatus, AgentTurn, CheckInPage,
     CritiqueRequest, CritiqueResponse, DebriefRequest, DebriefResponse, KeyInput, ProviderId,
 )
+from request_cancellation import ClientDisconnected, run_cancelling_on_disconnect
+from services.agent_challenge import ComparisonChallengeService
 from services.agent_checkins import list_checkins
 from services.agent_coaching import run_devils_advocate, run_eod_debrief
 from services.agent_keychain import KeychainUnavailable
@@ -41,6 +48,15 @@ def _checks(request: Request) -> CatalogChecks:
     return state.agent_catalog_checks
 
 
+def _challenge_service(request: Request) -> ComparisonChallengeService:
+    state = request.app.state
+    if not hasattr(state, "agent_comparison_challenge"):
+        state.agent_comparison_challenge = ComparisonChallengeService(
+            provider=getattr(state, "agent_provider", None),
+        )
+    return state.agent_comparison_challenge
+
+
 @router.get("/status")
 async def status(request: Request, db=Depends(get_db)) -> AgentStatus:
     settings = await load_settings(db)
@@ -61,7 +77,8 @@ async def settings(value: AgentSettings, request: Request, db=Depends(get_db)) -
     readiness = model_readiness(connection, _checks(request).for_selection(connection))
     if readiness.state == "unavailable" and connection != (await load_settings(db)).connection:
         raise HTTPException(422, detail={"message": "This model is unavailable. Choose a different model."})
-    return await save_settings(db, value)
+    with _challenge_service(request).route_change():
+        return await save_settings(db, value)
 
 
 @router.get("/models")
@@ -94,8 +111,9 @@ async def key_save(request: Request, provider: ProviderId = "openai"):
     except (ValidationError, ValueError):
         raise HTTPException(422, detail={"message": "Enter a valid API key."}) from None
     try:
-        await request.app.state.agent_keys[provider].save(value)
-        _checks(request).invalidate(provider)
+        with _challenge_service(request).route_change():
+            await request.app.state.agent_keys[provider].save(value)
+            _checks(request).invalidate(provider)
     except KeychainUnavailable:
         raise HTTPException(503, detail={"message": "macOS Keychain is unavailable."}) from None
 
@@ -103,8 +121,9 @@ async def key_save(request: Request, provider: ProviderId = "openai"):
 @router.delete("/key", status_code=204)
 async def key_delete(request: Request, provider: ProviderId = "openai"):
     try:
-        await request.app.state.agent_keys[provider].delete()
-        _checks(request).invalidate(provider)
+        with _challenge_service(request).route_change():
+            await request.app.state.agent_keys[provider].delete()
+            _checks(request).invalidate(provider)
     except KeychainUnavailable:
         raise HTTPException(503, detail={"message": "macOS Keychain is unavailable."}) from None
 
@@ -141,6 +160,53 @@ async def debrief(value: DebriefRequest, request: Request, db=Depends(get_db)) -
         request.app.state, db,
         session_date=value.date, include_ai=value.include_ai, connection=value.connection,
     )
+
+
+def _unique_fields(pairs: list[tuple[str, object]]) -> dict:
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError
+    return data
+
+
+async def _parse_challenge_request(request: Request) -> ChallengeRequest:
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > MAX_CHALLENGE_BODY_BYTES:
+            raise HTTPException(422, detail={"message": "Invalid comparison challenge request."}, headers={"Cache-Control": "no-store"})
+        body.extend(chunk)
+    try:
+        raw = json.loads(bytes(body).decode("utf-8"), object_pairs_hook=_unique_fields)
+        return ChallengeRequest.model_validate(raw)
+    except (ValueError, RecursionError):
+        raise HTTPException(422, detail={"message": "Invalid comparison challenge request."}, headers={"Cache-Control": "no-store"}) from None
+
+
+@router.post("/comparison/challenge", response_model=ChallengeReply)
+async def comparison_challenge(
+    request: Request,
+    response: Response,
+    adapter=Depends(get_tws_adapter),
+    db=Depends(get_db),
+    rs=Depends(get_rs_leaders),
+    assessment=Depends(get_market_assessment),
+) -> ChallengeReply:
+    response.headers["Cache-Control"] = "no-store"
+    parsed = await _parse_challenge_request(request)
+    svc = _challenge_service(request)
+    coro = svc.challenge(
+        parsed,
+        adapter=adapter,
+        db=db,
+        rs=rs,
+        assessment=assessment,
+        checks=_checks(request),
+        keys=getattr(request.app.state, "agent_keys", {}),
+    )
+    try:
+        return await run_cancelling_on_disconnect(request, coro, label="agent/comparison/challenge")
+    except ClientDisconnected:
+        raise HTTPException(499, detail="client disconnected") from None
 
 
 async def _turn(value, state, db):

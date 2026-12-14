@@ -31,11 +31,18 @@ class ClientDisconnected(Exception):
     """Raised when the client disconnects before the handler finishes."""
 
 
-async def _poll_disconnect(request: Request, interval: float = 0.25) -> None:
-    while True:
+async def _poll_disconnect(
+    request: Request,
+    stop: asyncio.Event,
+    interval: float = 0.25,
+) -> None:
+    while not stop.is_set():
         if await request.is_disconnected():
             return
-        await asyncio.sleep(interval)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=interval)
+        except TimeoutError:
+            pass
 
 
 async def run_cancelling_on_disconnect(
@@ -52,19 +59,22 @@ async def run_cancelling_on_disconnect(
     that into a discarded response (the client isn't listening anyway); the
     point is that cancelling the work frees shared resources.
     """
+    stop = asyncio.Event()
     work: asyncio.Task[T] = asyncio.ensure_future(coro)
-    watcher = asyncio.ensure_future(_poll_disconnect(request))
+    watcher = asyncio.ensure_future(_poll_disconnect(request, stop))
 
     try:
         done, _pending = await asyncio.wait(
             {work, watcher}, return_when=asyncio.FIRST_COMPLETED
         )
     except asyncio.CancelledError:
+        stop.set()
         work.cancel()
         watcher.cancel()
         raise
 
     if work in done:
+        stop.set()
         watcher.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await watcher
