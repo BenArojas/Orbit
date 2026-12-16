@@ -1,3 +1,4 @@
+import { verifyAgentReview } from "./agentReviewWalkthrough";
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 import { mkdir, readFile } from "node:fs/promises";
@@ -781,4 +782,9 @@ test("Phase 2C opt-in synthetic challenge flow: schema, highlights, states, them
   expect(requestCounts.get("POST /agent/comparison/challenge")).toBe(37);
   console.log(`PHASE2C_REQUESTS ${JSON.stringify(Object.fromEntries(requestCounts))}`);
   expect(pageErrors).toEqual([]);
+});
+
+test("Agent reviews setup, chart, saved plan and scenario without automatic provider or order calls", async ({ page }) => {
+  await installTauriAndWsMock(page);
+  await verifyAgentReview(page, baseURL, serveMarket);
 });

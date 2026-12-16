@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { DiscoveryState } from "@/types/ideasDiscovery";
 import type { ChallengeAvailability } from "@/types/setupChallenge";
+import type { WorkspaceReview } from "@/types/agentReview";
+import { playbookNames } from "./api";
 import type { SetupComparisonControl } from "@/types/setupComparison";
 import type { Candidate } from "./api";
 import { SectorRotationStrip } from "./SectorRotationStrip";
@@ -8,7 +10,7 @@ import { DiscoveryShortlist } from "./components/DiscoveryShortlist";
 import { SetupPreview } from "./components/SetupPreview";
 import { SetupComparison } from "./components/SetupComparison";
 import { DiscoveryControls } from "./components/DiscoveryControls";
-import { useSetupComparison } from "./useSetupComparison";
+import { setupReviewSelection, useSetupComparison } from "./useSetupComparison";
 import { useSetupChallenge } from "./useSetupChallenge";
 import "./discovery.css";
 import "./setupComparison.css";
@@ -99,6 +101,14 @@ function SetupPanes({ discovery, open, onAskAboutSetup, controls }: {
   controls: ReturnType<typeof useComparisonControls>;
 }) {
   const { comparison, comparisonControl, headingRef, closeRef, challenge } = controls;
+  const row = discovery.selectedRow;
+  const selection = row ? setupReviewSelection(discovery, row, comparison) : null;
+  const review: WorkspaceReview | null = row && selection ? {
+    label: `${row.candidate.symbol} · ${selection.playbook_id ? playbookNames[selection.playbook_id] : "Setup"}`,
+    observedAt: discovery.metadataByConid.get(row.candidate.conid)?.checkedAt,
+    automatic: 10, selection,
+    evidenceKey: comparison.expanded ? `${comparison.status}:${comparison.activeCase.fingerprint}` : undefined,
+  } : null;
   return (
     <section
       className={comparison.expanded ? "discovery-split discovery-split-comparing" : "discovery-split"}
@@ -113,6 +123,7 @@ function SetupPanes({ discovery, open, onAskAboutSetup, controls }: {
         open={open}
         onAskAboutSetup={onAskAboutSetup}
         comparison={comparisonControl}
+        review={review}
       />
       {comparison.expanded && (
         <SetupComparison

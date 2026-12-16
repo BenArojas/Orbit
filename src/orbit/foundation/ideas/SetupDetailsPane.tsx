@@ -65,14 +65,18 @@ function SetupPriceHistory({ row }: { row: SetupScanRow }) {
   </div>;
 }
 
-export function SetupDetailsPane({ row, active, posture, open, onAskAboutSetup }: {
+export function SetupDetailsPane({ row, active, posture, open, onAskAboutSetup, selectedPlaybook, onPlaybookChange, onReview }: {
   row: SetupScanRow;
   active: readonly PlaybookId[];
   posture?: Posture | null;
   open: OpenCandidate;
   onAskAboutSetup?: AskAboutSetup;
+  selectedPlaybook?: PlaybookId | null;
+  onPlaybookChange?: (id: PlaybookId) => void;
+  onReview?: () => void;
 }) {
-  const [chosen, setChosen] = useState<PlaybookId>(() => defaultSetupPlaybook(row, active));
+  const [choice, setChosen] = useState<PlaybookId>(() => defaultSetupPlaybook(row, active));
+  const chosen = selectedPlaybook ?? choice;
   useEffect(() => { setChosen(defaultSetupPlaybook(row, active)); }, [row.candidate.conid, row.match?.id, row.near?.evaluation.id]);
   const enabled = active.includes(chosen);
   const evaluation = row.analysis?.playbooks.find((item) => item.id === chosen);
@@ -86,7 +90,7 @@ export function SetupDetailsPane({ row, active, posture, open, onAskAboutSetup }
         <CatalystBadge conid={row.candidate.conid} symbol={row.candidate.symbol} compact />
       </div>
       <div className="setup-inspector-actions">
-        {onAskAboutSetup && <Button onClick={() => onAskAboutSetup(row.candidate, setupAgentEvidence(row, chosen, outcome, posture))}
+        {(onReview || onAskAboutSetup) && <Button onClick={onReview ?? (() => onAskAboutSetup?.(row.candidate, setupAgentEvidence(row, chosen, outcome, posture)))}
           aria-label={`Ask Agent about ${row.candidate.symbol}`}>
           <MessageSquare size={14} aria-hidden="true" /> Ask Agent
         </Button>}
@@ -98,7 +102,7 @@ export function SetupDetailsPane({ row, active, posture, open, onAskAboutSetup }
     </header>
     <SetupPriceHistory row={row} />
     <div className="setup-playbook-bar">
-      <Picker label="Playbook" value={chosen} groups={groups} onChange={setChosen} />
+      <Picker label="Playbook" value={chosen} groups={groups} onChange={onPlaybookChange ?? setChosen} />
       <span className="setup-pill" data-tone={outcomeTone(outcome)}>{setupOutcomeLabel(outcome)}</span>
     </div>
     {matchedReason && <p className="setup-inspector-summary">{matchedReason}</p>}

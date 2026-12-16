@@ -12,6 +12,7 @@ import { useAgentDockLayout } from "./agent/useAgentDockLayout";
 import type { CoachingTrigger } from "./agent/useAgentCoaching";
 import type { AgentPromptRequest } from "./agent/useAgentPromptDraft";
 import { AgentDock } from "./AgentDock";
+import { useAgentReviewWorkspace } from "./agent/useAgentReviewWorkspace";
 import { DailyRoutineDrawer } from "./routine/DailyRoutineDrawer";
 import { PaperWorkspaceNotice } from "./components/PaperWorkspaceNotice";
 import { isLiveBrokerConnection, useCachedAccountSnapshot } from "./live/useCachedAccountSnapshot";
@@ -28,6 +29,7 @@ function ShellWorkspace() {
   const [promptRequest, setPromptRequest] = useState<AgentPromptRequest | null>(null);
   const promptId = useRef(0);
   const agent = useAgentDockLayout();
+  const review = useAgentReviewWorkspace(agent.openDock);
   const openAgentCoaching = useCallback((trigger: CoachingTrigger) => {
     agent.openDock();
     setCoachingRequest({ id: Date.now(), trigger });
@@ -58,8 +60,10 @@ function ShellWorkspace() {
       : <PaperWorkspaceNotice connection={brokerData} statusUnavailable={broker.isError || sidecar.status === "error"}
         snapshot={accountSnapshot?.snapshot} snapshotIsLive={accountSnapshot?.isLive} observedAt={broker.dataUpdatedAt} />}
     <div className="foundation-body" data-agent-docked={agent.open && !agent.overlay}>
-      <main id="workspace" tabIndex={-1}><Outlet context={{ setAgentTicker, openAgentCoaching, openAgentPrompt }} /></main>
+      <main id="workspace" tabIndex={-1}><Outlet context={{ setAgentTicker, openAgentCoaching, openAgentPrompt,
+        registerReview: review.registerReview, openReview: review.openReview }} /></main>
       <AgentDock open={agent.open} overlay={agent.overlay} pinned={agent.pinned} ticker={agentTicker} brokerScope={brokerScope}
+        reviewTarget={review.current} reviewRun={review.run} onClearReview={review.clear}
         coachingRequest={coachingRequest} promptRequest={promptRequest} onClose={agent.close} onTogglePin={agent.togglePin} onRestoreFocus={agent.restoreFocus} />
     </div>
     <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />

@@ -152,6 +152,10 @@ class SourceMembership(BaseModel):
     watchlists: bool = False
 
 
+class SetupEvidenceSelection(ComparisonSelection):
+    peer_refs: tuple[str, ...] = Field(max_length=2)
+
+
 class FilterScopeSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     min_price: float
@@ -182,6 +186,19 @@ class VerifiedPlaybookRecord(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     playbook_id: PlaybookId
     rules: tuple[VerifiedRuleObservation, ...]
+
+
+class SetupRuleObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    rule: AllowedRuleName
+    state: Literal["passed", "failed", "missing"]
+
+
+class SetupPlaybookObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    playbook_id: PlaybookId
+    rules: tuple[SetupRuleObservation, ...] = Field(max_length=7)
+    level: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
 class RegistryScopeGuard(BaseModel):
@@ -217,6 +234,7 @@ class RowEvidenceRecord(BaseModel):
     rules_revision: str
     leader_revision: str | None = None
     verified_playbooks: tuple[VerifiedPlaybookRecord, ...] = ()
+    setup_playbooks: tuple[SetupPlaybookObservation, ...] = Field(default=(), max_length=5)
     valid_until_utc: datetime
     valid_until_mono: float
     orb_spread_valid_until_utc: datetime | None = None

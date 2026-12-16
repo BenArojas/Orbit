@@ -2,6 +2,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
+from models.agent_review import ReviewSelection, ReviewSnapshot
+
 ProviderId = Literal["openai", "openrouter", "vercel"]
 DEFAULT_MODELS: dict[ProviderId, str] = {
     "openai": "gpt-4.1-mini", "openrouter": "openai/gpt-4.1-mini", "vercel": "openai/gpt-4.1-mini",
@@ -126,9 +128,20 @@ class AgentTurn(BaseModel):
     message: str = Field(min_length=1, max_length=4000, pattern=r"\S")
     checkin_id: str | None = Field(default=None, max_length=128)
     connection: ProviderSelection | None = None
+    selection: ReviewSelection | None = None
+    review_id: str | None = Field(default=None, min_length=64, max_length=64, pattern=r"^[a-f0-9]+$")
+
+    @model_validator(mode="after")
+    def review_scope(self):
+        if (self.selection is None) != (self.review_id is None):
+            raise ValueError("Review selection and snapshot must match")
+        if self.selection and (self.checkin_id is not None or self.connection is None):
+            raise ValueError("Select one context and an explicit provider")
+        return self
 
 
 class AgentReply(BaseModel):
+    review: ReviewSnapshot | None = None
     status: Literal["answered", "blocked", "unavailable"]
     content: str
 
@@ -155,11 +168,12 @@ class CritiqueRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     plan_id: str | None = Field(default=None, min_length=1, max_length=64)
     scenario_tree_id: str | None = Field(default=None, min_length=1, max_length=64)
+    selection: ReviewSelection | None = None
     connection: ProviderSelection | None = None
 
     @model_validator(mode="after")
     def check_target(self):
-        if bool(self.plan_id) == bool(self.scenario_tree_id):
+        if sum(map(bool, (self.plan_id, self.scenario_tree_id, self.selection))) != 1:
             raise ValueError("Provide either plan_id or scenario_tree_id")
         return self
 
@@ -179,6 +193,7 @@ class CoachingCheck(BaseModel):
 
 
 class CritiqueResponse(BaseModel):
+    review: ReviewSnapshot | None = None
     status: Literal["answered", "local_only", "unavailable"]
     target_label: str
     content: str

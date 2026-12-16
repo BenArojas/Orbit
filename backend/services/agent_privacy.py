@@ -26,6 +26,26 @@ async def save_settings(db, settings):
     return settings
 
 
+def review_payload(kind, snapshot, question):
+    if kind in {"setup", "chart"}:
+        from domain.agent_setup_review import REVIEW_CODES, REVIEW_FACTS
+    else:
+        from domain.agent_review import REVIEW_CODES, REVIEW_FACTS
+
+    aliases = {}
+    categories = []
+    for finding in snapshot.findings:
+        if finding.code not in REVIEW_CODES or not set(finding.facts).issubset(REVIEW_FACTS):
+            return None
+        item = {"code": finding.code, "severity": finding.severity, "facts": finding.facts}
+        if finding.node_id:
+            item["branch"] = aliases.setdefault(finding.node_id, chr(65 + len(aliases)))
+        categories.append(item)
+    if not categories:
+        return None
+    return json.dumps({"view": kind, "findings": categories, "question": question}, separators=(",", ":"))
+
+
 async def build_model_context(db, holdings, checkin=None, *, connection):
     settings = await load_settings(db)
     context = {}

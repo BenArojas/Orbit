@@ -14,6 +14,8 @@ import { useDrawingsStore } from "@/store/drawings";
 import { useDeleteDrawing, useDrawings } from "@/hooks/useDrawings";
 import { useSettingsStore } from "@/store/settings";
 import { ChartUnavailable, type ChartUnavailableReason } from "./ChartUnavailable";
+import type { SetupReviewSelection } from "@/types/agentReview";
+import { useWorkspaceReview } from "../agent/useAgentReviewWorkspace";
 import type { ChartPlanLevelDraft } from "@/types/chartPlanOverlay";
 import { useFoundationPreferences } from "../preferences";
 import { ChartPlanLevelsLayer } from "./ChartPlanLevelsLayer";
@@ -233,8 +235,9 @@ function useChartHistory(conid: number, timeframe: ChartTimeframe, includeExtend
   return { query, displayed, connection, connectionId };
 }
 
-export default function IdeasChart({ name, draftPanel, draftAction, planLevels }: {
+export default function IdeasChart({ name, draftPanel, draftAction, planLevels, setupContext }: {
   name: Candidate; draftPanel?: ReactNode; draftAction?: ReactNode; planLevels?: ChartPlanLevelDraft;
+  setupContext?: SetupReviewSelection;
 }) {
   const [preset, setPreset] = useState<ChartViewportPreset>({ timeframe: "1d", range: "3m" });
   const { timeframe } = preset;
@@ -261,15 +264,16 @@ export default function IdeasChart({ name, draftPanel, draftAction, planLevels }
     showOverlays={showOverlays} setShowOverlays={setShowOverlays}
     showExtendedHours={showExtendedHours} onToggleExtended={() => setPrefs({ showExtendedHours: !showExtendedHours })}
     draftPanel={draftPanel} draftAction={draftAction} planLevels={planLevels} data={data} liveBars={liveBars}
-    feed={live.state} history={history} historyMessage={historyMessage} retry={retry} retryChart={retryChart} />;
+    feed={live.state} setupContext={setupContext} history={history} historyMessage={historyMessage} retry={retry} retryChart={retryChart} />;
 }
 
 function ChartTopBar({ name, timeframe, setTimeframe, showOverlays, setShowOverlays,
-  showExtendedHours, onToggleExtended, draftAction, data, liveBars, feed, chartReady, offline, hasCandles, retry }: {
+  showExtendedHours, onToggleExtended, draftAction, onReview, data, liveBars, feed, chartReady, offline, hasCandles, retry }: {
   name: Candidate; timeframe: ChartTimeframe; setTimeframe: (next: ChartTimeframe) => void;
   showOverlays: boolean; setShowOverlays: (next: boolean) => void;
   showExtendedHours: boolean; onToggleExtended: () => void; draftAction?: ReactNode;
   data?: ChartEvidence; liveBars: readonly ChartStreamBar[]; feed: ChartFeedState;
+  onReview?: () => void;
   chartReady: boolean; offline: boolean; hasCandles: boolean; retry?: () => void;
 }) {
   return <div className="ideas-row chart-topbar">
@@ -290,11 +294,12 @@ function ChartTopBar({ name, timeframe, setTimeframe, showOverlays, setShowOverl
         initialPrice={liveBars[liveBars.length - 1]?.candle.close ?? data?.candles[data.candles.length - 1]?.close} />}
       {!chartReady && !offline && <Button type="button" aria-label="Price alert" disabled><Bell size={17} aria-hidden="true" /></Button>}
       {chartReady && draftAction}
+      {onReview && <Button type="button" onClick={onReview}>Review chart</Button>}
     </div>
   </div>;
 }
 
-function ChartWorkspace({ name, preset, setPreset, active, toggle, showOverlays, setShowOverlays,
+function ChartWorkspace({ name, preset, setPreset, active, toggle, showOverlays, setShowOverlays, setupContext,
   showExtendedHours, onToggleExtended, draftPanel, draftAction, planLevels, data, liveBars,
   feed, history: { query, connection, connectionId }, historyMessage, retry, retryChart }: {
   name: Candidate; preset: ChartViewportPreset; setPreset: (next: ChartViewportPreset) => void;
@@ -304,10 +309,22 @@ function ChartWorkspace({ name, preset, setPreset, active, toggle, showOverlays,
   draftPanel?: ReactNode; draftAction?: ReactNode; planLevels?: ChartPlanLevelDraft;
   data?: ChartEvidence; liveBars: readonly ChartStreamBar[]; feed: ChartFeedState;
   history: ReturnType<typeof useChartHistory>; historyMessage: string | null; retry?: () => void;
+  setupContext?: SetupReviewSelection;
   retryChart: () => Promise<unknown>;
 }) {
   const hasCandles = !!(data?.candles.length || liveBars.length);
   const { timeframe } = preset;
+  const boundSetup = setupContext?.connection_id === connectionId && setupContext?.conid === name.conid
+    ? setupContext : undefined;
+  const candles = query.data?.timeframe === timeframe ? query.data.candles : undefined;
+  const observedBar = candles?.[candles.length - 1];
+  const chartReview = useWorkspaceReview(draftPanel ? null : {
+    label: `${name.symbol} · ${chartCandleLabel(timeframe)} chart`,
+    automatic: 10,
+    observedAt: observedBar ? new Date(observedBar.time * 1000).toISOString() : null,
+    evidenceKey: String(showExtendedHours),
+    selection: { ...boundSetup, kind: "chart", conid: name.conid, timeframe, connection_id: connectionId },
+  });
   const offline = connection === "disconnected" || connection === "unavailable";
   const chartReady = connection === "connected" && hasCandles && !query.isError && data?.timeframe === timeframe;
   const emptyReason = connection === "disconnected" ? "disconnected" : connection === "unavailable" ? "connection-unavailable"
@@ -317,7 +334,7 @@ function ChartWorkspace({ name, preset, setPreset, active, toggle, showOverlays,
   const placeholder = (reason: ChartUnavailableReason, onRetry?: () => void) =>
     <EmptyChartSurface symbol={name.symbol} preset={preset} saveRange={saveRange} reason={reason} onRetry={onRetry} />;
   const issues = [...new Set(query.data?.issues ?? [])];
-  return <section><ChartTopBar name={name} timeframe={timeframe}
+  return <section id={chartReview.id} tabIndex={-1}><ChartTopBar onReview={chartReview.open} name={name} timeframe={timeframe}
     setTimeframe={(next) => setPreset({ timeframe: next, range: defaultChartRange(next) })}
     showOverlays={showOverlays} setShowOverlays={setShowOverlays}
     showExtendedHours={showExtendedHours} onToggleExtended={onToggleExtended}

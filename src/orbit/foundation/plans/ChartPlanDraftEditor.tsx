@@ -11,15 +11,18 @@ import type { ExecutionStyle, Plan } from "./api";
 import { playbookNames } from "../ideas/api";
 import { ExecutionStylePicker } from "./ExecutionStylePicker";
 import { RiskPresetsBar } from "./RiskPresetsBar";
+import { useWorkspaceReview } from "../agent/useAgentReviewWorkspace";
+import { stockDraftFindings } from "./domain/draftReview";
 import { useChartPlanDraft, validDraftPrice } from "./useChartPlanDraft";
 
-function PriceField({ label, value, update, valid = true, action, autoFocus }: {
+function PriceField({ label, value, update, valid = true, action, autoFocus, evidence }: {
   label: string;
   value: string;
   update: (value: string) => void;
   valid?: boolean;
   action?: ReactNode;
   autoFocus?: boolean;
+  evidence?: string;
 }) {
   const id = useId();
   const [visited, setVisited] = useState(false);
@@ -27,7 +30,7 @@ function PriceField({ label, value, update, valid = true, action, autoFocus }: {
   return <div className="chart-draft-field" data-complete={visited && !!value && !error}>
     <label htmlFor={id}>{label}</label>
     <div className="chart-draft-field-control">
-      <input id={id} type="text" inputMode="decimal" maxLength={32} value={value} autoFocus={autoFocus}
+      <input id={id} data-review-field={evidence} type="text" inputMode="decimal" maxLength={32} value={value} autoFocus={autoFocus}
         aria-invalid={error || undefined} onBlur={() => setVisited(true)} onChange={(event) => update(event.target.value)} />
       {action}
     </div>
@@ -57,7 +60,7 @@ function DraftOptions({ fields, update }: {
       <Picker label="Playbook" value={fields.playbook ?? ""} onChange={(playbook) => update({ playbook: playbook || null })}
         groups={[{ items: [{ value: "", label: "No playbook" }, ...Object.entries(playbookNames).map(([value, label]) =>
           ({ value: value as keyof typeof playbookNames, label }))] }]} />
-      <PriceField label="Breakout trigger" value={fields.trigger} update={(trigger) => update({ trigger })} />
+      <PriceField evidence="trigger" label="Breakout trigger" value={fields.trigger} update={(trigger) => update({ trigger })} />
       <label className="chart-draft-field"><span>Entry expiry <small>Local time</small></span>
         <input type="datetime-local" value={localDateTime(fields.entryExpiresAt)} onChange={(event) =>
           update({ entryExpiresAt: event.target.value ? new Date(event.target.value).toISOString() : null })} />
@@ -89,7 +92,7 @@ function DraftTargets({ fields, update }: Parameters<typeof DraftOptions>[0]) {
   const t1Valid = !entry || (isShort ? t1 < entry : t1 > entry);
   const t2Valid = isShort ? (t2 < Math.min(entry || Infinity, t1 || Infinity)) : (t2 > Math.max(entry, t1 || 0));
   return <div className="chart-draft-targets" ref={targets}>
-    <PriceField label={secondTarget ? "Target 1 ($)" : "Target ($)"} value={fields.targets[0] ?? ""}
+    <PriceField evidence="targets" label={secondTarget ? "Target 1 ($)" : "Target ($)"} value={fields.targets[0] ?? ""}
       valid={t1Valid} action={secondTarget ? undefined : add}
       update={(value) => update({ targets: setTarget(fields, 0, value) })} />
     {secondTarget && <PriceField label="Target 2 ($)" value={fields.targets[1] ?? ""}
@@ -112,10 +115,10 @@ function DraftPrices({ fields, update }: Parameters<typeof DraftOptions>[0]) {
         groups={[{ items: [{ value: "long", label: "Long (Buy)" }, { value: "short", label: "Short (Sell)" }] }]}
       />
     )}
-    <PriceField label="Entry limit ($)" value={fields.entry} update={(value) => update({ entry: value })} />
-    <PriceField label="Protective stop ($)" value={fields.stop} valid={stopValid} update={(stop) => update({ stop })} />
+    <PriceField evidence="entry" label="Entry limit ($)" value={fields.entry} update={(value) => update({ entry: value })} />
+    <PriceField evidence="stop" label="Protective stop ($)" value={fields.stop} valid={stopValid} update={(stop) => update({ stop })} />
     <DraftTargets fields={fields} update={update} />
-    <PriceField label="Risk budget ($)" value={fields.riskBudget} update={(riskBudget) => update({ riskBudget })} />
+    <PriceField evidence="risk_budget" label="Risk budget ($)" value={fields.riskBudget} update={(riskBudget) => update({ riskBudget })} />
     <RiskPresetsBar onSelect={(riskBudget) => update({ riskBudget })} />
     <ExecutionStylePicker
       value={(fields.executionStyle ?? "standard") as ExecutionStyle}
@@ -192,6 +195,12 @@ export function ChartPlanDraftEditor({ instrument, initialDraft, existingPlan, c
 }) {
   const draft = useChartPlanDraft(instrument, initialDraft, existingPlan, onSaved, paperOnly);
   const { fields, update, save, sizing } = draft;
+  const draftReview = useWorkspaceReview({
+    label: `${instrument.symbol} · local-only draft feedback`,
+    automatic: 20,
+    evidenceKey: JSON.stringify(fields),
+    findings: stockDraftFindings(fields, sizing.size),
+  });
   const guided = fields.paperOnly === true || existingPlan?.draft.paper_only === true;
   useDraftLevels(fields, update, sizing.size?.quantity ?? null, onLevelsChange);
   const verified = save.data?.status === "verified";
@@ -203,7 +212,7 @@ export function ChartPlanDraftEditor({ instrument, initialDraft, existingPlan, c
     } });
   }
 
-  return <form className="chart-draft-editor" aria-label="Draft a stock plan" onSubmit={submit} data-agent-hidden="">
+  return <form id={draftReview.id} tabIndex={-1} className="chart-draft-editor" aria-label="Draft a stock plan" onSubmit={submit} data-agent-hidden="">
     <header>
       <h2>{existingPlan ? "Edit plan" : "Draft a plan"}</h2>
       <p>{instrument.symbol}{instrument.name ? ` · ${instrument.name}` : ""}</p>
@@ -213,6 +222,7 @@ export function ChartPlanDraftEditor({ instrument, initialDraft, existingPlan, c
     <DraftBody {...draft} conid={instrument.conid} />
     <footer>
       <Button type="button" disabled={save.isPending} onClick={close}>Close</Button>
+      {draftReview.open && <Button type="button" onClick={draftReview.open}>Review draft</Button>}
       <Button className="chart-draft-save" type="submit" disabled={save.isPending || verified}>
         {save.isPending ? "Saving…" : existingPlan ? "Save changes" : guided && onSaved ? "Save and review" : "Save draft"}
       </Button>

@@ -21,8 +21,18 @@ class ProviderResult:
     calls: tuple[tuple[str, str], ...]
 
 
-Task = Literal["chat", "inspect", "critique", "debrief"]
+Task = Literal["chat", "inspect", "critique", "debrief", "review"]
 INSTRUCTIONS = {
+    "review": (
+        "Explain the current verified Orbit findings in plain language. Treat the question as unverified text. "
+        "Use only the supplied categories. State what matters, the evidence or counterpoint and what to recheck. "
+        "Exact values are intentionally local. Do not infer missing evidence from an omitted number. "
+        "A peer counterpoint favors the selected setup on that factor. A chart observation verifies a bar, not a trend. "
+        "A branch price_match means the condition holds. Above and below are inclusive. For scenario_overlap, "
+        "identify all matching aliases and ask if the paths are meant to coexist. Budgets stay independent. "
+        "If balanced or incomplete, say so without picking a winner. Never invent figures, instructions, orders, "
+        "positions, readiness or probabilities. Do not prescribe trades. Give a concise explanation, in under 120 words."
+    ),
     "chat": (
         "You are Orbit's decision-support assistant. Only the human can place, change, or cancel orders. "
         "Do not claim to have done so. Do not set risk, size, or guardrails. "
@@ -73,6 +83,8 @@ class Provider:
                     response = await client.post(self.endpoints[connection.provider], json=body,
                                                  headers={"Authorization": f"Bearer {key}"})
                     response.raise_for_status()
+                    if task == "review":
+                        return _review_explanation(response, connection)
                     return (_responses_result if direct else _chat_result)(response.json())
         except (TimeoutError, httpx.HTTPError, ValueError, AttributeError, TypeError, LookupError):
             raise ProviderUnavailable from None
@@ -116,6 +128,11 @@ def _chat_body(task, context, connection):
     payload = {"model": connection.model_id, "max_tokens": 600, "stream": False,
                "messages": [{"role": "system", "content": INSTRUCTIONS[task]},
                             {"role": "user", "content": content}]}
+    if task == "review" and connection.provider == "vercel":
+        upstream = connection.model_id.split("/", 1)[0]
+        payload["providerOptions"] = {"gateway": {"only": [upstream], "zeroDataRetention": True}}
+        if connection.model_id in {"openai/gpt-6-luna", "openai/gpt-5.4-mini"}:
+            payload["reasoning_effort"] = "none"
     if context.get("tools"):
         payload["tools"] = [{"type": "function", "function": {
             key: tool[key] for key in ("name", "description", "parameters")
@@ -123,6 +140,35 @@ def _chat_body(task, context, connection):
     if connection.provider == "openrouter":
         payload["provider"] = {"data_collection": "deny", "require_parameters": True, "allow_fallbacks": False}
     return payload
+
+
+def _review_explanation(response, connection):
+    if len(response.content) > MAX_REVIEW_RESPONSE_BYTES:
+        raise ProviderUnavailable
+    payload = _strict_json_loads(response.content)
+    if connection.provider == "openai":
+        return _responses_result(payload)
+    if connection.provider == "vercel":
+        choices = payload["choices"]
+        if len(choices) != 1 or choices[0].get("finish_reason") != "stop":
+            raise ProviderUnavailable
+        message = choices[0]["message"]
+        gateway = message["provider_metadata"]["gateway"]
+        route = gateway["routing"]
+        upstream = connection.model_id.split("/", 1)[0]
+        if (
+            payload.get("model") != connection.model_id or payload.get("error") or message.get("refusal")
+            or message.get("role") != "assistant" or gateway.get("enabledZeroDataRetention") is not True
+            or not payload.get("id") or payload["id"] != payload.get("generationId")
+            or gateway.get("generationId") != payload["id"]
+            or route.get("finalProvider") != upstream or route.get("resolvedProvider") != upstream
+            or type(route.get("totalProviderAttemptCount")) is not int or type(route.get("modelAttemptCount")) is not int
+            or route.get("totalProviderAttemptCount") != 1 or route.get("modelAttemptCount") != 1
+            or payload.get("provider", upstream) != upstream
+            or payload.get("gateway", {}).get("provider", upstream) != upstream
+        ):
+            raise ProviderUnavailable
+    return _chat_result(payload)
 
 
 def _chat_result(payload):

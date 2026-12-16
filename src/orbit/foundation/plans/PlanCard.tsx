@@ -4,7 +4,7 @@ import { playbookNames } from "../ideas/api";
 import { blockNames, planError, plansApi, type Plan } from "./api";
 import { OrderStatus } from "./OrderStatus";
 import { WatchPrice } from "./WatchPrice";
-import { useAgentCoachingTrigger } from "../agent/useAgentCoaching";
+import { useWorkspaceReview } from "../agent/useAgentReviewWorkspace";
 import { RiskAddingButton } from "../safety";
 import { Sizing } from "./Sizing";
 import { usePlanSubmission } from "./usePlanSubmission";
@@ -13,19 +13,25 @@ function PlanSummaryLines({ plan }: { plan: Plan }) {
   const { draft } = plan;
   const kindLabel = draft.instrument === "option_spread" ? "Vertical Spread" : draft.instrument === "option" ? "Option" : "Stock";
   return <>
-    <h3>{draft.horizon === "intraday" ? "Intraday" : "Swing"} · {kindLabel} · contract {draft.conid}</h3>
+    <h3 data-review-field="horizon" tabIndex={-1}>{draft.horizon === "intraday" ? "Intraday" : "Swing"} · {kindLabel} · contract {draft.conid}</h3>
     <p>Revision {plan.revision} · {draft.playbook ? playbookNames[draft.playbook] : "No playbook"}</p>
-    <p>Budget ${draft.risk_budget} · limit ${draft.entry}{draft.trigger && ` · trigger $${draft.trigger}`}</p>
-    {draft.instrument === "stock" ? <p>Stop ${draft.stop} · targets {draft.targets.map((t) => `$${t}`).join(" / ")}</p>
+    <p><span data-review-field="risk_budget" tabIndex={-1}>Budget ${draft.risk_budget}</span> ·
+      <span data-review-field="entry" tabIndex={-1}> limit ${draft.entry}</span>
+      {draft.trigger && <span data-review-field="trigger" tabIndex={-1}> · trigger ${draft.trigger}</span>}</p>
+    {draft.instrument === "stock" ? <p><span data-review-field="stop" tabIndex={-1}>Stop ${draft.stop}</span> ·
+      <span data-review-field="targets" tabIndex={-1}> targets {draft.targets.map((t) => `$${t}`).join(" / ")}</span></p>
       : draft.instrument === "option_spread" && draft.spread
-        ? <p>{draft.spread.underlying_symbol} {draft.spread.expiry} ${draft.spread.long_strike}/${draft.spread.short_strike} {draft.spread.spread_type === "bull_call" ? "Bull Call" : "Bear Put"} · Defined-risk BAG debit spread.</p>
-        : <p>Full premium at risk. Manual exit only; no bracket, automatic stop, or automatic target.</p>}
+        ? <p data-review-field="option_anchor" tabIndex={-1}>{draft.spread.underlying_symbol} {draft.spread.expiry} ${draft.spread.long_strike}/${draft.spread.short_strike} {draft.spread.spread_type === "bull_call" ? "Bull Call" : "Bear Put"} · Defined-risk BAG debit spread.</p>
+        : <p data-review-field="option_anchor" tabIndex={-1}>Full premium at risk. Manual exit only; no bracket, automatic stop, or automatic target.</p>}
   </>;
 }
 
 export function PlanCard({ plan, edit }: { plan: Plan; edit: () => void }) {
   const { liveState, setLiveState, preview, submit, watch } = usePlanSubmission(plan);
-  const openCoaching = useAgentCoachingTrigger();
+  const savedReview = useWorkspaceReview({
+    label: `${plan.draft.spread?.underlying_symbol ?? `Contract ${plan.draft.conid}`} · saved plan revision ${plan.revision}`,
+    selection: { kind: "plan", plan_id: plan.id, revision: plan.revision },
+  });
   const { draft } = plan;
   const orderState = liveState ?? plan.order_state;
   const hasSubmitted = !!orderState && orderState.status !== "not_submitted";
@@ -34,15 +40,13 @@ export function PlanCard({ plan, edit }: { plan: Plan; edit: () => void }) {
     : draft.instrument === "option" ? "Place long option" : draft.trigger ? "Arm breakout" : "Place stock plan";
   const holdRevision = `${plan.id}:${plan.revision}:${preview.data?.checked_at ?? ""}:${preview.data?.quote.received_at ?? ""}`;
 
-  return <article className="foundation-card plan-card" data-agent-hidden="">
+  return <article id={savedReview.id} tabIndex={-1} className="foundation-card plan-card" data-agent-hidden="">
     <PlanSummaryLines plan={plan} />
     <div className="plan-actions">
       <Button disabled={hasSubmitted} onClick={edit}>Edit plan</Button>
       <Button disabled={watch.isPending || hasSubmitted} onClick={() => watch.mutate()}>{draft.watching ? "Stop watching" : "Watch it"}</Button>
       <Button disabled={preview.isPending || hasSubmitted} onClick={() => preview.mutate()}>Check preflight</Button>
-      {openCoaching && (
-        <Button type="button" onClick={() => openCoaching({ kind: "critique", planId: plan.id })}>Devil's Advocate</Button>
-      )}
+      {savedReview.open && <Button type="button" onClick={savedReview.open}>Devil's Advocate</Button>}
     </div>
     {watch.error && <p role="alert">{planError(watch.error)}</p>}
     {draft.watching && !hasSubmitted && (

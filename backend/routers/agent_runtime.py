@@ -23,6 +23,7 @@ from services.agent_coaching import run_devils_advocate, run_eod_debrief
 from services.agent_keychain import KeychainUnavailable
 from services.agent_memory import memory_preview
 from services.agent_model_catalog import MODEL_POLICY, CatalogChecks, CatalogUnavailable, model_readiness
+from services.agent_review_context import ForegroundReview, local_review
 from services.agent_privacy import build_model_context, load_settings, save_settings
 from services.agent_provider import ProviderUnavailable
 
@@ -78,7 +79,10 @@ async def settings(value: AgentSettings, request: Request, db=Depends(get_db)) -
     if readiness.state == "unavailable" and connection != (await load_settings(db)).connection:
         raise HTTPException(422, detail={"message": "This model is unavailable. Choose a different model."})
     with _challenge_service(request).route_change():
-        return await save_settings(db, value)
+        saved = await save_settings(db, value)
+        state = request.app.state
+        state.agent_review_epoch = getattr(state, "agent_review_epoch", 0) + 1
+        return saved
 
 
 @router.get("/models")
@@ -133,18 +137,30 @@ async def checkins(request: Request) -> CheckInPage:
     return CheckInPage(items=await list_checkins(request.app.state))
 
 
-@router.post("/turn")
-async def turn(value: AgentTurn, request: Request, db=Depends(get_db)) -> AgentReply:
+@router.post("/turn", response_model_exclude_none=True)
+async def turn(value: AgentTurn, request: Request, response: Response, db=Depends(get_db)) -> AgentReply:
+    response.headers["Cache-Control"] = "no-store"
     if _ORDER_ACTION.search(value.message):
         return AgentReply(status="blocked", content=BLOCKED)
     try:
+        if value.selection:
+            state = request.app.state
+            if not hasattr(state, "agent_review"):
+                state.agent_review = ForegroundReview()
+            work = state.agent_review.explain(value, state=state, db=db, checks=_checks(request))
+            return await run_cancelling_on_disconnect(request, work, label="agent/review")
         return await _turn(value, request.app.state, db)
+    except ClientDisconnected:
+        raise HTTPException(499, detail="Client disconnected") from None
     except (KeychainUnavailable, ProviderUnavailable, FastMCPError, TimeoutError, RuntimeError):
         return AgentReply(status="unavailable", content=UNAVAILABLE)
 
 
-@router.post("/critique", response_model=CritiqueResponse)
-async def critique(value: CritiqueRequest, request: Request, db=Depends(get_db)) -> CritiqueResponse:
+@router.post("/critique", response_model=CritiqueResponse, response_model_exclude_none=True)
+async def critique(value: CritiqueRequest, request: Request, response: Response, db=Depends(get_db)) -> CritiqueResponse:
+    response.headers["Cache-Control"] = "no-store"
+    if value.selection:
+        return await local_review(value.selection, state=request.app.state, db=db, checks=_checks(request))
     result = await run_devils_advocate(
         request.app.state, db,
         plan_id=value.plan_id, scenario_tree_id=value.scenario_tree_id, connection=value.connection,

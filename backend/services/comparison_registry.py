@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, get_args
 from zoneinfo import ZoneInfo
 
+from domain.agent_setup_review import project_setup_playbooks
 from models.agent_comparison import (
     AllowedRuleName,
     BoardScopeRecord,
@@ -24,6 +25,7 @@ from models.agent_comparison import (
     RowEvidenceRecord,
     SectorObservationRecord,
     SectorStripRecord,
+    SetupPlaybookObservation,
     SourceMembership,
     VerifiedPlaybookRecord,
     VerifiedRuleObservation,
@@ -462,7 +464,7 @@ class ComparisonRegistry:
     def _row_content_digest(
         self, batch: EvidenceBatch, item: Evidence, assessment_session: str | None,
         row_prov: RowProvenance, posture: Posture | None, playbooks: tuple[VerifiedPlaybookRecord, ...],
-        valid_until: datetime,
+        valid_until: datetime, setup_playbooks: tuple[SetupPlaybookObservation, ...],
     ) -> str:
         return _canonical_digest({
             "conid": item.conid, "symbol": item.symbol.upper(),
@@ -475,6 +477,7 @@ class ComparisonRegistry:
             "assessment_session": assessment_session, "rules_revision": batch.rules_revision,
             "leader_revision": batch.leader_revision,
             "verified_playbooks": [p.model_dump(mode="json") for p in playbooks],
+            "setup_playbooks": [p.model_dump(mode="json") for p in setup_playbooks],
             "valid_until": valid_until.isoformat(),
             "orb_spread_valid_until": (
                 row_prov.orb_spread_valid_until_utc.isoformat() if row_prov.orb_spread_valid_until_utc else None
@@ -500,10 +503,13 @@ class ComparisonRegistry:
         if item.analysis.get("conid") != item.conid:
             return None
         playbooks = extract_verified_playbooks(item.analysis, posture)
+        setup_playbooks = project_setup_playbooks(item.analysis, _PLAYBOOK_RULES)
         board = self._boards_by_id.get(batch.snapshot_id or "")
         preset = board.preset_id if board and board.filter_scope == row_prov.filter_scope else None
         remaining = max(0.0, (valid_until - now_utc).total_seconds())
-        digest = self._row_content_digest(batch, item, assessment_session, row_prov, posture, playbooks, valid_until)
+        digest = self._row_content_digest(
+            batch, item, assessment_session, row_prov, posture, playbooks, valid_until, setup_playbooks,
+        )
         return RowEvidenceRecord(
             evidence_ref=f"ev_{secrets.token_urlsafe(24)}", connection_id=batch.connection_id,
             generation=self._generation, conid=item.conid, symbol=item.symbol.upper(),
@@ -514,7 +520,7 @@ class ComparisonRegistry:
             daily_as_of=item.daily_as_of, intraday_as_of=item.intraday_as_of,
             posture=posture, assessment_session=assessment_session,
             rules_revision=batch.rules_revision, leader_revision=batch.leader_revision,
-            verified_playbooks=playbooks, valid_until_utc=valid_until,
+            verified_playbooks=playbooks, setup_playbooks=setup_playbooks, valid_until_utc=valid_until,
             valid_until_mono=now_mono + remaining,
             orb_spread_valid_until_utc=row_prov.orb_spread_valid_until_utc,
             orb_spread_valid_until_mono=row_prov.orb_spread_valid_until_mono,
@@ -648,12 +654,13 @@ class ComparisonRegistry:
         self, selection: ComparisonSelection, scope: RegistryScopeGuard | None,
         now: datetime | None = None, *, scanner: Any = None,
         rs_conids: set[int] | None = None, watchlist_conids: set[int] | None = None,
+        require_fresh_spread: bool = True,
     ) -> ResolvedEvidence:
         """Resolve submitted opaque refs against active generation, expiry, and source membership."""
         if scope is None or self._active_scope != scope or scope.connection_id != selection.connection_id:
             return ResolvedEvidence(ok=False, reason="evidence_unavailable")
         now_utc, now_mono = now or self._now_utc(), self._mono()
-        rows = self._lookup_rows(selection, now_utc, now_mono)
+        rows = self._lookup_rows(selection, now_utc, now_mono, require_fresh_spread=require_fresh_spread)
         if rows is None:
             return ResolvedEvidence(ok=False, reason="evidence_unavailable")
         if len({r.conid for r in rows}) != len(rows):
@@ -682,7 +689,7 @@ class ComparisonRegistry:
         )
 
     def _lookup_rows(
-        self, selection: ComparisonSelection, now_utc: datetime, now_mono: float
+        self, selection: ComparisonSelection, now_utc: datetime, now_mono: float, *, require_fresh_spread: bool,
     ) -> tuple[RowEvidenceRecord, ...] | None:
         refs = (selection.selected_ref, *selection.peer_refs)
         out: list[RowEvidenceRecord] = []
@@ -693,7 +700,7 @@ class ComparisonRegistry:
                 or rec.generation != self._generation
                 or rec.connection_id != selection.connection_id
                 or self._active_row_ref.get(rec.conid) != ref
-                or (selection.playbook_id == "orb" and (
+                or (require_fresh_spread and selection.playbook_id == "orb" and (
                     rec.orb_spread_valid_until_mono is None or rec.orb_spread_valid_until_mono <= now_mono
                 ))
                 or rec.valid_until_utc <= now_utc

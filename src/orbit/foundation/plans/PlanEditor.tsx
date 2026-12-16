@@ -1,9 +1,9 @@
 import { useCallback, useRef, useState } from "react";
-import { useOutletContext } from "react-router-dom";
 import { Button } from "@ui-sdk/react/button";
 import { GitFork, MessageSquare } from "lucide-react";
 import type { OptionContract } from "@/types/optionPicker";
-import type { AgentShellOutletContext } from "../agent/useAgentCoaching";
+import { useWorkspaceReview } from "../agent/useAgentReviewWorkspace";
+import { optionDraftFindings } from "./domain/draftReview";
 import { CatalystBadge } from "../components/CatalystBadge";
 import { Picker } from "../components/Picker";
 import { playbookNames, type PlaybookId } from "../ideas/api";
@@ -11,14 +11,13 @@ import { PlanCorrelationWarning } from "./PlanCorrelationWarning";
 import { planError, type Plan } from "./api";
 import { OptionContractSection } from "./OptionContractSection";
 import { OptionEntryExpiry } from "./OptionEntryExpiry";
-import { buildOptionAgentPrompt, formatUsd } from "./optionDisplay";
+import { formatUsd } from "./optionDisplay";
 import { usePlanDraft } from "./usePlanDraft";
 
 type State = ReturnType<typeof usePlanDraft>;
 
 export function PlanEditor({ plan, close }: { plan?: Plan; close: () => void }) {
   const state = usePlanDraft(plan, close);
-  const { openAgentPrompt } = useOutletContext<AgentShellOutletContext | undefined>() ?? {};
   const [picked, setPicked] = useState<OptionContract | undefined>(undefined);
   const lastAutoEntry = useRef<string | null>(null);
   const { draft, save, update, sizingCurrent } = state;
@@ -33,25 +32,28 @@ export function PlanEditor({ plan, close }: { plan?: Plan; close: () => void }) 
   const contract = state.size.data;
   const activePicked = picked && picked.contractId === draft.conid ? picked : undefined;
   const isSpread = draft.instrument === "option_spread";
-  const askAgent = () => {
-    const ticker = draft.spread?.underlying_symbol || activePicked?.symbol || contract?.symbol || null;
-    openAgentPrompt?.(buildOptionAgentPrompt(draft, activePicked, contract), { replace: true, ticker });
-  };
+  const label = draft.spread?.underlying_symbol ?? activePicked?.symbol ?? contract?.symbol ?? "Option";
+  const draftReview = useWorkspaceReview({
+    label: `${label} · local-only draft feedback`,
+    automatic: 20,
+    evidenceKey: JSON.stringify(draft),
+    findings: optionDraftFindings(draft, sizingCurrent ? contract?.sizing : undefined),
+  });
 
-  return <form className="foundation-card option-editor" data-agent-hidden="" aria-label="Option plan"
+  return <form id={draftReview.id} tabIndex={-1} className="foundation-card option-editor" data-agent-hidden="" aria-label="Option plan"
     onSubmit={(event) => { event.preventDefault(); if (sizingCurrent && !save.isPending) save.mutate(); }}>
     <header className="option-editor-heading">
       <div className="option-editor-title">
         <span className="plan-type-icon option"><GitFork aria-hidden="true" size={18} /></span>
         <div>
           <h2>{plan ? (isSpread ? "Edit vertical spread plan" : "Edit option plan") : "Plan an option"}</h2>
-          <p>{isSpread ? "Defined-risk vertical debit spread, sized strictly to your dollar risk budget."
+          <p data-review-field="option_anchor" tabIndex={-1}>{isSpread ? "Defined-risk vertical debit spread, sized strictly to your dollar risk budget."
             : "Long single-leg call or put, sized strictly to your dollar risk budget."}</p>
         </div>
       </div>
       <div className="option-editor-head-actions">
-        {openAgentPrompt && draft.conid > 0 && <Button type="button" onClick={askAgent}>
-          <MessageSquare size={14} aria-hidden="true" /> Ask Agent
+        {draftReview.open && <Button type="button" onClick={draftReview.open}>
+          <MessageSquare size={14} aria-hidden="true" /> Review draft
         </Button>}
         <Button type="button" disabled={save.isPending} onClick={close}>Close editor</Button>
       </div>
@@ -67,9 +69,9 @@ export function PlanEditor({ plan, close }: { plan?: Plan; close: () => void }) 
         <div className="option-right-body">
           <h3>Premium and risk</h3>
           <div className="option-premium-fields">
-            <label>Option premium limit ($)<input aria-label="Option premium limit" inputMode="decimal" placeholder="e.g. 4.20"
+            <label>Option premium limit ($)<input data-review-field="entry" aria-label="Option premium limit" inputMode="decimal" placeholder="e.g. 4.20"
               value={draft.entry} onChange={(event) => { lastAutoEntry.current = null; update({ entry: event.target.value }); }} /></label>
-            <label>Risk budget ($)<input aria-label="Risk budget" inputMode="decimal" placeholder="500" value={draft.risk_budget}
+            <label>Risk budget ($)<input data-review-field="risk_budget" aria-label="Risk budget" inputMode="decimal" placeholder="500" value={draft.risk_budget}
               onChange={(event) => update({ risk_budget: event.target.value })} /></label>
           </div>
           <OptionEstimate state={state} />

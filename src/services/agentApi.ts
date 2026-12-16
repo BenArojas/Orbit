@@ -5,6 +5,7 @@ import type {
   Screenshot, ScreenshotCheck, ThesisInput, ThesisProposal,
 } from "@/types/agent";
 import type { ChallengeReply, ChallengeRequest } from "@/types/setupChallenge";
+import type { ReviewResponse, ReviewSelection, ReviewSnapshot } from "@/types/agentReview";
 
 export const agentApi = {
   status: (signal?: AbortSignal) => sidecarRequest<AgentStatus>("GET", "/agent/status", undefined, signal),
@@ -17,6 +18,10 @@ export const agentApi = {
     sidecarRequest<AgentReply>("POST", "/agent/turn", { message, connection, checkin_id }),
   critique: (body: CritiqueRequest) =>
     sidecarRequest<CritiqueResponse>("POST", "/agent/critique", body),
+  review: (selection: ReviewSelection, signal: AbortSignal) =>
+    sidecarRequest<ReviewResponse>("POST", "/agent/critique", { selection }, signal),
+  explainReview: (message: string, connection: ProviderSelection, selection: ReviewSelection, review_id: string, signal: AbortSignal) =>
+    sidecarRequest<AgentReply & { review?: ReviewSnapshot }>("POST", "/agent/turn", { message, connection, selection, review_id }, signal),
   debrief: (body: DebriefRequest) =>
     sidecarRequest<DebriefResponse>("POST", "/agent/debrief", body),
   checkins: (signal?: AbortSignal) => sidecarRequest<{ items: CheckIn[] }>("GET", "/agent/check-ins", undefined, signal),

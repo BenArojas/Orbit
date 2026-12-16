@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import type { CompactBar } from "@/types/marketScanner";
 import type { DiscoveryRow, SetupPreviewProps } from "@/types/ideasDiscovery";
+import type { WorkspaceReview } from "@/types/agentReview";
+import { useWorkspaceReview } from "../../agent/useAgentReviewWorkspace";
 import type { SetupScanRow } from "@/types/ideaSetup";
 import { playbookNames } from "../api";
 import { liveQuoteExpiry, evidenceSentence, referenceLevelInfo } from "../domain/discoveryRows";
@@ -169,7 +171,8 @@ function EvidenceSummary({
   );
 }
 
-export function SetupPreview({ discovery, open, onAskAboutSetup, comparison }: SetupPreviewProps) {
+export function SetupPreview({ discovery, open, onAskAboutSetup, comparison, review }: SetupPreviewProps & { review?: WorkspaceReview | null }) {
+  const agentReview = useWorkspaceReview(review ?? null);
   const { selectedRow, selection, connected, activePlaybooks, posture } = discovery;
   const [whyOpen, setWhyOpen] = useState(false);
 
@@ -204,8 +207,8 @@ export function SetupPreview({ discovery, open, onAskAboutSetup, comparison }: S
   const sentence = evidenceSentence(selectedRow, activePb);
 
   return (
-    <article className="discovery-preview-pane" aria-label={`Selected setup ${selectedRow.candidate.symbol}`}>
-      <header className="discovery-preview-head">
+    <article id={agentReview.id} tabIndex={-1} className="discovery-preview-pane" aria-label={`Selected setup ${selectedRow.candidate.symbol}`}>
+      <header className="discovery-preview-head" data-review-field="setup" tabIndex={-1}>
         <div className="discovery-preview-title">
           <h3>{selectedRow.candidate.symbol}</h3>
           {activePb && <span className="discovery-playbook-badge">{playbookNames[activePb]}</span>}
@@ -263,6 +266,7 @@ export function SetupPreview({ discovery, open, onAskAboutSetup, comparison }: S
               Compare {comparison.compareCount}
             </button>
           )}
+          {agentReview.open && <Button type="button" onClick={agentReview.open}>Review setup</Button>}
           <Button
             type="button"
             className="discovery-open-chart"
@@ -281,6 +285,9 @@ export function SetupPreview({ discovery, open, onAskAboutSetup, comparison }: S
             posture={posture}
             open={open}
             onAskAboutSetup={onAskAboutSetup}
+            selectedPlaybook={activePb}
+            onPlaybookChange={discovery.setChosenPlaybook}
+            onReview={agentReview.open}
           />
         </div>
       )}

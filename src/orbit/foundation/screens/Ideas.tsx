@@ -12,6 +12,7 @@ import { MarketDetailsPanel } from "../ideas/MarketDetailsPanel";
 import { StockWatchlistControl } from "../ideas/StockWatchlistControl";
 import { StockWorkspaceHeader, type StockView } from "../ideas/StockWorkspaceHeader";
 import { Setups } from "../ideas/Setups";
+import { setupReviewSelection } from "../ideas/useSetupComparison";
 import { challengeAvailability } from "../ideas/domain/setupChallenge";
 import { LiveScanner } from "../ideas/LiveScanner";
 import { DiscoveryControls } from "../ideas/components/DiscoveryControls";
@@ -113,7 +114,7 @@ function IdeasWorkspace({ guide, state, market, pool, discovery }: IdeasWorkspac
   return <div className="workspace-content ideas-workspace">
     {!selected && guide.invite && <FirstRunInvite begin={guide.begin} dismiss={guide.dismiss} />}
     {!selected && guide.exploring && <FirstRunExplore guide={guide} scan={scan} />}
-    {selected ? <SelectedIdeasWorkspace {...{ guide, state, candidates: pool.data, search, stock: selected }} />
+    {selected ? <SelectedIdeasWorkspace {...{ guide, state, candidates: pool.data, search, discovery, stock: selected }} />
       : <IdeasMarketLayout market={market} discovery={discovery} search={search} tab={tab} setTab={setTab}><div ref={results} tabIndex={-1}>
       {(["Leaders", "Watchlists"] as string[]).includes(tab) && !pool.data && <p role="status">
         {pool.error ? errorText(pool.error) : market.sidecarStatus === "error" ? "Orbit’s data service is unavailable." : "Loading candidate pool…"}
@@ -131,11 +132,13 @@ function IdeasWorkspace({ guide, state, market, pool, discovery }: IdeasWorkspac
   </div>;
 }
 
-function SelectedIdeasWorkspace({ guide, state, candidates, search, stock }: {
+function SelectedIdeasWorkspace({ guide, state, candidates, search, discovery, stock }: {
   guide: IdeasWorkspaceProps["guide"]; state: IdeasWorkspaceProps["state"];
-  candidates: IdeasWorkspaceProps["pool"]["data"]; search: ReactNode; stock: Candidate;
+  candidates: IdeasWorkspaceProps["pool"]["data"]; search: ReactNode; stock: Candidate; discovery: DiscoveryState;
 }) {
   const { mode, setMode, setSelected } = state;
+  const setupRow = discovery.allRows.find((row) => row.candidate.conid === stock.conid);
+  const setupContext = setupRow ? setupReviewSelection(discovery, setupRow) : undefined;
   return <>
     <StockWorkspaceHeader stock={stock} view={mode} onView={setMode} search={search}
       onBack={() => { setSelected(null); guide.closeDraft(); }}
@@ -149,7 +152,7 @@ function SelectedIdeasWorkspace({ guide, state, candidates, search, stock }: {
     <Suspense fallback={<p role="status">Loading {mode}…</p>}>{mode === "chart" ?
       <ChartPlanWorkspace key={stock.conid} instrument={stock} paperOnly={guide.exploring}
         startOpen={guide.paperDraft === stock.conid} onClose={guide.closeDraft} onSaved={guide.exploring ? guide.review : undefined}
-        chart={(draftPanel, draftAction, planLevels) => <IdeasChart name={stock} draftPanel={draftPanel} draftAction={draftAction} planLevels={planLevels} />} />
+        chart={(draftPanel, draftAction, planLevels) => <IdeasChart name={stock} setupContext={setupContext} draftPanel={draftPanel} draftAction={draftAction} planLevels={planLevels} />} />
       : <Compare name={stock} candidates={candidates?.items ?? []} onSelect={(next) => { guide.closeDraft(); setSelected(next); }} />}
     </Suspense>
   </>;

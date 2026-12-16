@@ -128,6 +128,16 @@ class PlanStore:
         row = await self._run_read(lambda: self._fetchone("SELECT payload FROM engine_plans WHERE id=?", (plan_id,)))
         return json.loads(row["payload"]) if row else None
 
+    async def engine_plan_review_bindings(self, plan_ids: list[str]) -> dict[str, str]:
+        if not plan_ids:
+            return {}
+        placeholders = ", ".join("?" for _ in plan_ids)
+        rows = await self._run_read(lambda: self._fetchall(
+            f"SELECT plan_id, account_hash FROM engine_bindings WHERE plan_id IN ({placeholders})",
+            tuple(plan_ids),
+        ))
+        return {row["plan_id"]: row["account_hash"] for row in rows}
+
     async def engine_plans(self):
         rows = await self._run_read(lambda: self._fetchall("SELECT payload FROM engine_plans ORDER BY id"))
         return [json.loads(r["payload"]) for r in rows]

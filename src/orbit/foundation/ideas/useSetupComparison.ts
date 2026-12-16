@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DiscoveryState } from "@/types/ideasDiscovery";
+import type { SetupReviewSelection } from "@/types/agentReview";
+import type { DiscoveryRow } from "@/types/ideasDiscovery";
 import type { ComparisonCase, ComparisonInput, ComparisonState } from "@/types/setupComparison";
 import { buildComparison } from "./domain/setupComparison";
 
@@ -45,6 +47,29 @@ function toComparisonInput(discovery: DiscoveryState): ComparisonInput {
     selection: discovery.selection,
     metadataByConid: discovery.metadataByConid,
     leaderRevision: discovery.leaderRevision,
+  };
+}
+
+export function setupReviewSelection(discovery: DiscoveryState, row: DiscoveryRow, comparison?: ComparisonState): SetupReviewSelection {
+  const { connectionId, filters, metadataByConid, selection, selectedRow } = discovery;
+  const selected = selectedRow?.candidate.conid === row.candidate.conid;
+  const playbook = (selected ? selection.chosenPlaybook : null) ?? row.primaryPlaybook ?? row.nearMiss?.evaluation.id;
+  const current = connectionId && metadataByConid.get(row.candidate.conid)?.connectionId === connectionId;
+  const compare = current && comparison?.expanded && comparison.status === "current"
+    && comparison.activeCase.playbookId === playbook;
+  const peers = compare ? comparison.activeCase.peers.flatMap(({ conid }) => {
+    const peer = discovery.rankedVisibleRows.find((candidate) => candidate.candidate.conid === conid);
+    const ref = metadataByConid.get(conid)?.connectionId === connectionId ? peer?.evidence?.evidence_ref : null;
+    return ref ? [ref] : [];
+  }) : [];
+  const sector = discovery.sectors.find((item) => item.symbol === row.sectorEtf && item.coverage !== "missing");
+  return {
+    kind: "setup", conid: row.candidate.conid, timeframe: "1d", connection_id: connectionId,
+    selected_ref: current ? row.evidence?.evidence_ref : undefined,
+    peer_refs: peers, sector_ref: current ? sector?.sector_ref : undefined,
+    snapshot_id: current ? metadataByConid.get(row.candidate.conid)?.snapshotId : undefined,
+    source: filters.source,
+    playbook_id: playbook && discovery.activePlaybooks.includes(playbook) ? playbook : undefined,
   };
 }
 

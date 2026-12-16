@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Ellipsis, GitFork, Radio } from "lucide-react";
 import { Button } from "@ui-sdk/react/button";
 import { markSubmitAuthorized } from "@/lib/latencyMarks";
-import { useAgentCoachingTrigger } from "../agent/useAgentCoaching";
+import { useWorkspaceReview } from "../agent/useAgentReviewWorkspace";
 import { RiskAddingButton } from "../safety";
 import { planError, plansApi, type Plan } from "./api";
 import { usePlanSubmission } from "./usePlanSubmission";
@@ -44,10 +44,10 @@ function ScenarioNodeRow({ saved, node, plan }: { saved: ScenarioNodeRecord; nod
   const status = reference && (!node || current?.surface_state === "watching") ? "Reference plan"
     : current?.surface_state.replace(/_/g, " ") ?? (node ? "Refresh to check this revision" : "Saved");
   const condition = saved.trigger_condition && { above: "≥", below: "≤", at_level: "near" }[saved.trigger_condition];
-  return <li className="scenario-node" data-surface={current?.surface_state ?? "inactive"}>
+  return <li className="scenario-node" data-review-node={saved.id} tabIndex={-1} data-surface={current?.surface_state ?? "inactive"}>
     <div className="scenario-node-row">
       <strong>{saved.label}</strong>
-      <b className="scenario-level" data-direction={saved.trigger_condition}>
+      <b className="scenario-level" data-review-field="trigger" tabIndex={-1} data-direction={saved.trigger_condition}>
         {condition && saved.trigger_price ? `${condition} $${saved.trigger_price}` : saved.branch_kind.replace(/_/g, " ")}
       </b>
       {plan && <span>{plan.draft.instrument === "stock" ? "Stock" : plan.draft.spread ? "Spread" : "Option"} ·
@@ -68,11 +68,10 @@ function ScenarioNodeRow({ saved, node, plan }: { saved: ScenarioNodeRecord; nod
   </li>;
 }
 
-function ScenarioActions({ onAdd, onDelete, refresh, treeId }: {
-  onAdd?: () => void; onDelete: () => void; refresh: () => void; treeId: string;
+function ScenarioActions({ onAdd, onDelete, refresh, onReview }: {
+  onAdd?: () => void; onDelete: () => void; refresh: () => void; onReview?: () => void;
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
-  const openCoaching = useAgentCoachingTrigger();
   const close = () => { if (menu.current) menu.current.open = false; };
   return <details className="scenario-actions" ref={menu}
     onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) close(); }}
@@ -81,7 +80,7 @@ function ScenarioActions({ onAdd, onDelete, refresh, treeId }: {
     <div onClick={close}>
       {onAdd && <Button type="button" onClick={onAdd}>Add alternative</Button>}
       <Button type="button" onClick={refresh}>Refresh</Button>
-      {openCoaching && <Button type="button" onClick={() => openCoaching({ kind: "critique", scenarioTreeId: treeId })}>
+      {onReview && <Button type="button" onClick={onReview}>
         Devil's Advocate</Button>}
       <Button type="button" onClick={onDelete}>Delete</Button>
     </div>
@@ -97,23 +96,24 @@ function ScenarioTreeCard({
   const [watching, setWatching] = useState(false);
   if (!selected && !watching) return null;
   return <ScenarioMonitor tree={tree} plansById={plansById} onDelete={onDelete} onAdd={onAdd}
-    watching={watching} onToggle={() => setWatching(v => !v)} />;
+    watching={watching} selected={selected} onToggle={() => setWatching(v => !v)} />;
 }
 
-function ScenarioMonitor({ tree, plansById, onDelete, onAdd, watching, onToggle }: {
+function ScenarioMonitor({ tree, plansById, onDelete, onAdd, watching, selected, onToggle }: {
   tree: ScenarioTreeRecord; plansById: Map<string, Plan>; onDelete: () => void; onAdd?: () => void;
-  watching: boolean; onToggle: () => void;
+  watching: boolean; selected: boolean; onToggle: () => void;
 }) {
   const { live, error, refresh, unavailable } = useScenarioTreeWatch(tree.id, watching);
 
-  return <article className="foundation-card plan-card scenario-tree-card" data-agent-hidden="">
+  const review = useScenarioReview(tree, plansById, selected, live?.checked_at);
+  return <article id={review.id} tabIndex={-1} className="foundation-card plan-card scenario-tree-card" data-agent-hidden="">
     <header className="option-editor-heading">
       <h3>{tree.name}{!tree.name.startsWith(tree.underlying_symbol) && ` · ${tree.underlying_symbol}`}</h3>
       <Button type="button" aria-pressed={watching} onClick={onToggle}>
         <Radio size={16} /> {watching ? "Stop watching" : "Watch live"}
       </Button>
       <ScenarioActions onAdd={tree.nodes.length < 7 ? onAdd : undefined}
-        onDelete={onDelete} refresh={refresh} treeId={tree.id} />
+        onDelete={onDelete} refresh={refresh} onReview={review.open} />
     </header>
     {live?.underlying_price != null && <p>{live.market_data_type === "delayed" ? "Delayed" : "Live"} {tree.underlying_symbol}: <strong>${live.underlying_price.toFixed(2)}</strong> · Never auto-executes</p>}
     {unavailable && <p role="status">Current quote unavailable. Confirmation is paused.</p>}
@@ -125,6 +125,24 @@ function ScenarioMonitor({ tree, plansById, onDelete, onAdd, watching, onToggle 
       ))}
     </ul>
   </article>;
+}
+
+function useScenarioReview(tree: ScenarioTreeRecord, plansById: Map<string, Plan>, selected: boolean, observedAt?: string) {
+  const linked = tree.nodes.map((node) => plansById.get(node.plan_id));
+  return useWorkspaceReview(!selected ? null : {
+    label: tree.name, automatic: 5, evidenceKey: tree.updated_at, observedAt,
+    ...(linked.length > 0 && linked.every((plan) => plan != null)
+      ? { selection: {
+        kind: "scenario", scenario_tree_id: tree.id, updated_at: tree.updated_at,
+        revisions: Object.fromEntries(linked.map((plan) => [plan.id, plan.revision])),
+      } }
+      : { findings: [{
+        code: "missing_link", title: "Scenario link unavailable", severity: "warning",
+        detail: "One or more linked plans are missing or still loading.",
+        evidence: [], recheck: "Check the linked plans before reviewing the branch conditions.",
+        field: null, node_id: null,
+      }] }),
+  });
 }
 
 export function ScenarioTreePanel({ plans }: { plans: Plan[] }) {
