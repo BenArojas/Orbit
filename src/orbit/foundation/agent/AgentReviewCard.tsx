@@ -1,3 +1,7 @@
+import type { ReactNode } from "react";
+import type { WorkspaceAction } from "@/types/agentActions";
+import { AgentNextAction } from "./components/AgentNextAction";
+import { RefreshCw } from "lucide-react";
 import { Button } from "@ui-sdk/react/button";
 import type { RegisteredReview, ReviewFinding } from "@/types/agentReview";
 import type { useAgentReview } from "./useAgentReview";
@@ -13,43 +17,53 @@ function Finding({ finding, onFocus }: { finding: ReviewFinding; onFocus: (findi
   </li>;
 }
 
-export function AgentReviewCard({ target, review, connected, provider, occupied, onClear, onFocus }: {
+export function AgentReviewCard({ target, review, connected, provider, occupied, onClear, onFocus, onOpen, starters, includeHistory }: {
+  includeHistory: boolean;
+  starters: ReactNode;
   target: RegisteredReview; review: ReturnType<typeof useAgentReview>; connected: boolean; provider: string; occupied: boolean;
+  onOpen: (action: WorkspaceAction) => void;
   onClear: () => void; onFocus: (finding: ReviewFinding) => void;
 }) {
   const { current, previous, explanation, pending } = review;
   const observed = current?.observed_at ?? target.observedAt;
   const validObservation = observed && Number.isFinite(Date.parse(observed));
   const canExplain = current?.status === "ready" && !!current.review_id;
+  const findings = current?.findings ?? [];
+  const split = starters && findings.length > 1 ? 1 : findings.length;
+  const label = current?.label ?? target.label;
+  const title = "selection" in target && ["setup", "chart"].includes(target.selection.kind)
+    ? label.split(" · ").slice(1).join(" · ") || (target.selection.kind === "setup" ? "Setup review" : "Chart review")
+    : label;
   return <section className="dock-coaching dock-review" aria-label="Context review">
     <header className="dock-coaching-header">
-      <strong>{current?.label ?? target.label}</strong>
+      <strong>{title}</strong>
+      <Button type="button" aria-label="Refresh local review" title="Refresh local review" disabled={occupied || !!pending} onClick={review.run}>
+        <RefreshCw size={14} aria-hidden="true" />
+      </Button>
       <Button type="button" onClick={onClear}>Clear context</Button>
     </header>
-    <p className="dock-coaching-privacy">{validObservation
-      ? <>Observed <time dateTime={observed}>{new Date(observed).toLocaleString()}</time></>
-      : "Observation time unavailable"}</p>
-    {previous && <p className="dock-coaching-summary" role="status">Earlier review · {previous}. Review the current evidence again.</p>}
-    <div className="dock-review-actions">
-      <Button type="button" disabled={occupied || !!pending} onClick={review.run}>
-        {pending === "local" ? "Reviewing…" : current ? "Refresh local review" : "Review locally"}
-      </Button>
-    </div>
+    {pending === "local" ? <p role="status">Checking the evidence…</p> : validObservation &&
+      <p className="dock-coaching-privacy">Observed <time dateTime={observed}>{new Date(observed).toLocaleString()}</time></p>}
+    {previous && !current && !pending && <p role="status">The selection changed. Checking the current evidence…</p>}
     {current?.status === "changed" && <p role="status">Evidence changed. Refresh the local review.</p>}
     {current?.status === "unavailable" && <p role="status">Local review is unavailable.</p>}
     {current?.status === "insufficient" && <p role="status">Available evidence is insufficient for a provider explanation.</p>}
-    {current?.findings.length ? <ul className="coaching-checks">{current.findings.map((finding, index) =>
+    {findings.length ? <ul className="coaching-checks">{findings.slice(0, split).map((finding, index) =>
       <Finding key={`${finding.code}-${index}`} finding={finding} onFocus={onFocus} />)}</ul> : null}
     {canExplain && <div className="dock-review-explain">
-      <p className="dock-coaching-privacy">{connected
-        ? `For a review question, ${provider} receives your message, aliases and categories of verified findings. Prices, plan sizes and identifiers from the review stay on this Mac.`
-        : "Provider unavailable. Your local review is available above."}</p>
-      <Button type="button" disabled={!connected || occupied || !!pending} onClick={() => { void review.explain(); }}>
-        {pending === "explanation" ? "Requesting explanation…" : "Request provider explanation"}
-      </Button>
+      {connected && explanation?.status !== "answered" && <Button type="button" disabled={occupied || !!pending}
+        title={`Share your question and verified finding categories with ${provider}`}
+        onClick={() => { void review.explain(undefined, includeHistory); }}>
+        {pending === "explanation" ? "Thinking…" : "Explain this to me"}
+      </Button>}
     </div>}
-    {explanation && <p className="dock-coaching-body agent-answer">
-      {explanation.status === "answered" ? explanation.content : "Provider explanation unavailable."}
-    </p>}
+    {current && <ol>{review.dialogue.exchanges.map(({ id, question, reply }) => <li key={id}>
+      <p className="dock-message dock-question">{question}</p>
+      <p className="dock-coaching-body agent-answer">{reply?.status === "unavailable" ? "Provider explanation unavailable." : reply?.content ?? "Thinking…"}</p>
+    </li>)}</ol>}
+    {current && !pending && !occupied && <AgentNextAction key={current.review_id} target={target} snapshot={current} onOpen={onOpen} />}
+    {starters}
+    {split < findings.length && <ul className="coaching-checks">{findings.slice(split).map((finding, index) =>
+      <Finding key={finding.code + index} finding={finding} onFocus={onFocus} />)}</ul>}
   </section>;
 }

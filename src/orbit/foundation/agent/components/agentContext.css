@@ -1,0 +1,11 @@
+.agent-context-line { display:flex; align-items:center; gap:5px; margin:0 14px; font-size:12px; min-width:0; overflow-wrap:anywhere; }
+.agent-dock .agent-context-line > button { display:grid; place-items:center; padding:4px; min-height:28px; min-width:28px; border:0; background:transparent; color:inherit; }
+.agent-sharing-position { z-index:10; }
+.agent-sharing { background:var(--card); color:var(--ink); padding:14px; border:1px solid var(--edge); border-radius:10px; box-shadow:0 8px 24px #0002; width:min(280px, 85vw); max-height:var(--available-height); overflow:auto; font-size:13px; }
+.agent-sharing h2 { font-size:14px; margin:0; }
+.agent-dock .agent-sharing p { color:var(--ink2); margin:8px 0; }
+.agent-sharing label { display:flex; align-items:center; gap:6px; }
+.agent-sharing input { width:16px; height:16px; }
+
+.agent-context-line .agent-reset { margin-left:auto; white-space:nowrap; font-size:12px; }
+.agent-sharing { overflow-wrap:anywhere; }

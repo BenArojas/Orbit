@@ -11,6 +11,7 @@ import { OptionsCopilotBuilder } from "../plans/OptionsCopilotBuilder";
 import { ScenarioTreePanel } from "../plans/ScenarioTreePanel";
 import { PlansEmptyState } from "../plans/PlansEmptyState";
 import { PlansHeader } from "../plans/PlansHeader";
+import { QueryReadStatus } from "../components/QueryReadStatus";
 import { WorkingDrafts } from "../plans/WorkingDrafts";
 import { useAgentWorkspaceTicker } from "../agent/useAgentWorkspaceTicker";
 import { ChartPlanWorkspace } from "../plans/ChartPlanWorkspace";
@@ -100,16 +101,14 @@ export default function Plans() {
     {editing && editing !== "new" && editing !== "copilot" && <PlanEditor key={editing === "option" ? "option" : `${editing.id}:${editing.revision}`} plan={editing === "option" ? undefined : editing} close={close} />}
     {empty && !editing && <PlansEmptyState onStock={() => setEditing("new")} onOption={() => setEditing("option")} />}
     <ScenarioTreePanel plans={plans.data?.items ?? []} />
-    {drafts.error && <p role="alert">Couldn’t load working drafts. <Button onClick={() => void drafts.refetch()}>Retry</Button></p>}
+    <QueryReadStatus name="working drafts" query={drafts} />
     <WorkingDrafts drafts={drafts.data?.items ?? []} reopen={setWorkingDraft} onDiscard={(draft) => discardDraft.mutateAsync(draft)} compact={editing === "copilot"} />
-    <PlanLists plans={plans} edit={setEditing} />
+    <QueryReadStatus name="plans" query={plans} />
+    <PlanLists allowAgentEdit={!editing} items={plans.data?.items ?? []} edit={setEditing} />
   </div>;
 }
 
-function PlanLists({ plans, edit }: { plans: { data?: { items: Plan[] }; error: unknown; isPending: boolean }; edit: (plan: Plan) => void }) {
-  if (plans.error && !plans.data) return <p role="alert">{planError(plans.error)}</p>;
-  if (plans.isPending) return <p role="status">Loading plans…</p>;
-  const items = plans.data?.items ?? [];
+function PlanLists({ items, edit, allowAgentEdit }: { items: Plan[]; allowAgentEdit: boolean; edit: (plan: Plan) => void }) {
   const draftable = items.filter((plan) => !plan.order_state || plan.order_state.status === "not_submitted");
   if (!items.length) return null;
   return <>
@@ -121,7 +120,7 @@ function PlanLists({ plans, edit }: { plans: { data?: { items: Plan[] }; error: 
       return <section key={label} aria-label={label}>
         <h2>{label}</h2>
         <div className="plan-grid">{list.map((plan) =>
-          <PlanCard key={`${plan.id}:${plan.revision}`} plan={plan} edit={() => edit(plan)} />)}</div>
+          <PlanCard key={`${plan.id}:${plan.revision}`} plan={plan} allowAgentEdit={allowAgentEdit} edit={() => edit(plan)} />)}</div>
       </section>;
     })}
   </>;

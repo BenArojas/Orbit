@@ -246,7 +246,7 @@ class MarketAssessmentService:
     async def _attach_extended_from_task(
         self,
         indices: list[MarketInstrumentEvidence],
-        ext_task: asyncio.Task[Any] | None,
+        ext_task: asyncio.Future[Any] | None,
         expected: dt.date,
         market_open: bool,
         now: dt.datetime,
@@ -314,13 +314,13 @@ class MarketAssessmentService:
         fetch_history = getattr(self.ibkr, "history_bars", self.ibkr.history_fresh)
         ext_fetch = getattr(self.ibkr, "extended_intraday_bars", None) if not market_open else None
         ext_task = (
-            asyncio.create_task(asyncio.gather(
+            asyncio.gather(
                 *(ext_fetch(conids[symbol]) if symbol in conids else asyncio.sleep(0, result=None) for symbol in INDEX_SYMBOLS),
                 return_exceptions=True,
-            ))
+            )
             if ext_fetch is not None else None
         )
-        histories = await asyncio.gather(
+        history_batch = asyncio.gather(
             *(
                 fetch_history(conids[symbol], period="1y", bar="1d", outside_rth=False)
                 if symbol in conids else asyncio.sleep(0, result=None)
@@ -328,6 +328,13 @@ class MarketAssessmentService:
             ),
             return_exceptions=True,
         )
+        try:
+            histories = await history_batch
+        except asyncio.CancelledError:
+            if ext_task is not None:
+                ext_task.cancel()
+                await asyncio.gather(ext_task, return_exceptions=True)
+            raise
         bars_by_symbol: dict[str, dict[dt.date, float]] = {}
         fetch_issues: dict[str, str] = {}
         for symbol, raw in zip(ALL_SYMBOLS, histories):

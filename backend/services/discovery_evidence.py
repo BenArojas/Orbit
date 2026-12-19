@@ -135,11 +135,13 @@ class DiscoveryEvidenceService:
         self._mono = mono
         self._cache: OrderedDict[tuple[Any, ...], Evidence] = OrderedDict()
         self._histories: OrderedDict[tuple, tuple] = OrderedDict()
+        self._verified_stocks: OrderedDict[tuple[str, int], tuple[float, dict]] = OrderedDict()
         self.comparisons = ComparisonRegistry(now_utc=self._now_utc, mono=self._mono)
 
     def reset(self) -> None:
         self._cache.clear()
         self._histories.clear()
+        self._verified_stocks.clear()
         self.comparisons.reset()
         pool = getattr(self._a, "_quote_pool", None)
         if pool is not None and hasattr(pool, "release_discovery"):
@@ -313,6 +315,12 @@ class DiscoveryEvidenceService:
         if (not symbol or symbol != fallback_symbol.upper() or meta.get("conid", conid) != conid
                 or meta.get("secType", "STK") != "STK"):
             raise ValueError("Unverified discovery contract")
+        if meta.get("secType") == "STK":
+            key = (connection_id, conid)
+            self._verified_stocks[key] = (self._mono() + 120, dict(meta))
+            self._verified_stocks.move_to_end(key)
+            if len(self._verified_stocks) > 150:
+                self._verified_stocks.popitem(last=False)
         quote, observed = await self._quote_with_observed(conid, meta, connection_id)
         spread = (quote.ask - quote.bid if quote and quote.entry_data_eligible
                   and quote.ask is not None and quote.bid is not None else None)
@@ -510,6 +518,18 @@ class DiscoveryEvidenceService:
         except Exception:
             self.comparisons.reject(ticket)
         return batch
+
+    def visible_prices(self, conids: list[int], connection_id: str) -> PriceBatch:
+        pool = getattr(self._a, "_quote_pool", None)
+        if connection_id == self._active_connection_id() and pool is not None:
+            now = self._mono()
+            visible = {}
+            for cid in conids[:6]:
+                record = self._verified_stocks.get((connection_id, cid))
+                if record and record[0] > now:
+                    visible[cid] = record[1]
+            pool.prioritize_visible_quotes(visible, _DISCOVERY_QUOTE_OWNER)
+        return self.prices(conids, connection_id)
 
     def prices(self, conids: list[int], connection_id: str | None) -> PriceBatch:
         now = self._now_utc()

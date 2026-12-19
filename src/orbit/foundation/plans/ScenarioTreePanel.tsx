@@ -5,6 +5,7 @@ import { markSubmitAuthorized } from "@/lib/latencyMarks";
 import { useWorkspaceReview } from "../agent/useAgentReviewWorkspace";
 import { RiskAddingButton } from "../safety";
 import { planError, plansApi, type Plan } from "./api";
+import { QueryReadStatus } from "../components/QueryReadStatus";
 import { usePlanSubmission } from "./usePlanSubmission";
 import { useScenarioTreeWatch, useScenarioTrees } from "./useScenarioTrees";
 import { ScenarioBuilder } from "./components/ScenarioBuilder";
@@ -47,7 +48,7 @@ function ScenarioNodeRow({ saved, node, plan }: { saved: ScenarioNodeRecord; nod
   return <li className="scenario-node" data-review-node={saved.id} tabIndex={-1} data-surface={current?.surface_state ?? "inactive"}>
     <div className="scenario-node-row">
       <strong>{saved.label}</strong>
-      <b className="scenario-level" data-review-field="trigger" tabIndex={-1} data-direction={saved.trigger_condition}>
+      <b className="scenario-level" data-agent-trigger={condition && saved.trigger_price ? "" : undefined} data-review-field="trigger" tabIndex={-1} data-direction={saved.trigger_condition}>
         {condition && saved.trigger_price ? `${condition} $${saved.trigger_price}` : saved.branch_kind.replace(/_/g, " ")}
       </b>
       {plan && <span>{plan.draft.instrument === "stock" ? "Stock" : plan.draft.spread ? "Spread" : "Option"} ·
@@ -105,8 +106,9 @@ function ScenarioMonitor({ tree, plansById, onDelete, onAdd, watching, selected,
 }) {
   const { live, error, refresh, unavailable } = useScenarioTreeWatch(tree.id, watching);
 
-  const review = useScenarioReview(tree, plansById, selected, live?.checked_at);
-  return <article id={review.id} tabIndex={-1} className="foundation-card plan-card scenario-tree-card" data-agent-hidden="">
+  const article = useRef<HTMLElement>(null);
+  const review = useScenarioReview(tree, plansById, selected, article, live?.checked_at);
+  return <article ref={article} id={review.id} tabIndex={-1} className="foundation-card plan-card scenario-tree-card" data-agent-hidden="">
     <header className="option-editor-heading">
       <h3>{tree.name}{!tree.name.startsWith(tree.underlying_symbol) && ` · ${tree.underlying_symbol}`}</h3>
       <Button type="button" aria-pressed={watching} onClick={onToggle}>
@@ -127,11 +129,13 @@ function ScenarioMonitor({ tree, plansById, onDelete, onAdd, watching, selected,
   </article>;
 }
 
-function useScenarioReview(tree: ScenarioTreeRecord, plansById: Map<string, Plan>, selected: boolean, observedAt?: string) {
+function useScenarioReview(tree: ScenarioTreeRecord, plansById: Map<string, Plan>, selected: boolean, article: React.RefObject<HTMLElement | null>, observedAt?: string) {
   const linked = tree.nodes.map((node) => plansById.get(node.plan_id));
+  const complete = linked.length > 0 && linked.every(plan => plan != null);
+  const triggers = tree.nodes.filter(node => node.trigger_condition && node.trigger_price);
   return useWorkspaceReview(!selected ? null : {
     label: tree.name, automatic: 5, evidenceKey: tree.updated_at, observedAt,
-    ...(linked.length > 0 && linked.every((plan) => plan != null)
+    ...(complete
       ? { selection: {
         kind: "scenario", scenario_tree_id: tree.id, updated_at: tree.updated_at,
         revisions: Object.fromEntries(linked.map((plan) => [plan.id, plan.revision])),
@@ -142,7 +146,9 @@ function useScenarioReview(tree: ScenarioTreeRecord, plansById: Map<string, Plan
         evidence: [], recheck: "Check the linked plans before reviewing the branch conditions.",
         field: null, node_id: null,
       }] }),
-  });
+  }, complete && triggers.length === 1 ? {
+    focusTrigger: () => article.current?.querySelector<HTMLElement>("[data-agent-trigger]")?.focus(),
+  } : undefined);
 }
 
 export function ScenarioTreePanel({ plans }: { plans: Plan[] }) {
@@ -166,7 +172,7 @@ export function ScenarioTreePanel({ plans }: { plans: Plan[] }) {
       </select>}
       {!editing && <Button type="button" onClick={() => setEditing("new")}>New scenario</Button>}
     </header>
-    {list.isError && <p role="alert">Couldn’t load scenarios. <Button onClick={() => void list.refetch()}>Retry</Button></p>}
+    <QueryReadStatus name="scenarios" query={list} />
     {remove.error && <p role="alert">{planError(remove.error)}</p>}
     {(editing === "new" || tree) && <ScenarioBuilder plans={plans} tree={tree} onClose={close} />}
     <div className="plan-grid">

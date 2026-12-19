@@ -5,9 +5,10 @@ import type { DiscoveryRow, SetupPreviewProps } from "@/types/ideasDiscovery";
 import type { WorkspaceReview } from "@/types/agentReview";
 import { useWorkspaceReview } from "../../agent/useAgentReviewWorkspace";
 import type { SetupScanRow } from "@/types/ideaSetup";
-import { playbookNames } from "../api";
-import { liveQuoteExpiry, evidenceSentence, referenceLevelInfo } from "../domain/discoveryRows";
+import { playbookNames, type Candidate } from "../api";
+import { liveQuoteExpiry, evidenceIssue, evidenceSentence, referenceLevelInfo } from "../domain/discoveryRows";
 import { SetupDetailsPane } from "../SetupDetailsPane";
+import { quoteDisplay } from "../domain/quoteDisplay";
 
 function CompactCandlesChart({
   bars,
@@ -134,7 +135,7 @@ function toSetupScanRow(row: DiscoveryRow): SetupScanRow {
     complete,
     match: row.matchedPlaybooks[0] ?? undefined,
     near: row.nearMiss ?? undefined,
-    issue: row.errorCode ? `Evidence error: ${row.errorCode}` : undefined,
+    issue: row.errorCode ? evidenceIssue(row.errorCode) : undefined,
   };
 }
 
@@ -171,10 +172,18 @@ function EvidenceSummary({
   );
 }
 
-export function SetupPreview({ discovery, open, onAskAboutSetup, comparison, review }: SetupPreviewProps & { review?: WorkspaceReview | null }) {
-  const agentReview = useWorkspaceReview(review ?? null);
+export function SetupPreview({ discovery, open, onAskAboutSetup, comparison, review, openWatchlists }: SetupPreviewProps & {
+  review?: WorkspaceReview | null;
+  openWatchlists?: (stock: Candidate) => void;
+}) {
   const { selectedRow, selection, connected, activePlaybooks, posture } = discovery;
   const [whyOpen, setWhyOpen] = useState(false);
+  const agentReview = useWorkspaceReview(review ?? null, selectedRow ? {
+    showRules: () => setWhyOpen(true),
+    openChart: () => open(selectedRow.asCandidate),
+    compareSetups: connected && comparison?.canExpand && !comparison.expanded ? comparison.expand : undefined,
+    openWatchlists: connected && openWatchlists ? () => openWatchlists(selectedRow.asCandidate) : undefined,
+  } : undefined);
 
   useEffect(() => {
     if (!whyOpen) return;
@@ -200,10 +209,7 @@ export function SetupPreview({ discovery, open, onAskAboutSetup, comparison, rev
 
   const activePb = selection.chosenPlaybook ?? selectedRow.primaryPlaybook;
   const ref = referenceLevelInfo(selectedRow, activePb);
-  const livePrice =
-    connected && selectedRow.price && (selectedRow.price.state === "live" || selectedRow.price.state === "delayed")
-      ? selectedRow.price.last
-      : null;
+  const { last: livePrice, label } = quoteDisplay(selectedRow.price, connected);
   const sentence = evidenceSentence(selectedRow, activePb);
 
   return (
@@ -218,7 +224,7 @@ export function SetupPreview({ discovery, open, onAskAboutSetup, comparison, rev
         </div>
         <div className="discovery-preview-price">
           <strong>{livePrice !== null ? `$${livePrice.toFixed(2)}` : "—"}</strong>
-          {livePrice !== null && selectedRow.price?.state === "delayed" && <span>Delayed</span>}
+          {label && <span>{label}</span>}
         </div>
       </header>
 
@@ -227,13 +233,9 @@ export function SetupPreview({ discovery, open, onAskAboutSetup, comparison, rev
           Daily · Completed bars
           {selectedRow.evidence?.daily_as_of ? ` (${selectedRow.evidence.daily_as_of})` : ""}
         </span>
-        {connected && ref && ref.distancePct !== null && liveQuoteExpiry(selectedRow, Date.now()) !== null ? (
+        {connected && ref && ref.distancePct !== null && liveQuoteExpiry(selectedRow, Date.now()) !== null && (
           <span className="discovery-preview-dist">
             {ref.distancePct >= 0 ? "+" : ""}{ref.distancePct.toFixed(2)}% vs {ref.label}
-          </span>
-        ) : (
-          <span className="discovery-preview-dist" data-tone="warn">
-            {connected ? "Quote unavailable" : "Quote unavailable"}
           </span>
         )}
       </div>
@@ -278,7 +280,7 @@ export function SetupPreview({ discovery, open, onAskAboutSetup, comparison, rev
       </div>
 
       {whyOpen && (
-        <div className="discovery-why-panel">
+        <div className="discovery-why-panel" tabIndex={-1} data-review-field="rules">
           <SetupDetailsPane
             row={toSetupScanRow(selectedRow)}
             active={activePlaybooks}

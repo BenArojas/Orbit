@@ -452,7 +452,9 @@ class SectorService:
             if hit is not None:
                 return hit
         try:
-            raw = await self._fetch_sector_history(conid)
+            raw = None if force_refresh else self._cached_sector_history(conid, now)
+            if raw is None:
+                raw = await self._fetch_sector_history(conid)
             completed = completed_bars(raw, now)
         except Exception as exc:
             log.warning("rotation_strip: %s fetch failed: %s", conid, exc)
@@ -468,16 +470,23 @@ class SectorService:
             await _cache.set(cache_key, tail, ttl=3600)
         return tail
 
+    def _cached_sector_history(self, conid, now):
+        from services.tws_history_cache import completed_session_key
+
+        cache = getattr(getattr(self.ibkr, "adapter", None), "_history_cache", None)
+        return cache.get_bars(conid, "4 M", "1 day", completed_session_key(now)) if cache else None
+
     async def _fetch_sector_history(self, conid: int) -> dict:
+        fetch = getattr(self.ibkr, "history_bars", self.ibkr.history)
         adapter = getattr(self.ibkr, "adapter", None)
         budget = getattr(adapter, "_discovery_budget", None) if adapter is not None else None
         if budget is not None:
             return await budget.run(
                 f"sector_hist:{conid}:4m:1d",
-                lambda: self.ibkr.history(conid, period="4m", bar="1d"),
+                lambda: fetch(conid, period="4m", bar="1d"),
                 is_history=True,
             )
-        return await self.ibkr.history(conid, period="4m", bar="1d")
+        return await fetch(conid, period="4m", bar="1d")
 
     async def get_sector_rotation(self, force_refresh: bool = False) -> dict:
         """

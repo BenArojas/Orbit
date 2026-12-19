@@ -1,3 +1,4 @@
+import { verifyIdeasLayout } from "./ideasLayout.browser";
 import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -232,21 +233,7 @@ if (!gateway) test("Ideas journeys use Python evaluation, durable local edits, c
   await page.getByRole("button", { name: "Ideas", exact: true }).click();
   await page.getByRole("button", { name: "Thesis", exact: true }).click();
   await expect(page.getByLabel("Idea notes", { exact: true })).toHaveValue("NVDA: wait for a confirmed pullback.");
-  await page.reload();
-  await page.getByRole("button", { name: "Playbooks", exact: true }).click();
-  await expect(page.getByLabel("Leader pullback: Minimum published RS percentile")).toHaveValue("85");
-  await expect(page.getByLabel("Breakout in selective", { exact: true })).toBeChecked();
-  for (const theme of ["light", "dark"]) {
-    if (await page.locator(".plan-agent-shell").getAttribute("data-theme") !== theme) await page.getByRole("button", { name: "Toggle theme", exact: true }).click();
-    for (const width of [1024, 1280, 1440, 1920]) {
-      await page.setViewportSize({ width, height: 1100 });
-      for (const [tab, heading] of [["Setups", "Setups"], ["Scanner", "Whole-Market Live Scanner"], ["Leaders", "Leaders"], ["Watchlists", "Local watchlists"], ["Alerts", "Alerts"], ["Thesis", "Start from a thesis"], ["Playbooks", "Your playbooks"]]) {
-        await page.getByRole("button", { name: tab, exact: true }).click();
-        await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
-        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll("main, .workspace-content, .foundation-top, .agent-dock, .foundation-card")].every((el) => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
-      }
-    }
-  }
+  await verifyIdeasLayout(page, evidence);
   expect(mutations.some((path) => /orders|engine\/plans|arm|place|cancel/.test(path))).toBe(false);
   expect(errors).toEqual([]);
 });
@@ -583,6 +570,15 @@ if (!gateway) test("chart candle rollover, recovery, and changing subscriptions 
   const chart = page.locator(".ideas-chart-host canvas").first();
   const canvas = await chart.elementHandle();
   await expect.poll(() => page.evaluate(() => window.controlledChart.streams[0]?.conid)).toBe(1);
+  const previousSize = page.viewportSize()!;
+  await page.setViewportSize({ width: 1200, height: 702 });
+  const compactPlot = page.locator(".ideas-chart-resize");
+  await expect.poll(async () => {
+    const bounds = await compactPlot.boundingBox();
+    return bounds && bounds.y >= 0 && bounds.height >= 340 && bounds.y + bounds.height <= 702;
+  }).toBe(true);
+  await expect(page.getByRole("button", { name: "Back to ideas" })).toBeInViewport();
+  await page.setViewportSize(previousSize);
   await page.getByRole("button", { name: "Draft a plan", exact: true }).click();
   const editor = page.getByRole("form", { name: "Draft a stock plan" });
   await editor.getByLabel("Entry limit ($)", { exact: true }).fill("101");
@@ -598,6 +594,7 @@ if (!gateway) test("chart candle rollover, recovery, and changing subscriptions 
 });
 
 async function exerciseChartFeed(page: Page, snapshotCount: () => number) {
+  await expect(page.getByText("Last completed bar", { exact: true })).toBeVisible();
   const initialSnapshots = snapshotCount();
   await page.evaluate(() => {
     const { push } = window.controlledChart;
@@ -606,6 +603,7 @@ async function exerciseChartFeed(page: Page, snapshotCount: () => number) {
     push(0, { time: 1_900_086_400, open: 103, high: 103, low: 103, close: 103, volume: 20 });
   });
   await expect(page.getByText("Updating", { exact: true })).toBeVisible();
+  await expect(page.getByText("Last completed bar", { exact: true })).toHaveCount(0);
   await expect(page.getByText(/includes forming candle/)).toBeVisible();
   await expect.poll(snapshotCount).toBeGreaterThan(initialSnapshots);
   await page.evaluate(() => window.controlledChart.disconnect(0));
@@ -725,7 +723,7 @@ if (!gateway) test("Ideas pauses offline, keeps published leaders, and resumes m
   await expect(setups.getByRole("article", { name: "Selected setup NVDA" })).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.controlledChart.streams.every((stream) => stream.aborted))).toBe(true);
   await page.getByRole("button", { name: "Alerts", exact: true }).click();
-  await expect(market).toBeVisible();
+  await expect(market).toHaveCount(0);
   await expect(page.getByText("Alert checks are waiting for IBKR")).toBeVisible();
   await expect(page.getByRole("region", { name: "Alert rules" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Recent hits" })).toBeVisible();

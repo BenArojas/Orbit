@@ -1,8 +1,10 @@
 """TWS provenance and durable broker records for the Orbit product."""
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from deps import get_db, get_product_data, get_tws_adapter
+from exceptions import IBKRError
+from services.tws_errors import TwsPlaceOrderGuardError
 
 router = APIRouter(prefix="/data", tags=["data"])
 
@@ -10,6 +12,25 @@ router = APIRouter(prefix="/data", tags=["data"])
 @router.get("/account")
 async def account(adapter=Depends(get_tws_adapter)):
     return await adapter.data_account()
+
+
+@router.get("/account/status")
+async def account_status(connection_id: str, adapter=Depends(get_tws_adapter)):
+    def check_connection():
+        status = adapter.get_status()
+        if not status.connected or status.connection_id != connection_id:
+            raise HTTPException(409, "Broker connection changed")
+
+    check_connection()
+    try:
+        snapshot = await adapter.entry_account_snapshot()
+    except (IBKRError, TwsPlaceOrderGuardError, RuntimeError, TimeoutError, ValueError):
+        raise HTTPException(503, "Account snapshot unavailable") from None
+    check_connection()
+    return {
+        "checked_at": snapshot.get("received_at"),
+        "account_summary": {"freshness": snapshot.get("summary_freshness", "unknown")},
+    }
 
 
 @router.get("/holdings")

@@ -15,7 +15,8 @@ import { AgentDock } from "./AgentDock";
 import { useAgentReviewWorkspace } from "./agent/useAgentReviewWorkspace";
 import { DailyRoutineDrawer } from "./routine/DailyRoutineDrawer";
 import { PaperWorkspaceNotice } from "./components/PaperWorkspaceNotice";
-import { isLiveBrokerConnection, useCachedAccountSnapshot } from "./live/useCachedAccountSnapshot";
+import { isLiveBrokerConnection } from "./live/useCachedAccountSnapshot";
+import { useAccountStatus } from "./live/useAccountStatus";
 import "./agentBridge";
 import "./foundation.css";
 
@@ -44,7 +45,7 @@ function ShellWorkspace() {
   const loadSettings = useSettingsStore((state) => state.loadSettings);
   const { sidecar, status: broker } = usePaperBrokerStatus();
   const brokerData = broker.isError ? undefined : broker.data;
-  const accountSnapshot = useCachedAccountSnapshot(brokerData);
+  const accountSnapshot = useAccountStatus(brokerData);
   const brokerScope = brokerData?.connected
     ? brokerData.connection_id ?? `${brokerData.account_mode}:${brokerData.connected_port}`
     : brokerData && "disconnected";
@@ -58,7 +59,8 @@ function ShellWorkspace() {
     <DailyRoutineDrawer open={routineOpen} onClose={() => setRoutineOpen(false)} />
     {isLive ? <div className="foundation-notice" data-mode="live">Live account</div>
       : <PaperWorkspaceNotice connection={brokerData} statusUnavailable={broker.isError || sidecar.status === "error"}
-        snapshot={accountSnapshot?.snapshot} snapshotIsLive={accountSnapshot?.isLive} observedAt={broker.dataUpdatedAt} />}
+        snapshot={accountSnapshot.snapshot} snapshotIsLive={accountSnapshot.isLive}
+        loading={accountSnapshot.loading} failed={accountSnapshot.failed} />}
     <div className="foundation-body" data-agent-docked={agent.open && !agent.overlay}>
       <main id="workspace" tabIndex={-1}><Outlet context={{ setAgentTicker, openAgentCoaching, openAgentPrompt,
         registerReview: review.registerReview, openReview: review.openReview }} /></main>

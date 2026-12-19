@@ -21,6 +21,7 @@ from services.agent_challenge import ComparisonChallengeService
 from services.agent_checkins import list_checkins
 from services.agent_coaching import run_devils_advocate, run_eod_debrief
 from services.agent_keychain import KeychainUnavailable
+from services.agent_chat_history import answered_turn, history_scope, prior_dialogue
 from services.agent_memory import memory_preview
 from services.agent_model_catalog import MODEL_POLICY, CatalogChecks, CatalogUnavailable, model_readiness
 from services.agent_review_context import ForegroundReview, local_review
@@ -225,8 +226,14 @@ async def comparison_challenge(
         raise HTTPException(499, detail="client disconnected") from None
 
 
+async def _guard_history(value, state, db, settings, key, scope):
+    if value.history is not None and (settings != await load_settings(db) or scope != history_scope(value, state, settings, key)):
+        raise ProviderUnavailable
+
+
 async def _turn(value, state, db):
-    connection = (await load_settings(db)).connection
+    settings = await load_settings(db)
+    connection = settings.connection
     if value.connection is not None and value.connection != connection:
         return AgentReply(status="unavailable", content="The agent connection changed. Review it and send again.")
     key = await state.agent_keys[connection.provider].load()
@@ -235,9 +242,13 @@ async def _turn(value, state, db):
     checkin = next((item for item in await list_checkins(state) if item.id == value.checkin_id), None) if value.checkin_id else None
     if value.checkin_id and checkin is None:
         return AgentReply(status="unavailable", content="This check-in expired. You can still review the trade in Live.")
-    context = await build_model_context(db, lambda: _holdings(state.tws_adapter), checkin, connection=connection)
+    scope = history_scope(value, state, settings, key)
+    context = await build_model_context(db, lambda: _holdings(state.tws_adapter), checkin,
+                                        connection=connection, workspace=value.workspace)
     message = value.message.replace(key, "[redacted]")
-    data = {"input": f"Orbit context: {context}\nUser message: {message}"}
+    await _guard_history(value, state, db, settings, key, scope)
+    dialogue = prior_dialogue(value, scope)
+    data = {"input": f"{dialogue}Orbit context: {context}\nUser message: {message}"}
     mcp = getattr(state, "agent_mcp", None) if connection.supports_tools else None
     result = await state.agent_provider.run("chat", {**data, "tools": [QUOTE_TOOL]} if mcp else data,
                                             key=key, connection=connection)
@@ -254,7 +265,8 @@ async def _turn(value, state, db):
         )
         if result.calls:
             return AgentReply(status="blocked", content=BLOCKED)
-    return AgentReply(status="answered", content=result.text.replace(key, "[redacted]"))
+    await _guard_history(value, state, db, settings, key, scope)
+    return answered_turn(scope, value, result.text.replace(key, "[redacted]"), key)
 
 
 async def _tool_quote(mcp, args):

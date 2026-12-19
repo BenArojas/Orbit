@@ -141,7 +141,7 @@ export function useIdeasDiscovery({
   const sectorsQuery = useQuery({
     queryKey: ["sectors", "rotation-strip", connectionId ?? "disconnected"],
     queryFn: sectorRotationApi.strip,
-    enabled: connected && activeRoute && !paused && !chartOpen,
+    enabled: connected && activeRoute && !paused && !chartOpen && !market.assessment.isPending,
     refetchInterval: 60_000,
     staleTime: 60_000,
     retry: false,
@@ -241,7 +241,8 @@ export function useIdeasDiscovery({
   const demand = activeRoute && connected && !paused && !chartOpen;
   const priority = useRef<number[]>([]);
   const revision = JSON.stringify([connectionId, filters.preset, filters.hygiene, posture,
-    market.assessment.data?.evidence_session, settingsQuery.data, pool?.rs.source_revision, manualTick]);
+    market.assessment.data?.evidence_session, settingsQuery.data, pool?.rs.source_revision, pool?.rs.status,
+    pool?.items.map(item => [item.conid, item.leader, item.lists.length > 0]), manualTick]);
   const {
     evidence: evidenceByConid,
     errors: errorsByConid,
@@ -363,11 +364,11 @@ export function useIdeasDiscovery({
     if (paused) return "paused";
     if (board && (staleBoard || missedCycles >= 2)) return "stale";
     if (boardError && !board) return "unavailable";
-    if (sectorSummary.missingNames.length > 0 || coverage.missing > 0 || coverage.failed > 0 || boardError) {
+    if (sectorSummary.missingNames.length > 0 || coverage.missing > 0 || coverage.failed + coverage.deferred + coverage.ineligible > 0 || boardError) {
       return "partial";
     }
     return "rescanning";
-  }, [connected, paused, staleBoard, missedCycles, boardError, board, sectorSummary.missingNames.length, coverage.missing, coverage.failed]);
+  }, [connected, paused, staleBoard, missedCycles, boardError, board, sectorSummary.missingNames.length, coverage.missing, coverage.failed, coverage.deferred, coverage.ineligible]);
 
   const applyFilters = useCallback((next: Partial<DiscoveryFilters>) => {
     const hygieneChanged = next.hygiene && JSON.stringify(next.hygiene) !== JSON.stringify(filters.hygiene);
@@ -461,6 +462,7 @@ export function useIdeasDiscovery({
     sourceAsOf: board?.source_as_of ?? null,
     lastCheckedAt,
     sectors,
+    sectorsLoading: sectorsQuery.isFetching || (connected && !paused && market.assessment.isPending),
     sectorSummary,
     posture,
     activePlaybooks,

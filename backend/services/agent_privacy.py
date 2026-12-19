@@ -46,9 +46,11 @@ def review_payload(kind, snapshot, question):
     return json.dumps({"view": kind, "findings": categories, "question": question}, separators=(",", ":"))
 
 
-async def build_model_context(db, holdings, checkin=None, *, connection):
+async def build_model_context(db, holdings, checkin=None, *, connection, workspace=None):
     settings = await load_settings(db)
     context = {}
+    if workspace is not None:
+        context["workspace"] = {"symbol": workspace.symbol}
     if settings.share_positions:
         positions = await holdings()
         if positions is not None and (await load_settings(db)).share_positions:

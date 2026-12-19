@@ -20,10 +20,12 @@ function rsValue(row: SectorRotationRow, win: SectorRotationWindow): number | nu
 
 function CompactSectorStrip({
   rows,
+  loading,
   selectedSymbol,
   onSelect,
 }: {
   rows: readonly SectorRotationRow[];
+  loading?: boolean;
   selectedSymbol?: string | null;
   onSelect?: (symbol: string | null) => void;
 }) {
@@ -36,13 +38,16 @@ function CompactSectorStrip({
   const maxAbs = Math.max(0.5, ...sorted.map((r) => (r.rs_1w !== null ? Math.abs(r.rs_1w) : 0)));
 
   return (
-    <section className="sector-compact-wrap" aria-label="Sector leadership 5D vs SPY">
+    <section className="sector-compact-wrap" aria-label="Sector leadership 5D vs SPY" aria-busy={loading && !rows.length}>
       <div className="sector-compact-head">
         <h2>
           Sector leadership <span style={{ fontWeight: 400, color: "var(--ink2)" }}>· 5D vs SPY</span>
         </h2>
         <span>5-session return difference · pp</span>
       </div>
+      {!rows.length ? <div className="sector-placeholder" role="status">
+        {loading ? "Loading sectors…" : "Sector data unavailable"}
+      </div> : <>
       <div className="sector-compact-grid" role="group" aria-label="Filter by sector ETF">
         {sorted.map((row) => {
           const val = row.coverage === "missing" ? null : row.rs_1w;
@@ -100,6 +105,7 @@ function CompactSectorStrip({
           </select>
         </label>
       </div>
+      </>}
     </section>
   );
 }
@@ -112,18 +118,20 @@ export function SectorRotationStrip(props: {
   onSelect?: (symbol: string | null) => void;
   connectionId?: string | null;
   rows?: readonly SectorRotationRow[];
+  loading?: boolean;
 }) {
   if (props.rows) {
-    if (!props.rows.length) return null;
     if (props.mode === "compact") {
       return (
         <CompactSectorStrip
           rows={props.rows}
+          loading={props.loading}
           selectedSymbol={props.selectedSymbol ?? props.highlightSector ?? null}
           onSelect={props.onSelect}
         />
       );
     }
+    if (!props.rows.length) return null;
     return <FullSectorStrip data={props.rows} {...props} />;
   }
   return <FetchedSectorStrip {...props} />;

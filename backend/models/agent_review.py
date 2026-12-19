@@ -62,6 +62,13 @@ class ReviewFinding(BaseModel):
     node_id: str | None = None
 
 
+class AgentAlertProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    conid: int = Field(gt=0, strict=True)
+    price: float = Field(ge=1e-8, allow_inf_nan=False, strict=True)
+    direction: Literal["crosses_above", "crosses_below"]
+
+
 class ReviewSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     status: Literal["ready", "insufficient", "changed", "unavailable"]
@@ -69,5 +76,6 @@ class ReviewSnapshot(BaseModel):
     findings: list[ReviewFinding] = Field(default_factory=list)
     observed_at: AwareDatetime | None = None
     valid_until: AwareDatetime | None = None
+    alert_proposal: AgentAlertProposal | None = None
     fingerprint: str = Field(default="", exclude=True)
     review_id: str | None = None

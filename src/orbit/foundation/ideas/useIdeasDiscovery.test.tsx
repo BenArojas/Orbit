@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { marketScannerApi as api } from "@/services/marketScannerApi";
 import { sectorRotationApi } from "@/services/sectorRotationApi";
 import type { BoardSnapshot, EvidenceBatch, PriceBatch } from "@/types/marketScanner";
-import { ideasApi, type Playbooks } from "./api";
+import { ideasApi, type CandidatePool, type Playbooks } from "./api";
 import { useIdeasDiscovery } from "./useIdeasDiscovery";
 import { useSetupComparison } from "./useSetupComparison";
 import type { IdeasMarket } from "./useIdeasMarket";
@@ -25,12 +25,12 @@ function batch(id: number): EvidenceBatch {
     session_date: null, rules_revision: "a", leader_revision: null, items: [],
     errors: [{ conid: id, code: "history_budget_exceeded", retry_after_ms: 5000 }] };
 }
-function mount(scannerOpen = false) {
+function mount(scannerOpen = false, pool?: CandidatePool) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   const market = { connection: "connected", connectionId: "session",
     assessment: { data: { posture: "healthy" } } } as IdeasMarket;
-  const hook = renderHook(({visible, chartOpen}) => useIdeasDiscovery({scannerOpen, visible, chartOpen, market, pool: undefined}), {
-    initialProps: {visible:true, chartOpen:false},
+  const hook = renderHook(({visible, chartOpen, source}) => useIdeasDiscovery({scannerOpen, visible, chartOpen, market, pool: source}), {
+    initialProps: {visible:true, chartOpen:false, source: pool},
     wrapper: ({children}: {children:ReactNode}) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   });
   act(() => hook.result.current.setBucket("all"));
@@ -47,6 +47,17 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
+it("allows a newly admitted line one polling interval to deliver its first quote", async () => {
+  const missing = prices(1);
+  missing.items[0] = { ...missing.items[0], last: null, state: "missing" };
+  vi.mocked(api.prices).mockResolvedValue(missing);
+  const { result } = mount();
+  await advance(0);
+  expect(result.current.selectedRow?.price).toBeNull();
+  await advance(2000);
+  expect(result.current.selectedRow?.price?.state).toBe("missing");
+});
+
 it("polls unchanged visible contracts once per interval and expires quotes while paused", async () => {
   vi.mocked(api.prices).mockResolvedValueOnce(prices(1));
   const {result} = mount();
@@ -61,12 +72,58 @@ it("polls unchanged visible contracts once per interval and expires quotes while
   expect(api.prices).toHaveBeenCalledTimes(2);
 });
 
+it("activates leader-only rows when the same revision becomes available", async () => {
+  const pool: CandidatePool = {
+    items: [{ conid: 2, symbol: "NEW", name: null, lists: [], leader: true }],
+    watchlists: [],
+    rs: { status: "stale", items: [], source_revision: "r1" } as unknown as CandidatePool["rs"],
+  };
+  const { result, rerender } = mount(false, pool);
+  await advance(0);
+  expect(result.current.coverage.leaderCount).toBe(0);
+  expect(api.evidence).not.toHaveBeenCalledWith(expect.objectContaining({ conids: expect.arrayContaining([2]) }), expect.anything());
+  rerender({ visible: true, chartOpen: false, source: { ...pool, rs: { ...pool.rs, status: "available" } } });
+  await advance(0);
+  expect(result.current.coverage.leaderCount).toBe(1);
+  expect(vi.mocked(api.evidence).mock.calls.slice(-1)[0]?.[0].conids).toContain(2);
+});
+
+it("does not retry rejected membership until the source changes", async () => {
+  vi.mocked(api.evidence).mockResolvedValue({
+    ...batch(1), errors: [{ conid: 1, code: "not_in_universe" }],
+  });
+  const { result } = mount();
+  await advance(0);
+  await advance(45_000);
+  expect(result.current.coverage).toMatchObject({ ineligible: 1, checked: 0, failed: 0 });
+  expect(api.evidence).toHaveBeenCalledTimes(1);
+  act(() => result.current.retry());
+  await advance(0);
+  expect(api.evidence).toHaveBeenCalledTimes(2);
+});
+
+it("keeps valid evidence during transient failures and drops it on expiry", async () => {
+  const item = { conid: 1, valid_until: stamp(25_000), missing: [], filter_state: "verified",
+    analysis: { playbooks: [] } } as unknown as EvidenceBatch["items"][number];
+  vi.mocked(api.evidence).mockResolvedValueOnce({ ...batch(1), items: [item], errors: [] })
+    .mockResolvedValue({ ...batch(1), errors: [{ conid: 1, code: "evaluation_unavailable" }] });
+  const { result } = mount();
+  await advance(0);
+  await advance(21_000);
+  expect(api.evidence).toHaveBeenCalledTimes(2);
+  expect(result.current.coverage).toMatchObject({ checked: 1, failed: 0 });
+  expect(result.current.metadataByConid.has(1)).toBe(true);
+  await advance(5_000);
+  expect(result.current.coverage).toMatchObject({ checked: 0, failed: 1 });
+  expect(result.current.metadataByConid.has(1)).toBe(false);
+});
+
 it("evaluates replacements in same-size scans and retries paced errors only when due",async()=>{
   vi.mocked(api.board).mockResolvedValueOnce(board(1)).mockResolvedValue(board(2));
   const {result}=mount();
   await advance(0);
   await advance(4900);
-  expect(result.current.coverage).toMatchObject({ failed: 1, checked: 0, missing: 0 });
+  expect(result.current.coverage).toMatchObject({ failed: 0, deferred: 1, checked: 0, missing: 0 });
   expect(api.evidence).toHaveBeenCalledTimes(1);
   await advance(200);
   expect(api.evidence).toHaveBeenCalledTimes(2);
@@ -86,11 +143,11 @@ it("doesn't overlap slow price reads, and suspends enrichment while keeping char
   await advance(0);
   await advance(7000);
   expect(api.prices).toHaveBeenCalledTimes(1);
-  rerender({visible:true,chartOpen:true});
+  rerender({visible:true,chartOpen:true,source:undefined});
   await advance(14000);
   expect(api.board).toHaveBeenCalledTimes(2);
   expect(api.prices).toHaveBeenCalledTimes(1);
-  rerender({visible:false,chartOpen:false});
+  rerender({visible:false,chartOpen:false,source:undefined});
   await advance(60000);
   expect(api.board).toHaveBeenCalledTimes(2);
 });
@@ -231,4 +288,22 @@ it("maintains per-row provenance across 10 minutes of scans with zero incrementa
   // Connection switch resets expanded comparison
   await act(async () => { rerender({ connId: "session-2" }); });
   expect(result.current.comparison.expanded).toBe(false);
+});
+
+it("waits for initial market history and still loads sectors after assessment failure", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const hook = renderHook((pending: boolean) => useIdeasDiscovery({
+    scannerOpen: false, visible: true, chartOpen: false, pool: undefined,
+    market: { connection: "connected", connectionId: "session",
+      assessment: { isPending: pending, isError: !pending } } as IdeasMarket,
+  }), {
+    initialProps: true,
+    wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  await advance(10);
+  expect(hook.result.current.sectorsLoading).toBe(true);
+  expect(sectorRotationApi.strip).not.toHaveBeenCalled();
+  hook.rerender(false);
+  await advance(10);
+  expect(sectorRotationApi.strip).toHaveBeenCalledTimes(1);
 });

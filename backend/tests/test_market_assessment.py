@@ -220,3 +220,16 @@ async def test_failed_assessment_calculation_is_removed_from_inflight_for_recove
     await asyncio.sleep(0)
     assert attempts == 2
     assert not service._inflight
+
+
+@pytest.mark.asyncio
+async def test_closed_assessment_keeps_daily_indices_when_extended_quotes_fail():
+    sessions = [dt.date(2026, 1, 1) + dt.timedelta(days=i) for i in range(120)]
+    now = dt.datetime(2026, 10, 3, 12, tzinfo=dt.UTC)
+    service = MarketAssessmentService(_AssessmentIbkr(sessions, set()), now=lambda: now, calendar=object())
+    service._session_context = lambda: (sessions[-1], sessions, False, now + dt.timedelta(days=1))
+    service.ibkr.extended_intraday_bars = AsyncMock(side_effect=TimeoutError())
+    result = await service.get_assessment()
+    assert service.ibkr.extended_intraday_bars.await_count == 3
+    assert [row.symbol for row in result.indices] == list(INDEX_SYMBOLS)
+    assert all(row.extended is None and row.close == 101 for row in result.indices)

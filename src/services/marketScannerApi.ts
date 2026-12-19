@@ -21,7 +21,7 @@ export const marketScannerApi = {
   prices: (conids: readonly number[], connectionId: string | null, signal?: AbortSignal) => {
     const params = new URLSearchParams({ conids: conids.join(",") });
     if (connectionId) params.set("connection_id", connectionId);
-    return sidecarRequest<PriceBatch>("GET", `/scanner/prices?${params.toString()}`, undefined, signal);
+    return sidecarRequest<PriceBatch>(connectionId ? "POST" : "GET", `/scanner/prices?${params.toString()}`, undefined, signal);
   },
   run: (presetId: ScannerPresetId, filters: ScannerHygieneFilters, forceRefresh = false) =>
     sidecarRequest<ScannerRunResponse>("POST", "/scanner/run", {

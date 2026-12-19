@@ -79,7 +79,44 @@
 .thesis-submit { display:flex; flex-wrap:wrap; gap:7px; justify-content:flex-end; margin-top:4px; }
 @media(max-width:730px) { .thesis-grid, .thesis-fields { grid-template-columns:minmax(0,1fr); } }
 
-.dock-coaching-bar { display:flex; gap:.5rem; padding:.5rem .85rem; border-block-end:1px solid var(--s30edge); }
+.dock-coaching-bar {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  padding:2px 14px 6px; color:var(--on30muted); font-size:12px;
+}
+.agent-dock .dock-coaching-bar button {
+  padding:4px 0; border:0; background:transparent; color:var(--on30muted); font-size:12px; min-height:32px;
+}
+.agent-dock .dock-coaching-bar button:hover { color:var(--on30); text-decoration:underline; }
+.agent-start { margin-block:10px; }
+.agent-start h3 { font-size:17px; letter-spacing:-.02em; line-height:1.25; margin:0; }
+.agent-dock .agent-start p { color:var(--on30muted); margin:5px 0 13px; font-size:12px; }
+.agent-dock .agent-start button {
+  display:flex; width:100%; align-items:center; justify-content:space-between; gap:8px;
+  color:var(--on30); padding:10px 2px; border:0; border-top:1px solid var(--s30edge);
+  background:transparent; border-radius:0; font-size:13px; font-weight:500; text-align:left;
+  line-height:1.45; white-space:normal;
+}
+.agent-start button svg { flex-shrink:0; color:var(--on30muted); }
+.agent-dock .agent-start button:hover { background:var(--s30b); }
+.agent-dock .agent-start button:hover svg { color:var(--c10); }
+.agent-dock .dock-message.dock-question {
+  margin-inline-start:auto; width:fit-content; max-width:92%; background:var(--s30b); border-radius:12px 12px 3px;
+}
+.agent-dock .dock-message.agent-answer { background:transparent; border:0; padding:2px 0 10px; line-height:1.55; }
+.agent-dock .dock-composer { margin-top:4px; padding:7px 9px; }
+.agent-dock .dock-composer:focus-within { border-color:var(--on30muted); }
+.agent-dock .dock-composer textarea {
+  display:block; background:transparent; min-height:54px; padding:5px 3px; border:0;
+  font-size:14px; line-height:1.5; resize:none;
+}
+.agent-dock .dock-composer-actions { justify-content:space-between; margin-top:0; }
+.dock-composer-actions span { color:var(--on30muted); font-size:11px; }
+.agent-dock .dock-composer-actions button { background:var(--on30); color:var(--s30); min-width:64px; margin-left:auto; }
+@media(max-height:650px) {
+  .agent-dock .dock-heading { padding-block:6px; }
+  .agent-dock .dock-composer textarea { min-height:40px; }
+  .agent-dock .agent-start button { padding-block:7px; }
+}
 .dock-coaching {
   border:1px solid var(--s30edge); border-radius:10px; padding:12px 14px; margin-block-end:12px;
   background:color-mix(in srgb,var(--s30b) 72%,var(--s30)); display:grid; gap:8px;
@@ -96,7 +133,18 @@
 .coaching-checks p { margin:2px 0 0; color:var(--on30muted); line-height:1.4; }
 .dock-coaching-body { margin:0; padding-top:4px; font-size:13px; line-height:1.5; color:var(--on30); border-top:1px solid var(--s30edge); }
 
-.dock-review { margin-block: 8px 0; overflow-wrap: anywhere; }
+.dock-coaching.dock-review { margin-block:2px 12px; padding:0; border:0; background:transparent; overflow-wrap:anywhere; }
 .dock-review-actions, .dock-review-explain { display: grid; gap: 6px; }
 .dock-review-actions button, .dock-review-explain button { justify-self: start; }
 .dock-review .coaching-checks button { margin-block-start: 6px; }
+
+.dock-review button.agent-next-action {
+  display:inline-flex; align-items:center; gap:4px; justify-self:start;
+  color:var(--on30); background:transparent; border:none; padding:6px 0; font-weight:600;
+}
+.dock-review button.agent-next-action:hover { text-decoration:underline; }
+
+.dock-review .dock-coaching-header strong { margin-right:auto; }
+.agent-dock .dock-review .dock-coaching-header button { background:transparent; padding:4px; border:0; min-height:30px; font-size:12px; }
+.agent-dock .dock-review .dock-coaching-header button:last-child { flex-shrink:0; }
+.dock-review .agent-start { margin-top:4px; }

@@ -5,6 +5,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { parallaxApi, type TriggerHit, type TriggerRule } from "@/modules/parallax/api";
 import { errorText, type Candidate } from "./api";
 import type { IdeasConnection } from "./useIdeasMarket";
+import { QueryReadStatus } from "../components/QueryReadStatus";
 
 const hitTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "America/New_York" });
 
@@ -59,19 +60,17 @@ export function Alerts({ open, connection }: { open: (name: Candidate) => void; 
   const offline = connection === "disconnected" || connection === "unavailable";
   return <section className="alerts-workspace" aria-labelledby="alerts-title">
     <h2 id="alerts-title">Alerts</h2>
-    {offline && <div className="alerts-notice"><div><strong>Alert checks are waiting for IBKR</strong><p>Your saved rules and recent hits are available.</p></div>
+    {offline && <div className="alerts-notice"><div><strong>Alert checks are waiting for IBKR</strong><p>Reconnect to resume price checks.</p></div>
       <Link to="/settings#paper-broker">Paper broker settings</Link></div>}
     <div className="alerts-grid">
       <section className="foundation-card alerts-panel" aria-label="Alert rules"><h3><Bell size={15} aria-hidden="true" />Alert rules</h3>
-        {rules.isPending && <p role="status">Loading rules…</p>}
-        {rules.error && <p role="alert">{errorText(rules.error)} <Button type="button" onClick={() => void rules.refetch()}>Retry rules</Button></p>}
+        <QueryReadStatus name="rules" query={rules} />
         {rules.data?.map((rule) => <AlertRule key={rule.id} rule={rule} connection={connection} busy={change.isPending}
           toggle={() => change.mutate({ id: rule.id, enabled: !rule.enabled })} />)}
         {rules.data?.length === 0 && <p>Use the bell on a chart to create a price alert.</p>}
       </section>
       <section className="foundation-card alerts-panel" aria-label="Recent hits"><h3><History size={15} aria-hidden="true" />Recent hits</h3>
-        {hits.isPending && <p role="status">Loading hits…</p>}
-        {hits.error && <p role="alert">{errorText(hits.error)} <Button type="button" onClick={() => void hits.refetch()}>Retry hits</Button></p>}
+        <QueryReadStatus name="hits" query={hits} />
         {hits.data?.map((hit) => <HitRow key={hit.id} hit={hit} open={open} draftPlan={() => navigate(draftPlanUrl(hit))} busy={change.isPending} dismiss={() => change.mutate({ hit: hit.id })} />)}
         {hits.data?.length === 0 && <p>No recent hits.</p>}
       </section>

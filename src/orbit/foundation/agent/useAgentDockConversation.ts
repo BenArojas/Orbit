@@ -1,41 +1,31 @@
-import { useRef, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
-import { agentApi } from "@/services/agentApi";
-import type { AgentReply, ProviderSelection } from "@/types/agent";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Chat, useChat } from "@ai-sdk/react";
+import type { AgentWorkspace, ProviderSelection } from "@/types/agent";
+import type { OrbitChatRequest, OrbitMessage } from "@/types/orbitChat";
+import { orbitChatTransport } from "@/services/orbitChatTransport";
+import { dockExchanges } from "./domain/orbitMessages";
 
-interface DockExchange {
-  id: number;
-  question: string;
-  reply?: AgentReply;
-}
-
-export function useAgentDockConversation() {
+export function useAgentDockConversation(scope: string, ticker?: string | null) {
   const [message, setMessage] = useState("");
-  const [thread, setThread] = useState<DockExchange[]>([]);
-  const serial = useRef(0);
-  const submitting = useRef(false);
-  const finish = (id: number, reply: AgentReply) => {
-    setThread((items) => items.map((item) => item.id === id ? { ...item, reply } : item));
-  };
-  const turn = useMutation({
-    mutationFn: ({ question, connection }: { id: number; question: string; connection: ProviderSelection }) =>
-      agentApi.turn(question, connection),
-    onSettled: () => { submitting.current = false; },
-    onSuccess: (reply, { id }) => finish(id, reply),
-    onError: (_, { id }) => finish(id, {
-      status: "unavailable", content: "Agent unavailable. You can still use Plans, Live, and alerts.",
-    }),
-  });
+  const [revision, restart] = useState(0);
+  const chat = useMemo(() => new Chat<OrbitMessage>({ transport: orbitChatTransport }), [scope, ticker, revision]);
+  const { messages, status } = useChat({ chat });
+  const pending = useRef<typeof chat | null>(null);
+  const thread = useMemo(() => dockExchanges(messages), [messages]);
+  useLayoutEffect(() => { setMessage(""); }, [scope]);
+  useLayoutEffect(() => () => { void chat.stop(); }, [chat]);
 
-  function send(connection: ProviderSelection) {
+  function send(connection: ProviderSelection, workspace?: AgentWorkspace, includeHistory = false) {
     const question = message.trim();
-    if (!question || submitting.current) return;
-    submitting.current = true;
-    const id = ++serial.current;
-    setThread((items) => [...items, { id, question }]);
+    if (!question || pending.current === chat) return;
+    pending.current = chat;
     setMessage("");
-    turn.mutate({ id, question, connection });
+    void chat.sendMessage({ text: question, metadata: { workspace, includeHistory } }, {
+      body: { connection } satisfies OrbitChatRequest,
+    }).finally(() => {
+      if (pending.current === chat) pending.current = null;
+    });
   }
 
-  return { message, setMessage, thread, send, sending: turn.isPending };
+  return { message, setMessage, thread, messages, send, clear: () => restart(n => n + 1), sending: status === "submitted" || status === "streaming" };
 }

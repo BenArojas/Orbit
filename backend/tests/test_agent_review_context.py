@@ -102,7 +102,8 @@ async def test_scope_refusal_and_revision_invalidation(session):
     turn = await _turn(s)
     blocked = await s.client.post("/agent/turn", json={**turn, "message": "buy shares"})
     assert blocked.json()["status"] == "blocked"
-    for bad in [{"review_id": None}, {"selection": {**s.selection, "entry": 12}}, {"checkin_id": "x"}]:
+    for bad in [{"review_id": None}, {"selection": {**s.selection, "entry": 12}},
+                {"checkin_id": "x"}, {"workspace": {"symbol": "AMD"}}]:
         assert (await s.client.post("/agent/turn", json={**turn, **bad})).status_code == 422
     await s.db.save_engine_plan({**s.plan["draft"], "stop": "169"}, plan_id=s.plan["id"], based_on=1)
     assert (await s.client.post("/agent/turn", json=turn)).json()["review"]["status"] == "changed"
@@ -178,3 +179,20 @@ async def test_identical_foreground_questions_share_one_request(session):
     release.set()
     assert all(x.json()["status"] == "answered" for x in await asyncio.gather(first, second))
     s.state.agent_provider.run.assert_awaited_once()
+
+
+async def test_review_followup_uses_only_verified_same_snapshot_dialogue(session):
+    s = session
+    turn = await _turn(s)
+    first = (await s.client.post("/agent/turn", json={**turn, "review_history": []})).json()
+    pair = {"question": turn["message"], "answer": first["content"], "receipt": first["history_receipt"]}
+    follow = {**turn, "message": "Why does that matter?", "review_history": [pair]}
+    assert (await s.client.post("/agent/turn", json=follow)).json()["status"] == "answered"
+    packet = json.loads(s.sent[-1]["messages"][1]["content"])
+    assert packet["prior_dialogue"] == [{"question": pair["question"], "answer": pair["answer"]}]
+    assert pair["receipt"] not in json.dumps(packet)
+    pair["answer"] = "Unverified"
+    await s.client.post("/agent/turn", json=follow)
+    assert "prior_dialogue" not in json.loads(s.sent[-1]["messages"][1]["content"])
+    assert (await s.client.post("/agent/turn", json={"message": "why", "review_history": [pair]})).status_code == 422
+    assert len(s.sent) == 3

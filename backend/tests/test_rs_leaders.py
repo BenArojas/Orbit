@@ -173,6 +173,33 @@ async def test_validated_public_snapshot_is_cached_before_ibkr_resolution_and_re
 
 
 @pytest.mark.asyncio
+async def test_automatic_refresh_resumes_pending_resolution_then_reuses_stale_list(monkeypatch, tmp_path):
+    monkeypatch.setattr(FakeHttpClient, "csv_text", CSV)
+    monkeypatch.setattr(FakeHttpClient, "fail", False)
+    monkeypatch.setattr(FakeHttpClient, "requests", [])
+    monkeypatch.setattr("services.rs_leaders.httpx.AsyncClient", FakeHttpClient)
+    clock = dt.datetime(2026, 10, 3, tzinfo=dt.UTC)
+    cache = tmp_path / "snapshot.json"
+    initial = RSLeadersService(FakeIBKR(), FakeIdentity(), cache_path=cache, now=lambda: clock)
+    await initial.refresh_source()
+    broker = FakeIBKR()
+    service = RSLeadersService(broker, FakeIdentity(), cache_path=cache, now=lambda: clock)
+    resolved = await service.refresh(automatic=True)
+    assert resolved.status == "stale"
+    assert [item.symbol for item in resolved.items] == ["AAA", "AMB", "BBB"]
+    searches = list(broker.searches)
+    clock += dt.timedelta(hours=5)
+    assert await service.refresh(automatic=True) == resolved
+    assert broker.searches == searches
+    assert len(FakeHttpClient.requests) == 2
+    clock += dt.timedelta(hours=1)
+    checked = await service.refresh(automatic=True)
+    assert checked.checked_at == clock
+    assert checked.status == "stale"
+    assert len(FakeHttpClient.requests) == 3
+
+
+@pytest.mark.asyncio
 async def test_leaders_validate_snapshot_cache_failure_and_published_values(monkeypatch, tmp_path, caplog):
     FakeHttpClient.csv_text = CSV
     FakeHttpClient.fail = False

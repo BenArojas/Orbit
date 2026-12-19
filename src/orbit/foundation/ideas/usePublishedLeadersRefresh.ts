@@ -8,10 +8,11 @@ async function refreshPublishedLeaders(client: QueryClient, automatic: boolean, 
   const previous = client.getQueryData<CandidatePool>(candidatesKey)?.rs;
   const result = await parallaxApi.refreshRSLeaders(signal, automatic);
   const updated = !previous || result.source_revision !== previous.source_revision || result.items.length !== previous.items.length;
-  if (!automatic || updated || result.checked_at !== previous?.checked_at) {
+  const statusChanged = result.status !== previous?.status || result.freshness !== previous?.freshness;
+  if (!automatic || updated || statusChanged || result.checked_at !== previous?.checked_at) {
     await client.invalidateQueries({ queryKey: candidatesKey });
   }
-  if (updated) await client.invalidateQueries({ queryKey: analysisKey });
+  if (updated || statusChanged) await client.invalidateQueries({ queryKey: analysisKey });
   return { result, updated };
 }
 
@@ -19,7 +20,8 @@ export function useAutomaticPublishedLeadersRefresh(enabled: boolean) {
   const client = useQueryClient();
   useQuery({
     queryKey: ["ideas", "automatic-leader-check"], queryFn: () => refreshPublishedLeaders(client, true),
-    enabled, staleTime: 5 * 60_000, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
+    enabled, staleTime: 5 * 60_000, refetchInterval: enabled ? 15 * 60_000 : false,
+    retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
   });
 }
 

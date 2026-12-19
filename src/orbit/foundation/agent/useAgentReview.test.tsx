@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { agentApi } from "@/services/agentApi";
 import type { AgentStatus } from "@/types/agent";
@@ -46,8 +46,8 @@ describe("local Agent review", () => {
       void result.current.explain("Why is this weaker?");
       void result.current.explain("Why is this weaker?");
     });
-    expect(remote).toHaveBeenCalledExactlyOnceWith("Why is this weaker?", runtime.settings.connection,
-      target.selection, "review1", expect.any(AbortSignal));
+    await waitFor(() => expect(remote).toHaveBeenCalledExactlyOnceWith("Why is this weaker?", runtime.settings.connection,
+      target.selection, "review1", expect.any(AbortSignal), []));
     rerender({ broker: "live" });
     expect(remote.mock.calls[0][4].aborted).toBe(true);
     await act(async () => { finish({ status: "answered", content: "Earlier answer" }); });
@@ -80,4 +80,44 @@ describe("local Agent review", () => {
     expect(local).toHaveBeenCalledTimes(2);
     expect(remote).not.toHaveBeenCalled();
   });
+});
+
+it("checks only the settled open selection locally and never sends it automatically", async () => {
+  vi.useFakeTimers();
+  const local = vi.spyOn(agentApi, "review").mockResolvedValue(response());
+  const remote = vi.spyOn(agentApi, "explainReview");
+  const { rerender, result } = renderHook(({ open, identity }: { open: boolean; identity: string }) =>
+    useAgentReview({ ...target, identity }, "paper", runtime, !open, open),
+    { initialProps: { open: false, identity: "first" } });
+  await act(async () => vi.advanceTimersByTimeAsync(500));
+  expect(local).not.toHaveBeenCalled();
+  rerender({ open: true, identity: "first" });
+  rerender({ open: true, identity: "second" });
+  await act(async () => vi.advanceTimersByTimeAsync(500));
+  expect(local).toHaveBeenCalledOnce();
+  expect(result.current.canExplain).toBe(true);
+  rerender({ open: true, identity: "third" });
+  await act(async () => { await result.current.run(); });
+  await act(async () => vi.advanceTimersByTimeAsync(500));
+  expect(local).toHaveBeenCalledTimes(2);
+  expect(remote).not.toHaveBeenCalled();
+});
+
+it("continues only the current verified review and clears the earlier dialogue on refresh", async () => {
+  vi.spyOn(agentApi, "review").mockResolvedValue(response());
+  const receipt = "a".repeat(64);
+  const send = vi.spyOn(agentApi, "explainReview").mockResolvedValue({
+    status: "answered", content: "Missing data", history_receipt: receipt,
+  });
+  const { result } = renderHook(() => useAgentReview(target, "paper", runtime, false));
+  await act(async () => { await result.current.run(); });
+  await act(async () => { await result.current.explain("What changed?"); });
+  await waitFor(() => expect(result.current.explanation?.content).toBe("Missing data"));
+  await act(async () => { await result.current.explain("Why?"); });
+  expect(send.mock.calls[1][5]).toEqual([{ question: "What changed?", answer: "Missing data", receipt }]);
+  await act(async () => { await result.current.run(); });
+  expect(result.current.dialogue.messages).toHaveLength(0);
+  await act(async () => { await result.current.explain("Try again", false); });
+  expect(send.mock.calls[2][5]).toBeUndefined();
+  expect(send).toHaveBeenCalledTimes(3);
 });

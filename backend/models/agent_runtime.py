@@ -1,3 +1,4 @@
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
@@ -123,16 +124,45 @@ class KeyInput(BaseModel):
     key: SecretStr = Field(min_length=8, max_length=512)
 
 
+class ChatWorkspace(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    symbol: str = Field(pattern=r"^[A-Z][A-Z0-9.]{0,9}$")
+
+    @model_validator(mode="after")
+    def exclude_accounts(self):
+        if re.fullmatch(r"(?:D?[UF]|I)\d{5,}", self.symbol):
+            raise ValueError("Expected a stock symbol")
+        return self
+
+
+class ChatPair(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: str = Field(min_length=1, max_length=2800, pattern=r"\S")
+    answer: str = Field(min_length=1, max_length=2800, pattern=r"\S")
+    receipt: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class AgentTurn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message: str = Field(min_length=1, max_length=4000, pattern=r"\S")
     checkin_id: str | None = Field(default=None, max_length=128)
+    workspace: ChatWorkspace | None = None
+    history: list[ChatPair] | None = Field(default=None, max_length=6)
+    review_history: list[ChatPair] | None = Field(default=None, max_length=6)
     connection: ProviderSelection | None = None
     selection: ReviewSelection | None = None
     review_id: str | None = Field(default=None, min_length=64, max_length=64, pattern=r"^[a-f0-9]+$")
 
     @model_validator(mode="after")
     def review_scope(self):
+        if self.workspace or self.history is not None:
+            if self.connection is None or self.checkin_id is not None or self.selection:
+                raise ValueError("Workspace context requires a chat with an explicit provider")
+        if self.review_history is not None and self.selection is None:
+            raise ValueError("Review history requires a verified review")
+        pairs = self.history or self.review_history or []
+        if sum(len((pair.question + pair.answer).encode()) for pair in pairs) > 2800:
+            raise ValueError("Chat history exceeds the text budget")
         if (self.selection is None) != (self.review_id is None):
             raise ValueError("Review selection and snapshot must match")
         if self.selection and (self.checkin_id is not None or self.connection is None):
@@ -141,6 +171,7 @@ class AgentTurn(BaseModel):
 
 
 class AgentReply(BaseModel):
+    history_receipt: str | None = None
     review: ReviewSnapshot | None = None
     status: Literal["answered", "blocked", "unavailable"]
     content: str

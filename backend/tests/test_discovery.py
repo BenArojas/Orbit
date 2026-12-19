@@ -154,7 +154,7 @@ async def test_evidence_verifies_connection_snapshot_membership_and_warm_prices(
         bar["t"] = int(datetime.fromisoformat(date).replace(tzinfo=timezone.utc).timestamp() * 1000)
     data = SimpleNamespace(
         history=AsyncMock(return_value={"data": daily_bars, "coverage": {"ath_status": "unknown"}}),
-        contract_info=AsyncMock(return_value={"symbol": "NVDA", "sector_etf": "XLK", "sector_etf_source": "ibkr"}),
+        contract_info=AsyncMock(return_value={"symbol": "NVDA", "secType": "STK", "sector_etf": "XLK", "sector_etf_source": "ibkr"}),
     )
     rs = SimpleNamespace(get_snapshot=lambda: SimpleNamespace(status="available", as_of="2026-12-12", items=[]))
     assessment = SimpleNamespace(get_assessment=AsyncMock(return_value=SimpleNamespace(posture="selective")))
@@ -201,6 +201,14 @@ async def test_evidence_verifies_connection_snapshot_membership_and_warm_prices(
     assert by_id[101].state == "live" and by_id[101].last == 142.36
     assert by_id[202].state == "stale" and by_id[202].last is None
     assert by_id[303].state == "missing" and by_id[303].last is None
+
+    requests = []
+    adapter._quote_pool.prioritize_visible_quotes = lambda contracts, owner: requests.append(list(contracts))
+    svc.visible_prices([101, 999], "wrong-conn")
+    svc.prices([101, 999], "conn-live")
+    assert requests == []
+    svc.visible_prices([101, 999], "conn-live")
+    assert requests == [[101]]
 
     warm_snap.market_data_type = "frozen"
     expired = await svc.evaluate(
@@ -268,3 +276,28 @@ async def test_rotation_strip_router_preserves_499_cancellation_and_resets_scope
     resp = client.get("/sectors/rotation-strip")
     assert resp.status_code == 499
     assert not adapter._discovery_evidence.comparisons._sectors
+
+
+@pytest.mark.asyncio
+async def test_sector_strip_reuses_assessment_history_before_spending_budget():
+    from services.tws_history_cache import TwsHistoryCache, completed_session_key
+
+    now = datetime.now(timezone.utc)
+    days = recent_completed_sessions(now, 64)
+    bars = _make_daily_bars(64)
+    for bar, day in zip(bars, days):
+        bar["t"] = int(datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp() * 1000)
+    cache = TwsHistoryCache()
+    cache.set_bars(1, "1 Y", "1 day", completed_session_key(now), {"data": bars})
+    budget = SimpleNamespace(run=AsyncMock(return_value={"data": bars}))
+    adapter = SimpleNamespace(_history_cache=cache, _discovery_budget=budget)
+    data = SimpleNamespace(adapter=adapter, history=AsyncMock(), history_bars=AsyncMock())
+    service = SectorService(data)
+    result = await service._sector_bars(1, "warm-year", days, now, False)
+    assert [bar["date"] for bar in result] == days
+    budget.run.assert_not_awaited()
+    await service._sector_bars(2, "cold", days, now, False)
+    budget.run.assert_awaited_once()
+    await budget.run.await_args.args[1]()
+    data.history_bars.assert_awaited_once_with(2, period="4m", bar="1d")
+    data.history.assert_not_awaited()

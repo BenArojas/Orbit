@@ -300,6 +300,27 @@ class TwsQuotePool:
         self.renew_discovery(conid)
         return self.get_warm(conid)
 
+    def prioritize_visible_quotes(self, contracts: dict[int, dict], owner: str) -> None:
+        if not self._a._ib.isConnected() or not self.is_active():
+            return
+        visible = dict(list(contracts.items())[:6])
+        missing = [cid for cid in visible if cid not in self._entries]
+        count = sum(entry.created_by_discovery for entry in self._entries.values())
+        capacity = min(6 - count, self._max_lines - len(self._entries) - 10)
+        for cid, entry in list(self._entries.items()):
+            if capacity >= len(missing):
+                break
+            if cid in visible or entry.pins or entry.subscribers or not entry.created_by_discovery:
+                continue
+            if entry.discovery_owners == {owner}:
+                self._drop_entry(cid)
+                capacity += 1
+        for cid, meta in visible.items():
+            if cid in self._entries:
+                self.renew_discovery(cid)
+            else:
+                self.try_discovery_quote(cid, meta, owner)
+
     def renew_discovery(self, conid: int) -> None:
         entry = self._entries.get(conid)
         if not entry or not entry.created_by_discovery:

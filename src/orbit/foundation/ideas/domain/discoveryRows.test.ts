@@ -90,6 +90,17 @@ describe("discoveryRows pure domain logic", () => {
     expect(nvda.fromLeaders).toBe(true);
     expect(nvda.fromWatchlists).toBe(true);
     expect(nvda.rsPercentile).toBe(96);
+    const stale: CandidatePool = { ...pool, rs: { ...pool.rs, status: "stale" }, items: [
+      ...pool.items,
+      { ...pool.items[0], conid: 102, symbol: "CAT", lists: [] },
+      { ...pool.items[0], conid: 103, symbol: "XYZ", lists: [] },
+    ] };
+    const active = mergeCandidates(stale, board);
+    expect(active).toHaveLength(2);
+    expect(active[0]).toMatchObject({ fromWatchlists: true, fromLeaders: false, rsPercentile: null });
+    expect(active[1]).toMatchObject({ fromBroker: true, fromLeaders: false, fromWatchlists: false });
+    expect(mergeCandidates(stale, null).map(row => row.conid)).toEqual([101]);
+    expect(mergeCandidates({ ...stale, rs: pool.rs }, board)).toHaveLength(3);
   });
 
   it("orders matches by 5D sector strength, then published RS, keeping unclassified last and unverified broker rows out of Matches", () => {

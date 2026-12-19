@@ -23,6 +23,17 @@ export default defineConfig(async () => ({
       { find: "@vendor", replacement: path.resolve(__dirname, "./vendor") },
     ],
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ["react", "react-dom/client", "react/jsx-runtime"],
+          "agent-sdk": ["@ai-sdk/react"],
+          "ui-primitives": ["@base-ui/react/popover", "@base-ui/react/select"],
+        },
+      },
+    },
+  },
   clearScreen: false,
   server: {
     host: host || false,

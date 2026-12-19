@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
 import { analysisKey, errorText, ideasApi, playbookNames, type Playbooks as Settings, type PlaybookId, type Posture } from "./api";
 import { PlaybookPresetsBar } from "./PlaybookPresetsBar";
+import { QueryReadStatus } from "../components/QueryReadStatus";
 
 const fields: Record<PlaybookId, [string, string, number, number, number][]> = {
   lpb: [["rs", "Minimum published RS percentile", 1, 99, 1], ["zone", "Distance from 8/9-week EMA band (%)", .01, 20, .01]],
@@ -42,6 +43,8 @@ function Editor({ saved }: { saved: Settings }) {
 
 export function Playbooks() {
   const query = useQuery({ queryKey: ["ideas", "playbooks"], queryFn: ideasApi.playbooks });
-  if (!query.data) return <p role="status">{query.error ? errorText(query.error) : "Loading playbooks…"}</p>;
-  return <Editor saved={query.data} />;
+  return <>
+    <QueryReadStatus name="playbooks" query={query} />
+    {query.data && <Editor saved={query.data} />}
+  </>;
 }

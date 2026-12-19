@@ -22,7 +22,7 @@ export function TickerSearch({ label, candidates = [], onSelect }: {
       setInput("");
     } else resolve.mutate(ticker, { onSuccess: (stock) => { setInput(""); onSelect(stock); } });
   }
-  return <search className="ticker-search" aria-label={label}>
+  return <div role="search" className="ticker-search" aria-label={label}>
     <form onSubmit={submit} aria-busy={resolve.isPending}>
       <div className="ticker-search-field">
         <Search aria-hidden="true" size={16} />
@@ -40,5 +40,5 @@ export function TickerSearch({ label, candidates = [], onSelect }: {
       {resolve.isPending && <span role="status" className="sr-only">Finding ticker…</span>}
       {resolve.isError && <p role="alert" id={id + "-error"}>{errorText(resolve.error)}</p>}
     </form>
-  </search>;
+  </div>;
 }

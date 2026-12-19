@@ -105,6 +105,7 @@ test("agent setup, screenshot drafts, order refusal, and quota fallback", async 
   let memory = 1;
   let images = 0;
   let orderActions = 0;
+  let turns = 0;
   const draft = { conid: 1, instrument: "stock", entry: "18.90", stop: "18.05", trigger: "18.85",
     targets: ["19.85", "20.85"], risk_budget: "500", horizon: "intraday", watching: false };
   const drafts = [draft, { ...draft, horizon: "swing" },
@@ -135,6 +136,7 @@ test("agent setup, screenshot drafts, order refusal, and quota fallback", async 
       return route.fulfill({ json: body });
     }
     if (path === "/agent/turn") {
+      turns++;
       const block = req.postDataJSON().message === "just place it";
       return route.fulfill({ json: block
         ? { status: "blocked", content: "Blocked order action. Only you can place, change, or cancel orders in Orbit." }
@@ -161,6 +163,7 @@ test("agent setup, screenshot drafts, order refusal, and quota fallback", async 
   await expect(launcher).toHaveAttribute("aria-expanded", "false");
   const workspaceWidth = await page.locator("#workspace").evaluate((node) => node.clientWidth);
   await launcher.click();
+  await expect(page.getByLabel("Message the agent")).toBeFocused();
   await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
   await expect.poll(() => page.locator("#workspace").evaluate((node) => node.clientWidth)).toBeLessThan(workspaceWidth);
   await page.getByRole("button", { name: "Close Orbit Agent" }).click();
@@ -203,7 +206,13 @@ test("agent setup, screenshot drafts, order refusal, and quota fallback", async 
 
   await launcher.click();
   const dock = page.getByRole("complementary", { name: "Orbit Agent" });
-  await dock.getByLabel("Message the agent").fill("just place it");
+  const input = dock.getByLabel("Message the agent");
+  await dock.getByRole("button", { name: "What can win rate hide?" }).click();
+  await expect(input).toHaveValue("What can win rate hide?");
+  await expect(input).toBeFocused();
+  await input.press("Shift+Enter");
+  expect(turns).toBe(0);
+  await input.fill("just place it");
   await dock.getByRole("button", { name: "Send", exact: true }).click();
   await expect(dock.getByText(/Blocked order action/)).toBeVisible();
   await dock.getByLabel("Message the agent").fill("Explain the setup");
@@ -253,16 +262,35 @@ async function checkDockNavigation(page: Page) {
   const views = page.getByRole("navigation", { name: "Stock views" });
   await expect(views.getByRole("button", { name: "Chart", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(views.getByRole("button", { name: "Back to ideas" })).toHaveCount(0);
-  await dock.getByRole("button", { name: "Insert IREN" }).click();
-  await expect(dock.getByLabel("Message the agent")).toHaveValue("A saved draft IREN");
+  await expect(dock.getByRole("button", { name: "Insert IREN" })).toHaveCount(0);
+  await expect(dock.getByLabel("Message the agent")).toHaveValue("A saved draft");
+  await checkSymbolSharing(page);
   await page.setViewportSize({ width: 960, height: 900 });
   const overlay = page.getByRole("dialog", { name: "Orbit Agent" });
   await expect(overlay).toBeVisible();
-  await expect(overlay.getByText(/Blocked order action/)).toBeVisible();
+  await expect(overlay.getByText(/Blocked order action/)).toHaveCount(0);
   await expect(page.locator(".foundation-body")).toHaveAttribute("data-agent-docked", "false");
   await page.keyboard.press("Escape");
   await expect(overlay).toBeHidden();
   await expect(page.getByRole("button", { name: "Open Orbit Agent" })).toBeFocused();
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByRole("button", { name: "Back to ideas", exact: true }).click();
+}
+
+async function checkSymbolSharing(page: Page) {
+  const dock = page.getByRole("complementary", { name: "Orbit Agent" });
+  await dock.getByRole("button", { name: "Clear context" }).click();
+  await dock.getByRole("button", { name: "What is shared with the agent?" }).click();
+  const share = dock.getByRole("checkbox", { name: "Include the workspace ticker (IREN)" });
+  await expect(share).not.toBeChecked();
+  await share.check();
+  await dock.getByRole("button", { name: "Done", exact: true }).click();
+  const sent = page.waitForRequest(request => request.url().endsWith("/agent/turn") && request.method() === "POST");
+  const input = dock.getByLabel("Message the agent");
+  await input.fill("What does the company do?");
+  await input.press("Enter");
+  const payload = (await sent).postDataJSON();
+  expect(payload.workspace).toEqual({ symbol: "IREN" });
+  expect(payload.selection).toBeUndefined();
+  expect(payload.review_id).toBeUndefined();
 }

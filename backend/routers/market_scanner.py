@@ -58,20 +58,32 @@ async def scanner_evidence(
     )
 
 
-@router.get("/prices", response_model=PriceBatch)
-async def scanner_prices(
-    conids: str = Query(min_length=1, max_length=120),
-    connection_id: str | None = Query(default=None, max_length=128),
-    adapter=Depends(get_tws_adapter),
-) -> PriceBatch:
+def _price_ids(conids: str) -> list[int]:
     try:
         parsed = [int(part.strip()) for part in conids.split(",") if part.strip()]
     except ValueError:
         raise HTTPException(status_code=422, detail="conids must be comma-separated positive integers.") from None
     if not parsed or len(parsed) > 6 or any(c <= 0 for c in parsed):
         raise HTTPException(status_code=422, detail="Provide 1 to 6 positive conids.")
-    unique = list(dict.fromkeys(parsed))
-    return adapter._discovery_evidence.prices(unique, connection_id)
+    return list(dict.fromkeys(parsed))
+
+
+@router.get("/prices", response_model=PriceBatch)
+async def scanner_prices(
+    conids: str = Query(min_length=1, max_length=120),
+    connection_id: str | None = Query(default=None, max_length=128),
+    adapter=Depends(get_tws_adapter),
+) -> PriceBatch:
+    return adapter._discovery_evidence.prices(_price_ids(conids), connection_id)
+
+
+@router.post("/prices", response_model=PriceBatch)
+async def visible_scanner_prices(
+    conids: str = Query(min_length=1, max_length=120),
+    connection_id: str = Query(min_length=1, max_length=128),
+    adapter=Depends(get_tws_adapter),
+) -> PriceBatch:
+    return adapter._discovery_evidence.visible_prices(_price_ids(conids), connection_id)
 
 
 @router.post("/run", response_model=ScannerRunResponse)

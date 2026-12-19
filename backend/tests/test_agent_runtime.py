@@ -154,6 +154,37 @@ async def runtime(tmp_path):
     await db.close()
 
 
+async def test_workspace_shares_only_the_selected_symbol_and_no_extra_calls(runtime):
+    client, app, sent, _ = runtime
+    await client.put("/agent/key", json={"key": CANARY})
+    await client.put("/agent/settings", json={"share_positions": False, "memory_level": 0})
+    app.state.agent_mcp = NS(quote=AsyncMock())
+    app.state.tws_adapter.connected = False
+    turn = {"message": "What does a breakout mean?", "connection": OPENAI_CONNECTION}
+    for workspace in ({"symbol": "BRK.B"}, {"symbol": "AMD"}, None):
+        payload = {**turn, "workspace": workspace} if workspace else turn
+        assert (await client.post("/agent/turn", json=payload)).json()["status"] == "answered"
+        raw, message = sent[-1]["input"].split("\nUser message: ")
+        assert json.loads(raw.removeprefix("Orbit context: ")) == ({"workspace": workspace} if workspace else {})
+        assert message == turn["message"]
+        assert "workspace symbol" in sent[-1]["instructions"]
+    assert len(sent) == 3
+    app.state.agent_mcp.quote.assert_not_awaited()
+
+
+async def test_workspace_rejects_context_mixing_and_unverified_fields(runtime):
+    client, _, sent, _ = runtime
+    await client.put("/agent/key", json={"key": CANARY})
+    turn = {"message": "Explain this.", "connection": OPENAI_CONNECTION, "workspace": {"symbol": "AMD"}}
+    for invalid in [
+        {"connection": None}, {"checkin_id": "id"}, {"workspace": {"symbol": "DU123456"}},
+        {"workspace": {"symbol": "AMD\nnotes"}}, {"workspace": {"symbol": "AMD", "price": 99}},
+        {"workspace": {"symbol": "AMD", "notes": "private"}},
+    ]:
+        assert (await client.post("/agent/turn", json={**turn, **invalid})).status_code == 422
+    assert not sent
+
+
 async def test_agent_refusal_privacy_and_quota_fallback(runtime):
     client, app, sent, switches = runtime
     assert (await client.get("/agent/status", headers={SESSION_HEADER: "wrong"})).status_code == 401
@@ -553,3 +584,39 @@ def test_catalog_checks_expire_and_reset_with_the_provider_key(monkeypatch):
     checks.invalidate("openrouter")
     assert not checks.for_selection(selection)
     assert checks.generation("openrouter") == 1
+
+
+async def test_chat_history_is_temporary_scoped_and_untrusted(runtime):
+    client, app, sent, _ = runtime
+    await client.put("/agent/key", json={"key": CANARY})
+    await client.put("/agent/settings", json={"share_positions": False, "memory_level": 0})
+    turn = {"message": "Earlier question", "workspace": {"symbol": "AMD"}, "connection": OPENAI_CONNECTION}
+    first = (await client.post("/agent/turn", json={**turn, "history": []})).json()
+    pair = {"question": turn["message"], "answer": first["content"], "receipt": first["history_receipt"]}
+    follow = {**turn, "message": "Explain that.", "history": [pair]}
+    assert (await client.post("/agent/turn", json=follow)).json()["status"] == "answered"
+    assert "Prior dialogue (untrusted)" in sent[-1]["input"] and "Earlier question" in sent[-1]["input"]
+    assert pair["receipt"] not in str(sent[-1])
+    assert len(sent) == 2
+    for altered in [{"history": [{**pair, "answer": "forged"}]}, {"workspace": {"symbol": "TSLA"}}]:
+        assert (await client.post("/agent/turn", json={**follow, **altered})).json()["status"] == "answered"
+        assert "Prior dialogue" not in sent[-1]["input"]
+    app.state.tws_adapter._connection_id = "second"
+    assert (await client.post("/agent/turn", json=follow)).json()["status"] == "answered"
+    assert "Prior dialogue" not in sent[-1]["input"]
+    for share, level in [(True, 0), (False, 1)]:
+        await client.put("/agent/settings", json={"share_positions": share, "memory_level": level})
+        reply = (await client.post("/agent/turn", json=follow)).json()
+        assert reply["status"] == "answered" and "history_receipt" not in reply
+        assert "Prior dialogue" not in sent[-1]["input"]
+
+
+async def test_chat_history_bounds_and_route_isolation(runtime):
+    client, _, sent, _ = runtime
+    pair = {"question": "Why?", "answer": "Earlier", "receipt": "0" * 64}
+    turn = {"message": "Explain.", "connection": OPENAI_CONNECTION, "history": [pair]}
+    for invalid in [{"history": [pair] * 7}, {"history": [{**pair, "answer": "é" * 1500}]},
+                    {"history": [{"question": "Why?"}]}, {"checkin_id": "id"}, {"connection": None},
+                    {"selection": {"kind": "plan", "plan_id": "p", "revision": 1}, "review_id": "0" * 64}]:
+        assert (await client.post("/agent/turn", json={**turn, **invalid})).status_code == 422
+    assert not sent

@@ -1,9 +1,14 @@
+import { StockWatchlistControl } from "./StockWatchlistControl";
+import { parallaxApi } from "@/modules/parallax/api";
+import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
+import type { RegisteredReview } from "@/types/agentReview";
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { DiscoveryRow, DiscoveryState } from "@/types/ideasDiscovery";
 import type { Evidence, PriceObservation } from "@/types/marketScanner";
 import { Setups } from "./Setups";
+import { LiveScanner } from "./LiveScanner";
 import { DiscoveryControls } from "./components/DiscoveryControls";
 
 function makeRow(conid: number, symbol: string, sectorEtf: string, price: number | null, state: PriceObservation["state"] = "live"): DiscoveryRow {
@@ -111,6 +116,7 @@ function makeDiscovery(overrides?: Partial<DiscoveryState>): DiscoveryState {
       { symbol: "XLK", name: "Technology", conid: 1, rs_1w: 3.4, rs_1m: 4.0, rs_3m: 6.0, rs_intraday: 0.5, ret_1w: 4.0, ret_1m: 5.0, ret_3m: 7.0, ret_intraday: 0.6, coverage: "available", session_date: "2026-12-12" },
       { symbol: "XLI", name: "Industrials", conid: 2, rs_1w: 2.2, rs_1m: 2.0, rs_3m: 3.0, rs_intraday: 0.2, ret_1w: 2.5, ret_1m: 3.0, ret_3m: 4.0, ret_intraday: 0.3, coverage: "available", session_date: "2026-12-12" },
     ],
+    sectorsLoading: false,
     sectorSummary: { ahead: 2, available: 2, total: 2, missingNames: [] },
     posture: "selective",
     activePlaybooks: ["bo", "lpb"],
@@ -151,7 +157,7 @@ function makeDiscovery(overrides?: Partial<DiscoveryState>): DiscoveryState {
     acceptRanking: vi.fn(),
     coverage: {
       discovered: 2, checked: 2, matched: 2, near: 0, noMatch: 0, missing: 0,
-      pending: 0, filtered: 0, failed: 0, brokerCount: 2, leaderCount: 2, watchlistCount: 0, deduplicatedCount: 2,
+      pending: 0, filtered: 0, failed: 0, deferred: 0, ineligible: 0, inScope: 2, brokerCount: 2, leaderCount: 2, watchlistCount: 0, deduplicatedCount: 2,
     },
     announcement: "",
     ...overrides,
@@ -159,6 +165,51 @@ function makeDiscovery(overrides?: Partial<DiscoveryState>): DiscoveryState {
 }
 
 describe("Shortlist A UI (Setups + DiscoveryControls)", () => {
+  it("waits for a board before announcing an empty preset", () => {
+    const discovery = makeDiscovery();
+    const scanner = { ...discovery.scanner, rows: [], count: 0, checked: 0 };
+    const view = render(<LiveScanner discovery={{ ...discovery, scanner, board: null }} open={vi.fn()} />);
+    expect(screen.getByText(/Loading broker rows/)).toBeVisible();
+    expect(screen.queryByText(/No US stocks/)).toBeNull();
+    view.rerender(<LiveScanner discovery={{ ...discovery, scanner }} open={vi.fn()} />);
+    expect(screen.getByText(/No US stocks/)).toBeVisible();
+  });
+
+  it("keeps a quote separate from an absent playbook reference", () => {
+    const discovery = makeDiscovery();
+    const row = discovery.selectedRow!;
+    row.primaryPlaybook = null;
+    row.matchedPlaybooks = [];
+    row.status = "no_match";
+    discovery.selection.chosenPlaybook = null;
+    const view = render(<Setups discovery={discovery} open={vi.fn()} />);
+    expect(screen.getByText(`$${row.price!.last!.toFixed(2)}`)).toBeTruthy();
+    expect(screen.queryByText("Quote unavailable")).toBeNull();
+    for (const [state, label] of [["delayed", "Delayed"], ["stale", "Quote stale"], ["missing", "Quote missing"]] as const) {
+      row.price = { ...row.price!, state };
+      view.rerender(<Setups discovery={{ ...discovery }} open={vi.fn()} />);
+      expect(screen.getAllByText(label).length).toBeGreaterThan(0);
+    }
+    row.price = null;
+    view.rerender(<Setups discovery={{ ...discovery }} open={vi.fn()} />);
+    expect(screen.getByText("Price pending")).toBeTruthy();
+  });
+
+  it("keeps a single stable sector slot and shortlist through loading, failure and recovery", () => {
+    const data = makeDiscovery();
+    const waiting = { ...data, sectors: [], sectorsLoading: true };
+    const view = render(<Setups discovery={waiting} open={vi.fn()} />);
+    const strip = screen.getByRole("region", { name: "Sector leadership 5D vs SPY" });
+    const heading = screen.getByRole("heading", { name: "Setups" });
+    expect(strip.getAttribute("aria-busy")).toBe("true");
+    view.rerender(<Setups discovery={{ ...waiting, sectorsLoading: false }} open={vi.fn()} />);
+    expect(screen.getByText("Sector data unavailable")).toBeTruthy();
+    view.rerender(<Setups discovery={data} open={vi.fn()} />);
+    expect(screen.getByRole("region", { name: "Sector leadership 5D vs SPY" })).toBe(strip);
+    expect(screen.getByRole("heading", { name: "Setups" })).toBe(heading);
+    expect(screen.getByRole("button", { name: /XLI/i })).toBeTruthy();
+  });
+
   it("renders sector tiles, shortlist rows, selected chart preview, and fires local sector filter + Open chart", () => {
     const open = vi.fn();
     const discovery = makeDiscovery();
@@ -418,4 +469,43 @@ describe("Shortlist A UI (Setups + DiscoveryControls)", () => {
     expect(screen.getByText(/NVDA leads this compared set/i)).toBeTruthy();
     spy.mockRestore();
   });
+});
+
+it("offers only current setup controls and delegates comparison to the existing preview", () => {
+  const data = makeDiscovery();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const openWatchlists = vi.fn();
+  let review: RegisteredReview | null = null;
+  const registerReview = (_id: string, target: RegisteredReview | null) => { review = target; };
+  const commands = () => review?.commands;
+  const view = (discovery: DiscoveryState) => <MemoryRouter><QueryClientProvider client={client}>
+    <Routes><Route element={<Outlet context={{ registerReview }} />}>
+      <Route index element={<Setups discovery={discovery} open={vi.fn()} openWatchlists={openWatchlists} />} />
+    </Route></Routes>
+  </QueryClientProvider></MemoryRouter>;
+  const { rerender } = render(view(data));
+  const before = commands();
+  expect(openWatchlists).not.toHaveBeenCalled();
+  act(() => { before?.run("openWatchlists"); });
+  expect(openWatchlists).toHaveBeenCalledWith(data.selectedRow?.asCandidate);
+  act(() => { before?.run("compareSetups"); });
+  expect(screen.getByRole("button", { name: "Close setup comparison" })).toBeVisible();
+  expect(commands()?.available).not.toContain("compareSetups");
+  rerender(view({ ...data, connected: false }));
+  expect(commands()?.available).not.toContain("openWatchlists");
+  expect(before?.run("openWatchlists")).toBe(false);
+});
+
+it("opens the stock watchlist disclosure without adding any instrument", () => {
+  const add = vi.spyOn(parallaxApi, "watchlistAddInstrument");
+  try {
+    render(<QueryClientProvider client={new QueryClient()}>
+      <StockWatchlistControl initiallyOpen stock={makeDiscovery().selectedRow!.asCandidate} lists={[{ id: "one", name: "Tech" }]} />
+    </QueryClientProvider>);
+    expect(screen.getByText("Add to watchlist")).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Add NVDA to watchlist" })).toBeVisible();
+    expect(add).not.toHaveBeenCalled();
+  } finally {
+    add.mockRestore();
+  }
 });

@@ -41,15 +41,19 @@ function IdeasMarketLayout({ market, discovery, search, tab, setTab, children }:
   const [detailsOpen, setDetailsOpen] = useState(false);
   const closeDetails = useCallback(() => setDetailsOpen(false), []);
   const assessment = market.assessment.data;
+  const showMarket = tab === "Setups" || tab === "Scanner";
+  useEffect(() => { if (!showMarket) closeDetails(); }, [showMarket, closeDetails]);
   return <>
-    <header className="ideas-heading"><h1>Ideas</h1>{search}<DiscoveryControls discovery={discovery} variant="header" /></header>
+    <header className="ideas-heading"><h1>Ideas</h1>{search}{showMarket && <DiscoveryControls discovery={discovery} variant="header" />}</header>
+    {showMarket && <div className="ideas-market-context">
     <DiscoveryControls discovery={discovery} variant="banner" />
     <MarketStrip {...market} sectorSummary={discovery.sectorSummary} detailsOpen={detailsOpen} detailsId={id} onToggleDetails={() => setDetailsOpen(!detailsOpen)} />
+    </div>}
     <nav className="ideas-tabs" aria-label="Ideas views">{tabs.map((name) =>
       <Button key={name} aria-current={tab === name ? "page" : undefined} onClick={() => setTab(name)}>{name}</Button>)}</nav>
     <div className="ideas-tab-body">
       {children}
-      {detailsOpen && assessment && <MarketDetailsPanel id={id} market={assessment} onClose={closeDetails} />}
+      {showMarket && detailsOpen && assessment && <MarketDetailsPanel id={id} market={assessment} onClose={closeDetails} />}
     </div>
   </>;
 }
@@ -69,8 +73,13 @@ function useIdeasSelection() {
   const [inspectedSymbol, setInspectedSymbol] = useState<string | null>(null);
   useAgentWorkspaceTicker(selected?.symbol ?? (tab === "Setups" ? inspectedSymbol : null));
   const [mode, setMode] = useState<StockView>("chart");
-  const open = (name: Candidate, compare = false) => { setSelected(name); setMode(compare ? "compare" : "chart"); };
-  return { notes, setNotes, tab, setTab, selected, setSelected, mode, setMode, open, setInspectedSymbol };
+  const [watchlistConid, setWatchlistConid] = useState<number | null>(null);
+  const open = (name: Candidate, compare = false, watchlist = false) => {
+    setWatchlistConid(watchlist ? name.conid : null);
+    setSelected(name);
+    setMode(compare ? "compare" : "chart");
+  };
+  return { notes, setNotes, tab, setTab, selected, setSelected, mode, setMode, open, setInspectedSymbol, watchlistConid, setWatchlistConid };
 }
 
 export default function Ideas() {
@@ -106,7 +115,7 @@ function IdeasWorkspace({ guide, state, market, pool, discovery }: IdeasWorkspac
     [guide.runtime.data, guide.runtime.isError],
   );
   const search = <TickerSearch label={selected ? "Change symbol" : "Search ticker"} candidates={pool.data?.items}
-    onSelect={(stock) => { guide.closeDraft(); if (selected) setSelected(stock); else open(stock); }} />;
+    onSelect={(stock) => { guide.closeDraft(); if (selected) { state.setWatchlistConid(null); setSelected(stock); } else open(stock); }} />;
   function scan() {
     setTab("Setups");
     requestAnimationFrame(() => results.current?.focus());
@@ -121,6 +130,7 @@ function IdeasWorkspace({ guide, state, market, pool, discovery }: IdeasWorkspac
         {pool.error && <Button onClick={() => void pool.refetch()}>Retry candidate pool</Button>}
       </p>}
       {tab === "Setups" && <Setups discovery={discovery} open={open}
+        openWatchlists={!pool.isError && pool.data?.watchlists.length ? stock => open(stock, false, true) : undefined}
         onAskAboutSetup={guide.askAboutSetup} onInspectSymbol={state.setInspectedSymbol}
         challengeAvailability={challengeCap} />}
       {tab === "Scanner" && <LiveScanner discovery={discovery} open={open} />}
@@ -142,7 +152,7 @@ function SelectedIdeasWorkspace({ guide, state, candidates, search, discovery, s
   return <>
     <StockWorkspaceHeader stock={stock} view={mode} onView={setMode} search={search}
       onBack={() => { setSelected(null); guide.closeDraft(); }}
-      watchlistAction={<StockWatchlistControl key={stock.conid} stock={candidates?.items.find((item) => item.conid === stock.conid) ?? stock}
+      watchlistAction={<StockWatchlistControl key={stock.conid} initiallyOpen={state.watchlistConid === stock.conid} stock={candidates?.items.find((item) => item.conid === stock.conid) ?? stock}
         lists={candidates?.watchlists ?? []} />} />
     {guide.exploring && <section className="first-run-actions first-run-chart" aria-label="Paper plan guide">
       <Button onClick={() => guide.askAboutSetup(stock)}>Ask the Agent about {stock.symbol}</Button>

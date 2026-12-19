@@ -1,6 +1,7 @@
 import { useCallback, type KeyboardEvent } from "react";
 import { Button } from "@ui-sdk/react/button";
 import type { DiscoveryBucket, DiscoveryRow, DiscoveryShortlistProps } from "@/types/ideasDiscovery";
+import { deferredEvidence } from "../domain/discoveryRows";
 import { playbookNames } from "../api";
 
 const BUCKETS: { id: DiscoveryBucket; label: string }[] = [
@@ -16,14 +17,19 @@ function rowPlaybookLabel(row: DiscoveryRow): { text: string; muted: boolean } {
   if (row.status === "near" && row.primaryPlaybook) {
     return { text: `${playbookNames[row.primaryPlaybook]} · Near`, muted: false };
   }
+  if (row.errorCode === "not_in_universe") return { text: "Outside scan", muted: true };
+  if (!row.evidence && deferredEvidence(row.errorCode)) return { text: "Queued", muted: true };
+  if (!row.evidence && row.errorCode) return { text: "Retry pending", muted: true };
   if (row.status === "pending") return { text: "Checking…", muted: true };
   if (row.status === "missing") return { text: "Missing data", muted: true };
   return { text: "No match", muted: true };
 }
 
 function formatPrice(row: DiscoveryRow, connected: boolean): string {
-  if (!connected || !row.price) return "—";
-  if (row.price.state !== "live" && row.price.state !== "delayed") return "—";
+  if (!connected) return "—";
+  if (!row.price) return "Pending";
+  if (row.price.state === "stale") return "Stale";
+  if (row.price.state === "missing") return "Missing";
   return row.price.last !== null ? row.price.last.toFixed(2) : "—";
 }
 
@@ -70,6 +76,8 @@ export function DiscoveryShortlist({ discovery, headingRef }: DiscoveryShortlist
     [pageRows, selectedRow, selectConid],
   );
 
+  const checking = connected && !discovery.paused && !discovery.boardError && !coverage.checked &&
+    (!discovery.board || coverage.pending > 0 || coverage.deferred > 0 || coverage.failed > 0);
   const rangeStart = visibleRows.length ? page * pageSize + 1 : 0;
   const rangeEnd = Math.min(visibleRows.length, (page + 1) * pageSize);
 
@@ -122,7 +130,7 @@ export function DiscoveryShortlist({ discovery, headingRef }: DiscoveryShortlist
           <div className="discovery-chart-empty" role="status" style={{ minHeight: 160 }}>
             {!discovery.posture
               ? "Awaiting market evidence."
-              : coverage.pending > 0 && coverage.checked === 0
+              : checking
                 ? "Checking candidate evidence…"
                 : filters.bucket === "matches"
                   ? "No verified matches in this view. Switch to Near or All to inspect candidates."
@@ -161,8 +169,11 @@ export function DiscoveryShortlist({ discovery, headingRef }: DiscoveryShortlist
 
       <div className="discovery-list-foot">
         <span>
-          {visibleRows.length ? `${rangeStart}–${rangeEnd} of ${visibleRows.length}` : "0 results"} · {coverage.checked} checked
-          {coverage.missing > 0 ? " · Partial coverage" : ""}
+          {checking ? "Checking candidates…" : <>
+            {visibleRows.length ? `${rangeStart}–${rangeEnd} of ${visibleRows.length}` : "0 results"}
+            {" · "}{coverage.checked} of {coverage.inScope} checked
+            {coverage.missing > 0 || coverage.checked < coverage.inScope ? " · Partial coverage" : ""}
+          </>}
         </span>
         <div className="discovery-pager">
           <button type="button" disabled={page <= 0} onClick={() => setPage(page - 1)}>

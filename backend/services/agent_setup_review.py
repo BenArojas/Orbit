@@ -19,7 +19,7 @@ from models.agent_comparison import (
     RowEvidenceRecord,
     SetupEvidenceSelection,
 )
-from models.agent_review import ReviewFinding, ReviewSnapshot, SetupSelection
+from models.agent_review import AgentAlertProposal, ReviewFinding, ReviewSnapshot, SetupSelection
 from services.agent_comparison import (
     _assemble_ready_result,
     _extract_rs_state,
@@ -210,6 +210,24 @@ def _expiry(evidence: SetupReviewEvidence, records: _SetupRecords) -> datetime:
     return min(deadlines)
 
 
+def _chart_alert(selection: SetupSelection, evidence: SetupReviewEvidence, now: datetime) -> AgentAlertProposal | None:
+    if selection.kind != "chart" or not evidence.observation or evidence.spread_expired:
+        return None
+    rules, quote = evidence.setup_rules, evidence.quote
+    if not rules or not quote or quote.state != "live" or quote.conid != selection.conid:
+        return None
+    if not quote.valid_until or datetime.fromisoformat(quote.valid_until) <= now:
+        return None
+    price, last = rules.level, quote.last
+    if price is None or not math.isfinite(price) or price < 1e-8:
+        return None
+    if last is None or not math.isfinite(last) or last <= 0 or last == price:
+        return None
+    return AgentAlertProposal(
+        conid=selection.conid, price=price, direction="crosses_above" if last < price else "crosses_below",
+    )
+
+
 def _fingerprint(selection: SetupSelection, records: _SetupRecords, findings: list[ReviewFinding]) -> str:
     payload = {
         "selection": selection.model_dump(mode="json", exclude={"snapshot_id"}),
@@ -250,5 +268,6 @@ async def resolve_setup(
     return ReviewSnapshot(
         status="ready", label=f"{row.symbol} {'chart' if selection.kind == 'chart' else 'setup'}",
         findings=findings, observed_at=evidence.observation, valid_until=_expiry(evidence, records),
+        alert_proposal=_chart_alert(selection, evidence, records.now),
         fingerprint=_fingerprint(selection, records, findings),
     )

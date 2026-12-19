@@ -36,13 +36,17 @@ export function useDiscoveryPrices(connectionId: string | null, enabled: boolean
   useEffect(() => {
     if (!enabled || !connectionId || !targets) return;
     const ids = targets.split(",").map(Number);
+    let awaitingFirstSample = true;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
         const result = await marketScannerApi.prices(ids, connectionId, controller.signal);
         if (controller.signal.aborted || result.connection_id !== connectionId) return;
-        const fresh = new Map(result.items.filter(item => ids.includes(item.conid)).map(item => [item.conid, item]));
+        const visible = result.items.filter(item => ids.includes(item.conid) &&
+          !(awaitingFirstSample && item.state === "missing"));
+        awaitingFirstSample = false;
+        const fresh = new Map(visible.map(item => [item.conid, item]));
         setPrices(expirePrices(fresh, Date.now()));
       } catch {
         // The independent expiration timer also runs when a broker read stalls.
@@ -90,9 +94,13 @@ function publish(prev: DiscoveryEvidenceState, batch: EvidenceBatch, ids: number
       errors.delete(id);
       metadataByConid.set(id, toRowStamp(batch, item));
     } else {
-      evidence.delete(id);
-      metadataByConid.delete(id);
-      errors.set(id, batch.errors.find(x => x.conid === id)?.code ?? "evidence_failed");
+      const code = batch.errors.find(x => x.conid === id)?.code ?? "evidence_failed";
+      const expires = Date.parse(evidence.get(id)?.valid_until ?? "");
+      if (code === "not_in_universe" || !(expires > Date.now())) {
+        evidence.delete(id);
+        metadataByConid.delete(id);
+      }
+      errors.set(id, code);
     }
   }
   return { evidence, errors, metadataByConid, checked: batch.checked_at };
@@ -104,6 +112,10 @@ function recordDue(schedule: Map<number, EvidenceSchedule>, batch: EvidenceBatch
     const error = batch.errors.find(row => row.conid === id);
     const item = batch.items.find(row => row.conid === id);
     const ttl = item?.missing.includes("quote") ? 8_000 : 20_000;
+    if (error?.code === "not_in_universe") {
+      schedule.set(id, { attempted: now, due: Infinity });
+      continue;
+    }
     const delay = error ? Math.max(1000, error.retry_after_ms ?? 20_000) : ttl;
     schedule.set(id, { attempted: now, due: now + delay });
   }
@@ -167,6 +179,7 @@ export function useDiscoveryEvidence(demand: DiscoveryDemand, targets: React.Mut
       const selected = nextBatch(ids, schedule, targets.current, Date.now());
       if (!selected.length) {
         const due = Math.min(...ids.map(id => schedule.get(id)?.due ?? Date.now()));
+        if (!Number.isFinite(due)) return;
         timer = setTimeout(work, Math.max(100, due - Date.now()));
         return;
       }

@@ -1,3 +1,5 @@
+import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
+import type { RegisteredReview } from "@/types/agentReview";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -215,4 +217,27 @@ describe("ScenarioTreePanel", () => {
     expect(screen.getByText(/Bounce Call at 5950/i)).toBeInTheDocument();
     expect(container.querySelector("[data-agent-hidden]")).not.toBeNull();
   });
+});
+
+it("focuses a unique trigger and removes the action when a linked plan disappears", async () => {
+  const nodes = MOCK_TREE.nodes.map((node, index) => index ? node : { ...node, trigger_condition: null, trigger_price: null });
+  vi.mocked(scenariosApi.list).mockResolvedValue({ items: [{ ...MOCK_TREE, nodes }] });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  let review: RegisteredReview | null = null;
+  const registerReview = (_id: string, target: RegisteredReview | null) => { review = target; };
+  const commands = () => review?.commands;
+  const view = (saved: Plan[]) => <MemoryRouter><QueryClientProvider client={client}>
+    <Routes><Route element={<Outlet context={{ registerReview }} />}>
+      <Route index element={<ScenarioTreePanel plans={saved} />} />
+    </Route></Routes>
+  </QueryClientProvider></MemoryRouter>;
+  const { rerender } = render(view(plans));
+  const trigger = await screen.findByText("near $5950");
+  const before = commands();
+  expect(before?.run("focusTrigger")).toBe(true);
+  expect(trigger).toHaveFocus();
+  expect(scenariosApi.watchStream).not.toHaveBeenCalled();
+  rerender(view(plans.slice(0, 1)));
+  expect(before?.run("focusTrigger")).toBe(false);
+  expect(commands()).toBeUndefined();
 });

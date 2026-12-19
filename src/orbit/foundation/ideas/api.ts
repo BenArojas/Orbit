@@ -1,4 +1,5 @@
 import { sidecarRequest, sidecarStream } from "@/lib/sidecarClient";
+import { requestErrorMessage } from "../utils/requestErrorMessage";
 import type { CandleData, RSLeadersResponse, WatchlistInfo } from "@/modules/parallax/api";
 
 import type { ChartSessionOverlays } from "@/types/chartPlanOverlay";
@@ -94,7 +95,7 @@ export const ideasApi = {
 };
 
 export const analysisKey = ["ideas", "analysis"] as const;
-export function errorText(error: unknown) { return error instanceof Error ? error.message : "Data unavailable. Reconnect Gateway and retry."; }
+export function errorText(error: unknown) { return requestErrorMessage(error, "Data unavailable. Check the connection and retry."); }
 export function valueText(value: unknown): string {
   if (value == null) return "Unavailable";
   if (typeof value === "number") return Number.isInteger(value) ? String(value) : value.toFixed(2);

@@ -186,6 +186,26 @@ async def test_discovery_quote_admission_respects_reserve_cap_pins_and_cleanup()
     pool.reset()
 
 
+async def test_visible_quotes_take_priority_without_eviction_of_pins_or_overflow():
+    ib = _FakeIB()
+    pool = TwsQuotePool(NS(_ib=ib, _require_data_connection=lambda: None), max_lines=17)
+    await pool.probe_entitlement()
+    pool.pin(1, owner="chart")
+    for cid in range(10, 16):
+        pool.try_discovery_quote(cid, {"secType": "STK"}, "scan")
+    retained = pool._entries[12]
+    lease = retained.lease
+    visible = {cid: {"secType": "STK"} for cid in range(12, 18)}
+    pool.prioritize_visible_quotes(visible, "scan")
+    assert set(pool._entries) == {1, *visible}
+    assert pool._entries[12] is retained and lease.cancelled()
+    pool.try_discovery_quote(18, {"secType": "STK"}, "scan")
+    assert set(pool._entries) == {1, *visible}
+    pool._expire_discovery(12, retained)
+    assert 12 not in pool._entries and 1 not in ib.canceled
+    pool.reset()
+
+
 async def test_discovery_lease_releases_unused_lines_without_canceling_replacements_or_pins():
     ib = _FakeIB()
     pool = TwsQuotePool(NS(_ib=ib, _require_data_connection=lambda: None), max_lines=16)

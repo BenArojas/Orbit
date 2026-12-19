@@ -1,3 +1,4 @@
+import type { WorkspaceCommands } from "./agentActions";
 import type { CritiqueResponse } from "./agent";
 import type { ChartTimeframe } from "./chartTimeframe";
 import type { DiscoverySourceFilter } from "./ideasDiscovery";
@@ -33,7 +34,14 @@ export interface ReviewFinding {
   node_id: string | null;
 }
 
+export type AgentAlertProposal = {
+  conid: number;
+  price: number;
+  direction: "crosses_above" | "crosses_below";
+};
+
 export interface ReviewSnapshot {
+  alert_proposal?: AgentAlertProposal | null;
   status: "ready" | "insufficient" | "changed" | "unavailable";
   label: string;
   findings: ReviewFinding[];
@@ -51,4 +59,4 @@ export type WorkspaceReview = {
   automatic?: number;
 } & ({ selection: ReviewSelection } | { findings: ReviewFinding[] });
 
-export type RegisteredReview = WorkspaceReview & { id: string; identity: string };
+export type RegisteredReview = WorkspaceReview & { id: string; identity: string; commands?: WorkspaceCommands };

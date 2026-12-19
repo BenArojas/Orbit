@@ -1,4 +1,5 @@
 import { ApiError, sidecarRequest, sidecarStream } from "@/lib/sidecarClient";
+import { requestErrorMessage } from "../utils/requestErrorMessage";
 import type { WatchStatus, WatchUpdate } from "@/types/planWatch";
 import type { PlaybookId } from "../ideas/api";
 
@@ -144,7 +145,7 @@ export function planError(error: unknown) {
     }
     if (Array.isArray(detail)) return detail.map((item: { msg?: string }) => item.msg ?? "Invalid field").join("; ");
   }
-  return error instanceof Error ? error.message : "Request failed. Nothing was sent to the broker.";
+  return requestErrorMessage(error, "Request failed. Check the current status before trying again.");
 }
 export const blockNames: Record<string, string> = {
   kill_switch_active: "Kill switch is active; new risk is locked.",

@@ -44,6 +44,7 @@ export function Leaders({ pool, open, onOpenWatchlists, brokerConnected }: {
         <Button onClick={() => update.mutate()} disabled={!brokerConnected || update.isPending}>{update.isPending ? "Checking…" : "Check for new list"}</Button>
       </div>
     </div>
+    {stale && <p className="setup-scan-message">This list is for reference only. A stock can still enter the scan through IBKR or a watchlist.</p>}
     {rows.length > 0 ? <table className="leaders-table" aria-label="Published relative strength leaders">
       <thead><tr><th scope="col">Ticker</th><th scope="col">Company</th><th scope="col">Published RS</th></tr></thead>
       <tbody>{rows.map((ranked) => <LeaderRow key={ranked.symbol} ranked={ranked}

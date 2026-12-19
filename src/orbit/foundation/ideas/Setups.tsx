@@ -94,10 +94,11 @@ function useComparisonControls(discovery: DiscoveryState, challengeAvailability:
   return { comparison, comparisonControl, headingRef, closeRef, challenge };
 }
 
-function SetupPanes({ discovery, open, onAskAboutSetup, controls }: {
+function SetupPanes({ discovery, open, onAskAboutSetup, controls, openWatchlists }: {
   discovery: DiscoveryState;
   open: OpenCandidate;
   onAskAboutSetup?: AskAboutSetup;
+  openWatchlists?: (stock: Candidate) => void;
   controls: ReturnType<typeof useComparisonControls>;
 }) {
   const { comparison, comparisonControl, headingRef, closeRef, challenge } = controls;
@@ -122,6 +123,7 @@ function SetupPanes({ discovery, open, onAskAboutSetup, controls }: {
         discovery={discovery}
         open={open}
         onAskAboutSetup={onAskAboutSetup}
+        openWatchlists={openWatchlists}
         comparison={comparisonControl}
         review={review}
       />
@@ -138,11 +140,12 @@ function SetupPanes({ discovery, open, onAskAboutSetup, controls }: {
 }
 
 export function Setups({
-  discovery, open, onAskAboutSetup, onInspectSymbol, challengeAvailability = null,
+  discovery, open, onAskAboutSetup, onInspectSymbol, openWatchlists, challengeAvailability = null,
 }: {
   discovery: DiscoveryState;
   open: OpenCandidate;
   onAskAboutSetup?: AskAboutSetup;
+  openWatchlists?: (stock: Candidate) => void;
   onInspectSymbol?: (symbol: string | null) => void;
   challengeAvailability?: ChallengeAvailability | null;
 }) {
@@ -158,17 +161,18 @@ export function Setups({
         {discovery.announcement}
       </div>
 
-      {discovery.sectors.length > 0 && (
+      {(discovery.connected || discovery.sectors.length > 0) && (
         <SectorRotationStrip
           mode="compact"
           rows={discovery.sectors}
+          loading={discovery.sectorsLoading}
           selectedSymbol={discovery.filters.sector}
           onSelect={discovery.setSector}
           connectionId={discovery.connectionId}
         />
       )}
 
-      <SetupPanes discovery={discovery} open={open} onAskAboutSetup={onAskAboutSetup} controls={controls} />
+      <SetupPanes discovery={discovery} open={open} openWatchlists={openWatchlists} onAskAboutSetup={onAskAboutSetup} controls={controls} />
 
       <DiscoveryControls discovery={discovery} variant="footer" />
     </div>

@@ -190,9 +190,14 @@ export function DiscoveryControls({ discovery, variant }: DiscoveryControlsProps
         </div>
       );
     }
-    if (discovery.coverage.failed > 0) {
+    const { failed, deferred, ineligible } = discovery.coverage;
+    if (failed || deferred || ineligible) {
       return <div className="discovery-banner" role="status">
-        <p>Waiting to retry {discovery.coverage.failed} evidence {discovery.coverage.failed === 1 ? "check" : "checks"}.</p>
+        <p>{[
+          deferred && `${deferred} waiting for broker request capacity`,
+          failed && `${failed} failed ${failed === 1 ? "check" : "checks"} scheduled for retry`,
+          ineligible && `${ineligible} outside the current scan universe`,
+        ].filter(Boolean).join(" · ")}</p>
       </div>;
     }
     if (discovery.sectorSummary.missingNames.length > 0 || discovery.coverage.missing > 0) {
@@ -229,13 +234,15 @@ export function DiscoveryControls({ discovery, variant }: DiscoveryControlsProps
         <section className="discovery-details-panel" aria-label="Scan coverage details">
           <dl className="discovery-details-grid">
             <div><dt>Discovered (union)</dt><dd>{cov.discovered}</dd></div>
-            <div><dt>Checked</dt><dd>{cov.checked}</dd></div>
+            <div><dt>Checked in selected source</dt><dd>{cov.checked} / {cov.inScope}</dd></div>
             <div><dt>Matches</dt><dd>{cov.matched}</dd></div>
             <div><dt>Near (1 rule away)</dt><dd>{cov.near}</dd></div>
             <div><dt>No match</dt><dd>{cov.noMatch}</dd></div>
             <div><dt>Missing / unverified</dt><dd>{cov.missing}</dd></div>
             <div><dt>Waiting</dt><dd>{cov.pending}</dd></div>
-            <div><dt>Filtered out</dt><dd>{cov.filtered}</dd></div>
+            <div><dt>Deferred by pacing</dt><dd>{cov.deferred}</dd></div>
+            <div><dt>Outside scan universe</dt><dd>{cov.ineligible}</dd></div>
+            <div><dt>Filtered out of checked</dt><dd>{cov.filtered}</dd></div>
             <div><dt>Failed</dt><dd>{cov.failed}</dd></div>
             <div><dt>Deduplicated</dt><dd>{cov.deduplicatedCount}</dd></div>
             <div><dt>Broker rows</dt><dd>{cov.brokerCount}</dd></div>

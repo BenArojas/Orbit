@@ -240,7 +240,7 @@ class RSLeadersService:
 
     def _needs_resolution(self) -> bool:
         return (
-            bool(self._source_records)
+            bool(self._records)
             and not self._source_issue
             and (self._snapshot is None or self._snapshot.source_revision != self._source_revision)
         )

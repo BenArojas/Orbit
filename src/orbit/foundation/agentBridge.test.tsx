@@ -61,7 +61,7 @@ test("the real UI bridge refuses restricted intents, omits hidden controls and s
     expect((await agentBridge.act({ steps: [{ ref: "Share positions with the model", action: "toggle" }] })).ok).toBe(false);
     expect(screen.getByRole("button", { name: "Open Orbit Agent" })).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(screen.getByRole("button", { name: "Open Orbit Agent" }));
-    expect(await screen.findByText("Agent unavailable")).toBeVisible();
+    expect(await screen.findByText(/reach your provider/i)).toBeVisible();
     expect(JSON.stringify(agentBridge.snapshot())).not.toContain("test-launch-secret");
     expect(localStorage.getItem("orbit.ui-preferences") ?? "").not.toContain("test-launch-secret");
     unmount();

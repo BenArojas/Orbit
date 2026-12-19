@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agentApi } from "@/services/agentApi";
-import type { AgentReply, AgentStatus } from "@/types/agent";
+import { useReviewDialogue } from "./useReviewDialogue";
+import type { AgentStatus } from "@/types/agent";
 import type { RegisteredReview, ReviewSnapshot } from "@/types/agentReview";
 
 interface StoredReview { key: string; label: string; snapshot: ReviewSnapshot }
@@ -48,12 +49,11 @@ function useReviewExpiry(key: string | undefined, deadline: number, occupied: bo
   return stale;
 }
 
-export function useAgentReview(target: RegisteredReview | undefined, broker: string | undefined, runtime: AgentStatus | undefined, occupied: boolean) {
+export function useAgentReview(target: RegisteredReview | undefined, broker: string | undefined, runtime: AgentStatus | undefined, occupied: boolean, open = false) {
   const key = useReviewKey(target, broker, runtime);
   const ref = useRef<RequestState | null>(null);
   const refreshOnExpiry = useRef(false);
   const [stored, setStored] = useState<StoredReview>();
-  const [reply, setReply] = useState<{ key: string; data: AgentReply }>();
   const [pending, setPending] = useState<RequestState | null>(null);
   useLayoutEffect(() => () => {
     ref.current?.controller.abort();
@@ -61,9 +61,10 @@ export function useAgentReview(target: RegisteredReview | undefined, broker: str
     refreshOnExpiry.current = false;
   }, [key]);
   const current = key && stored?.key === key ? stored.snapshot : undefined;
+  const dialogue = useReviewDialogue(key, current?.review_id);
   const deadline = current?.valid_until ? Date.parse(current.valid_until) : NaN;
   const shared = { key, ref, setPending, occupied };
-  const load = () => loadLocal(target, shared, setStored, setReply);
+  const load = () => loadLocal(target, shared, setStored, dialogue.clear);
   const run = () => {
     const request = load();
     if (request) refreshOnExpiry.current = true;
@@ -78,19 +79,29 @@ export function useAgentReview(target: RegisteredReview | undefined, broker: str
       void load();
     }
   });
+  useLocalReview(open && !occupied && !current && !stale && pending?.key !== key ? key : undefined, run);
   const canExplain = !stale && current?.status === "ready" && !!current.review_id && runtime?.credential === "configured";
-  const explain = (message?: string) => canExplain && !(deadline <= Date.now())
-    ? explainReview(target, current, runtime, shared, setStored, setReply, message) : undefined;
+  const explain = (message?: string, includeHistory = true) => canExplain && !(deadline <= Date.now())
+    ? explainReview(target, current, runtime, shared, setStored, dialogue.ask, includeHistory, message) : undefined;
   return {
     run, explain, canExplain, current: stale ? undefined : current,
     previous: stored && (stored.key !== key || stale) ? stored.label : undefined,
-    explanation: key && reply?.key === key && !stale ? reply.data : undefined,
+    dialogue, explanation: stale ? undefined : dialogue.exchanges[dialogue.exchanges.length - 1]?.reply,
     pending: pending?.key === key && pending === ref.current ? pending?.mode : undefined,
   };
 }
 
+function useLocalReview(key: string | undefined, run: () => unknown) {
+  const latest = useRef(run);
+  useLayoutEffect(() => { latest.current = run; });
+  useEffect(() => {
+    if (!key) return;
+    const timer = window.setTimeout(() => latest.current(), 200);
+    return () => window.clearTimeout(timer);
+  }, [key]);
+}
+
 type Store<T> = (value: T | undefined) => void;
-type Reply = { key: string; data: AgentReply };
 type ReviewRequest = {
   key?: string;
   ref: React.RefObject<RequestState | null>;
@@ -113,10 +124,10 @@ function foreground(request: ReviewRequest, mode: RequestState["mode"], work: (
   });
 }
 
-function loadLocal(target: RegisteredReview | undefined, request: ReviewRequest, store: Store<StoredReview>, reply: Store<Reply>) {
+function loadLocal(target: RegisteredReview | undefined, request: ReviewRequest, store: Store<StoredReview>, clear: () => void) {
   if (!target) return;
   return foreground(request, "local", async (signal, key) => {
-    reply(undefined);
+    clear();
     if (!("selection" in target)) {
       store({ key, label: target.label, snapshot: localSnapshot(target, "ready") });
       return;
@@ -132,7 +143,7 @@ function loadLocal(target: RegisteredReview | undefined, request: ReviewRequest,
 }
 
 function explainReview(target: RegisteredReview | undefined, current: ReviewSnapshot | undefined, runtime: AgentStatus | undefined,
-  request: ReviewRequest, store: Store<StoredReview>, reply: Store<Reply>, message?: string) {
+  request: ReviewRequest, store: Store<StoredReview>, ask: ReturnType<typeof useReviewDialogue>["ask"], includeHistory: boolean, message?: string) {
   if (!target || !("selection" in target) || !current?.review_id || !runtime) return;
   const { selection } = target;
   const reviewId = current.review_id;
@@ -140,18 +151,8 @@ function explainReview(target: RegisteredReview | undefined, current: ReviewSnap
     ? "Why is this setup weaker, and what evidence supports or contradicts that reading?"
     : "Explain what matters in this review, the evidence for it, and what to check next.";
   const question = message?.trim() || starter;
-  return foreground(request, "explanation", async (signal, key) => {
-    reply(undefined);
-    try {
-      const response = await agentApi.explainReview(question, runtime.settings.connection, selection, reviewId, signal);
-      if (signal.aborted) return;
-      if (response.review?.status === "changed") {
-        store({ key, label: target.label, snapshot: response.review });
-      } else {
-        reply({ key, data: response });
-      }
-    } catch {
-      if (!signal.aborted) reply({ key, data: { content: "Provider explanation unavailable.", status: "unavailable" } });
-    }
-  });
+  return foreground(request, "explanation", (signal, key) => ask(question, {
+    signal, selection, reviewId, connection: runtime.settings.connection,
+    changed: snapshot => store({ key, label: target.label, snapshot }),
+  }, includeHistory));
 }

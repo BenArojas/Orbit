@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { AgentContextLine } from "./agent/components/AgentContextLine";
+import { AgentStart } from "./agent/components/AgentStart";
+import { useAgentContext } from "./agent/useAgentContext";
 import { Button } from "@ui-sdk/react/button";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { Pin, X } from "lucide-react";
@@ -9,6 +11,8 @@ import { useAgentRuntime } from "./agent/useAgentRuntime";
 import { useAgentDockConversation } from "./agent/useAgentDockConversation";
 import { useAgentPromptDraft, type AgentPromptRequest } from "./agent/useAgentPromptDraft";
 import { providerDisplay } from "./agent/providerDisplay";
+import { actionFocus } from "./agent/domain/actionFocus";
+import type { WorkspaceAction } from "@/types/agentActions";
 import type { RegisteredReview, ReviewFinding } from "@/types/agentReview";
 import { AgentReviewCard } from "./agent/AgentReviewCard";
 import { useAgentReview } from "./agent/useAgentReview";
@@ -37,7 +41,10 @@ function useOverlayDialog(open: boolean, overlay: boolean, restoreFocus: () => v
     const panel = dialog.current;
     if (!overlay || !panel) return;
     if (open) {
-      if (!panel.open) panel.showModal();
+      if (!panel.open) {
+        panel.showModal();
+        panel.querySelector<HTMLTextAreaElement>("#agent-message")?.focus();
+      }
       return;
     }
     if (!panel.open) return;
@@ -64,7 +71,7 @@ function DockFrame({ open, overlay, onClose, onRestoreFocus, children }: Pick<Ag
     if (!open || overlay) return;
     const active = document.activeElement;
     if (active instanceof HTMLElement && active.getAttribute("aria-controls") === "orbit-agent-panel") {
-      sidebar.current?.querySelector<HTMLButtonElement>("[data-close-agent]")?.focus();
+      sidebar.current?.querySelector<HTMLTextAreaElement>("#agent-message")?.focus();
     }
   }, [open, overlay]);
 
@@ -96,30 +103,8 @@ function DockHeading({ ticker, pinned, overlay, onClose, onTogglePin }: Pick<Age
   </header>;
 }
 
-function DockPrivacy({ expanded, onToggle, provider, positions }: {
-  expanded: boolean; onToggle: () => void; provider: string; positions: boolean;
-}) {
-  return <>
-    <Button className="dock-privacy-toggle" type="button" aria-expanded={expanded} aria-controls="agent-privacy" onClick={onToggle}>Privacy</Button>
-    <div id="agent-privacy" className="dock-privacy" hidden={!expanded}>
-      <p>Provider · {provider}</p>
-      <p>Positions {positions ? "sharing enabled" : "private"}. Messages and screenshots you send go to your selected provider.</p>
-      <p>Order controls and credentials stay outside the agent’s context.</p>
-    </div>
-  </>;
-}
-
-function DockEmpty({ connected, pending, unavailable, onOpenSettings }: {
-  connected: boolean; pending: boolean; unavailable: boolean; onOpenSettings?: () => void;
-}) {
-  if (unavailable) return <p className="dock-empty">Agent unavailable</p>;
-  if (connected) return <p className="dock-empty">What are you looking at?</p>;
-  if (pending) return <p className="dock-empty">Checking agent connection…</p>;
-  return <p className="dock-empty">Connect a provider in <Link to="/settings" onClick={onOpenSettings}>Settings</Link> to chat.</p>;
-}
-
-function DockComposer({ ticker, connected, sending, message, setMessage, input, onSubmit }: {
-  ticker: string | null; connected: boolean; sending: boolean;
+function DockComposer({ placeholder, connected, sending, message, setMessage, input, onSubmit }: {
+  placeholder: string; connected: boolean; sending: boolean;
   message: string; setMessage: (v: string) => void;
   input: React.RefObject<HTMLTextAreaElement | null>; onSubmit: () => void;
 }) {
@@ -129,10 +114,13 @@ function DockComposer({ ticker, connected, sending, message, setMessage, input, 
   }}>
     <label htmlFor="agent-message" className="sr-only">Message the agent</label>
     <Textarea ref={input} id="agent-message" value={message} onValueChange={setMessage} maxLength={4000}
-      placeholder={ticker ? `Ask about ${ticker}…` : "Ask about a market idea…"} />
+      rows={2} placeholder={placeholder} onKeyDown={(event) => {
+        if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || !event.isTrusted) return;
+        event.preventDefault();
+        if (connected && !sending && message.trim()) event.currentTarget.form?.requestSubmit();
+      }} />
     <div className="dock-composer-actions">
-      {ticker && <Button type="button" disabled={message.trimEnd().length + ticker.length + 1 > 4000}
-        onClick={() => { setMessage(`${message.trimEnd()}${message.trim() ? " " : ""}${ticker}`); input.current?.focus(); }}>Insert {ticker}</Button>}
+      <span>Shift + Enter for a new line</span>
       <Button type="submit" disabled={!connected || sending || !message.trim()}>{sending ? "Sending…" : "Send"}</Button>
     </div>
   </form>;
@@ -141,19 +129,36 @@ function DockComposer({ ticker, connected, sending, message, setMessage, input, 
 export function AgentDock({ open, overlay, pinned, ticker, brokerScope, coachingRequest, promptRequest, onClose, onTogglePin, onRestoreFocus,
   reviewTarget, reviewRun, onClearReview }: AgentDockProps) {
   const { data, isPending, isError } = useAgentRuntime();
-  const [privacy, setPrivacy] = useState(false);
-  const { message, setMessage, thread, send, sending } = useAgentDockConversation();
+  const scope = JSON.stringify([brokerScope, data?.settings, data?.credential]);
+  const { message, setMessage, thread, messages, clear, send, sending } = useAgentDockConversation(scope, ticker);
   const coaching = useAgentCoaching(brokerScope, data?.settings.connection);
   const occupied = sending || coaching.pending;
-  const review = useAgentReview(reviewTarget, brokerScope, isError ? undefined : data, occupied || !open);
+  const review = useAgentReview(reviewTarget, brokerScope, isError ? undefined : data, occupied || !open, open);
+  const context = useAgentContext(reviewTarget, review.current, ticker, isError ? undefined : data, reviewTarget ? review.dialogue.messages : messages);
+  const symbol = context.workspace?.symbol;
+  const placeholder = reviewTarget ? "Ask about this review…" : symbol ? `Ask about ${symbol}…` : "Ask a question…";
   const reviewedSequence = useRef<number | undefined>(undefined);
   const returnEvidence = useRef<HTMLElement | null>(null);
+  const destination = useRef<(() => HTMLElement | null | undefined) | null>(null);
   const restoreFocus = useCallback(() => {
+    const next = destination.current?.();
+    destination.current = null;
+    if (next?.isConnected) { next.focus(); return; }
     if (returnEvidence.current?.isConnected) {
       returnEvidence.current.focus();
       returnEvidence.current = null;
     } else onRestoreFocus();
   }, [onRestoreFocus]);
+  function openedWorkspace(action: WorkspaceAction) {
+    if (!reviewTarget) return;
+    const find = () => actionFocus(action, reviewTarget.id);
+    if (overlay) {
+      destination.current = find;
+      onClose();
+    } else if (action === "showRules") {
+      requestAnimationFrame(() => find()?.focus());
+    }
+  }
   function focusEvidence(finding: ReviewFinding) {
     if (!reviewTarget) return;
     const field = reviewEvidenceElement(reviewTarget.id, finding.field, finding.node_id);
@@ -173,7 +178,7 @@ export function AgentDock({ open, overlay, pinned, ticker, brokerScope, coaching
   const scroll = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   useAgentPromptDraft(open, promptRequest, setMessage, input);
-  const connected = data?.credential === "configured";
+  const connected = !isError && data?.credential === "configured";
   const provider = connected ? providerDisplay[data.settings.connection.provider].name : "No provider connected";
 
   useEffect(() => {
@@ -182,31 +187,39 @@ export function AgentDock({ open, overlay, pinned, ticker, brokerScope, coaching
     lastHandledRef.current = coachingRequest.id;
     coaching.run(coachingRequest.trigger);
   }, [brokerScope, coachingRequest, coaching, occupied, review.pending]);
-  useEffect(() => { if (open && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight; }, [open, overlay, thread, coaching.result, reviewTarget?.id, review.explanation]);
+  useEffect(() => { if (open && scroll.current) scroll.current.scrollTop = reviewTarget && !review.explanation && !thread.length ? 0 : scroll.current.scrollHeight; }, [open, overlay, thread, coaching.result, reviewTarget?.id, review.explanation]);
+
+  const starters = !message.trim() && !occupied && !coaching.result && (reviewTarget
+        ? !!review.current?.review_id && !review.pending && !review.explanation
+        : !thread.length) && <AgentStart symbol={symbol} target={reviewTarget} connected={connected} pending={isPending}
+          unavailable={isError || data?.credential === "unavailable"} onOpenSettings={overlay ? onClose : undefined}
+          onChoose={(question) => { setMessage(question); input.current?.focus(); }} />;
 
   return <DockFrame {...{ open, overlay, onClose }} onRestoreFocus={restoreFocus}>
     <DockHeading ticker={ticker} {...{ pinned, overlay, onClose, onTogglePin }} />
-    <div className="dock-coaching-bar" data-agent-hidden="">
-      <Button type="button" disabled={!brokerScope || occupied || !!review.pending} onClick={() => coaching.run({ kind: "debrief" })}>{coaching.pending ? "Checking…" : "EOD Debrief"}</Button>
-    </div>
     <div className="dock-conversation" ref={scroll} role="log" aria-label="Conversation" data-agent-hidden="">
       <AgentCoachingCard result={coaching.result} pending={coaching.pending} error={coaching.error} onDismiss={coaching.clear} />
-      {!thread.length && !coaching.result && !reviewTarget && <DockEmpty connected={connected} pending={isPending} unavailable={isError || data?.credential === "unavailable"} onOpenSettings={overlay ? onClose : undefined} />}
       <ol>{thread.map(({ id, question, reply }) => <li key={id}>
         <p className="dock-message dock-question"><span className="sr-only">You: </span>{question}</p>
         {reply ? <p className="dock-message agent-answer"><span className="sr-only">Orbit Agent: </span>{reply.content}</p> : <p className="dock-pending">Thinking…</p>}
       </li>)}</ol>
       {reviewTarget && <AgentReviewCard target={reviewTarget} review={review} connected={connected && !isError}
-        provider={provider} occupied={occupied} onClear={() => { onClearReview(); input.current?.focus(); }} onFocus={focusEvidence} />}
+        provider={provider} occupied={occupied} onClear={() => { context.excludeTicker(); onClearReview(); input.current?.focus(); }} onFocus={focusEvidence}
+        onOpen={openedWorkspace} starters={starters} includeHistory={context.includeHistory} />}
+      {!reviewTarget && starters}
     </div>
-    <DockComposer {...{ ticker, message, setMessage, input }}
+    <AgentContextLine context={context} onClear={reviewTarget ? (review.explanation && !review.pending ? review.dialogue.clear : undefined) : (thread.length && !sending ? clear : undefined)} />
+    <DockComposer {...{ placeholder, message, setMessage, input }}
       sending={sending || review.pending === "explanation"}
       connected={(reviewTarget ? review.canExplain : connected) && !coaching.pending && !review.pending}
       onSubmit={() => {
         if (reviewTarget) {
-          if (message.trim() && review.explain(message)) setMessage("");
-        } else if (data) send(data.settings.connection);
+          if (message.trim() && review.explain(message, context.includeHistory)) setMessage("");
+        } else if (data) send(data.settings.connection, context.workspace, context.includeHistory);
       }} />
-    <DockPrivacy expanded={privacy} onToggle={() => setPrivacy(!privacy)} provider={provider} positions={!!data?.settings.share_positions} />
+    <div className="dock-coaching-bar" data-agent-hidden="">
+      <span>{provider}</span>
+      <Button type="button" disabled={!brokerScope || occupied || !!review.pending} onClick={() => coaching.run({ kind: "debrief" })}>{coaching.pending ? "Checking…" : "EOD Debrief"}</Button>
+    </div>
   </DockFrame>;
 }

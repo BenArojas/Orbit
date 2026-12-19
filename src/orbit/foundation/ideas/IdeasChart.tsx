@@ -14,6 +14,7 @@ import { useDrawingsStore } from "@/store/drawings";
 import { useDeleteDrawing, useDrawings } from "@/hooks/useDrawings";
 import { useSettingsStore } from "@/store/settings";
 import { ChartUnavailable, type ChartUnavailableReason } from "./ChartUnavailable";
+import type { PrepareChartAlert, RegisterChartAlert } from "@/types/chartAlertPreparation";
 import type { SetupReviewSelection } from "@/types/agentReview";
 import { useWorkspaceReview } from "../agent/useAgentReviewWorkspace";
 import type { ChartPlanLevelDraft } from "@/types/chartPlanOverlay";
@@ -53,6 +54,7 @@ function ChartReading({ data, bars, state, retry }: {
   const move = latest && priorClose && priorClose > 0 && sessionDate === easternMarketDate(Date.now() / 1000)
     ? latest.close - priorClose : null;
   return <div className="chart-reading">
+    {state === "connecting" && latest === completed && completed && <span>Last completed bar</span>}
     {latest && date && <><strong>${valueText(latest.close)}</strong>
       {move !== null && priorClose && <span className="chart-daily-move" data-direction={move > 0 ? "up" : move < 0 ? "down" : "flat"}>
         {dollarMove.format(move)} ({percentMove.format(move / priorClose)})
@@ -268,12 +270,12 @@ export default function IdeasChart({ name, draftPanel, draftAction, planLevels, 
 }
 
 function ChartTopBar({ name, timeframe, setTimeframe, showOverlays, setShowOverlays,
-  showExtendedHours, onToggleExtended, draftAction, onReview, data, liveBars, feed, chartReady, offline, hasCandles, retry }: {
+  showExtendedHours, onToggleExtended, draftAction, onReview, registerAlert, data, liveBars, feed, chartReady, offline, hasCandles, retry }: {
   name: Candidate; timeframe: ChartTimeframe; setTimeframe: (next: ChartTimeframe) => void;
   showOverlays: boolean; setShowOverlays: (next: boolean) => void;
   showExtendedHours: boolean; onToggleExtended: () => void; draftAction?: ReactNode;
   data?: ChartEvidence; liveBars: readonly ChartStreamBar[]; feed: ChartFeedState;
-  onReview?: () => void;
+  onReview?: () => void; registerAlert: RegisterChartAlert;
   chartReady: boolean; offline: boolean; hasCandles: boolean; retry?: () => void;
 }) {
   return <div className="ideas-row chart-topbar">
@@ -290,7 +292,7 @@ function ChartTopBar({ name, timeframe, setTimeframe, showOverlays, setShowOverl
         title="Display-only extended hours candles. Orders remain regular hours (RTH) only.">
         Extended hrs {showExtendedHours ? "On" : "Off"}
       </Button>
-      {chartReady && <ChartPriceAlert key={name.conid} stock={name}
+      {chartReady && <ChartPriceAlert key={name.conid} stock={name} register={registerAlert}
         initialPrice={liveBars[liveBars.length - 1]?.candle.close ?? data?.candles[data.candles.length - 1]?.close} />}
       {!chartReady && !offline && <Button type="button" aria-label="Price alert" disabled><Bell size={17} aria-hidden="true" /></Button>}
       {chartReady && draftAction}
@@ -318,13 +320,14 @@ function ChartWorkspace({ name, preset, setPreset, active, toggle, showOverlays,
     ? setupContext : undefined;
   const candles = query.data?.timeframe === timeframe ? query.data.candles : undefined;
   const observedBar = candles?.[candles.length - 1];
+  const [prepareAlert, registerAlert] = useState<PrepareChartAlert>();
   const chartReview = useWorkspaceReview(draftPanel ? null : {
     label: `${name.symbol} · ${chartCandleLabel(timeframe)} chart`,
     automatic: 10,
     observedAt: observedBar ? new Date(observedBar.time * 1000).toISOString() : null,
     evidenceKey: String(showExtendedHours),
     selection: { ...boundSetup, kind: "chart", conid: name.conid, timeframe, connection_id: connectionId },
-  });
+  }, boundSetup && prepareAlert ? { prepareAlert } : undefined);
   const offline = connection === "disconnected" || connection === "unavailable";
   const chartReady = connection === "connected" && hasCandles && !query.isError && data?.timeframe === timeframe;
   const emptyReason = connection === "disconnected" ? "disconnected" : connection === "unavailable" ? "connection-unavailable"
@@ -334,7 +337,7 @@ function ChartWorkspace({ name, preset, setPreset, active, toggle, showOverlays,
   const placeholder = (reason: ChartUnavailableReason, onRetry?: () => void) =>
     <EmptyChartSurface symbol={name.symbol} preset={preset} saveRange={saveRange} reason={reason} onRetry={onRetry} />;
   const issues = [...new Set(query.data?.issues ?? [])];
-  return <section id={chartReview.id} tabIndex={-1}><ChartTopBar onReview={chartReview.open} name={name} timeframe={timeframe}
+  return <section id={chartReview.id} tabIndex={-1}><ChartTopBar onReview={chartReview.open} registerAlert={registerAlert} name={name} timeframe={timeframe}
     setTimeframe={(next) => setPreset({ timeframe: next, range: defaultChartRange(next) })}
     showOverlays={showOverlays} setShowOverlays={setShowOverlays}
     showExtendedHours={showExtendedHours} onToggleExtended={onToggleExtended}

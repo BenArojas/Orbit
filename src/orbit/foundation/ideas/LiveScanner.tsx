@@ -4,6 +4,7 @@ import type { DiscoveryRow, DiscoveryState } from "@/types/ideasDiscovery";
 import type { ScannerHygieneFilters, ScannerPresetId } from "@/types/marketScanner";
 import { Picker } from "../components/Picker";
 import type { Candidate } from "./api";
+import { quoteDisplay } from "./domain/quoteDisplay";
 
 const PRESET_LIST: { id: ScannerPresetId; label: string }[] = [
   { id: "top_gainers", label: "Top Gainers" },
@@ -46,10 +47,7 @@ function ScannerRowItem({
   connected: boolean;
   open: (candidate: Candidate, compare?: boolean) => void;
 }) {
-  const livePrice =
-    connected && row.price && (row.price.state === "live" || row.price.state === "delayed")
-      ? row.price.last
-      : null;
+  const { last: livePrice, label } = quoteDisplay(row.price, connected);
   const adv20 = row.evidence?.avg_dollar_volume_20d ?? null;
   const sessDv = row.evidence?.session_dollar_volume ?? null;
   const rangePct = row.evidence?.range_pct ?? null;
@@ -62,9 +60,9 @@ function ScannerRowItem({
       </button>
       <div className="setup-reason">
         <strong>
-          {livePrice !== null ? `$${livePrice.toFixed(2)}` : "Price pending"}
-          {livePrice !== null && row.price?.state === "delayed" && " · Delayed"}
-          {connected && row.dayChangePct !== null
+          {livePrice !== null ? `$${livePrice.toFixed(2)}` : label}
+          {livePrice !== null && label && ` · ${label}`}
+          {livePrice !== null && row.dayChangePct !== null
             ? ` · ${row.dayChangePct >= 0 ? "+" : ""}${row.dayChangePct.toFixed(2)}%`
             : ""}
         </strong>
@@ -109,12 +107,16 @@ export function LiveScanner({
   };
 
   return (
-    <section className="foundation-card setup-scan" aria-label="Whole-market live scanner">
+    <section className="foundation-card setup-scan live-scanner" aria-label="Whole-market live scanner">
       <div className="setup-scan-header">
         <div>
           <h2>Whole-Market Live Scanner</h2>
           <p role="status">
-            Shared 20-second IBKR preset discovery ({scanner.count} broker rows, {scanner.checked} checked).
+            IBKR preset · Every 20 seconds · {!discovery.board && discovery.connected && !discovery.boardError
+              ? "Loading broker rows…"
+              : scanner.count && !scanner.checked && discovery.connected && !discovery.paused
+                ? `${scanner.count} broker rows · Awaiting evidence`
+                : `${scanner.count} broker rows · ${scanner.checked} checked`}
           </p>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
@@ -180,7 +182,7 @@ export function LiveScanner({
       {!discovery.connected && <p role="status">Connect to TWS / IB Gateway to stream live whole-market scans.</p>}
       {discovery.boardError && <p role="alert">{discovery.boardError}</p>}
       {discovery.board?.note && <p role="status">{discovery.board.note}</p>}
-      {discovery.connected && scanner.count === 0 && !discovery.boardError && (
+      {discovery.connected && discovery.board && scanner.count === 0 && !discovery.boardError && (
         <p role="status">No US stocks returned for the current preset.</p>
       )}
       {scanner.count > 0 && (

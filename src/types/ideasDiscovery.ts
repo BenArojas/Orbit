@@ -70,6 +70,9 @@ export interface CoverageSummary {
   pending: number;
   filtered: number;
   failed: number;
+  deferred: number;
+  ineligible: number;
+  inScope: number;
   brokerCount: number;
   leaderCount: number;
   watchlistCount: number;
@@ -99,6 +102,7 @@ export interface DiscoveryState {
   sourceAsOf: string | null;
   lastCheckedAt: string | null;
   sectors: SectorRotationRow[];
+  sectorsLoading: boolean;
   sectorSummary: SectorAheadSummary;
   posture: Posture | null;
   activePlaybooks: PlaybookId[];

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useFoundationPreferences } from "../preferences";
@@ -14,10 +14,7 @@ function wrap(ui: React.ReactNode) {
 }
 
 afterEach(() => {
-  useFoundationPreferences.getState().set({
-    showExecutionStyle: false,
-    enablePyramidAdds: false,
-  });
+  act(() => useFoundationPreferences.getState().set({ showExecutionStyle: false, enablePyramidAdds: false }));
 });
 
 describe("Track 3 Plans opt-in Pro controls", () => {
@@ -25,7 +22,7 @@ describe("Track 3 Plans opt-in Pro controls", () => {
     const { rerender } = render(<ExecutionStylePicker value="standard" onChange={vi.fn()} />);
     expect(screen.queryByText(/Execution style/i)).toBeNull();
 
-    useFoundationPreferences.getState().set({ showExecutionStyle: true });
+    act(() => useFoundationPreferences.getState().set({ showExecutionStyle: true }));
     rerender(<ExecutionStylePicker value="adaptive_normal" onChange={vi.fn()} />);
     expect(screen.getByText(/IBKR Adaptive \(Normal\)/i)).toBeTruthy();
   });

@@ -1,4 +1,7 @@
-import { useRef, useState } from "react";
+import type { AgentAlertProposal } from "@/types/agentReview";
+import type { RegisterChartAlert } from "@/types/chartAlertPreparation";
+import { useChartAlertPreparation } from "./useChartAlertPreparation";
+import { useCallback, useRef, useState } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { Button } from "@ui-sdk/react/button";
 import { Bell, X } from "lucide-react";
@@ -12,23 +15,44 @@ const directions = [{ items: [
   { value: "crosses_below", label: "Crosses below" },
 ] }] as const;
 
-export function ChartPriceAlert({ stock, initialPrice }: { stock: Candidate; initialPrice?: number }) {
-  const anchor = useRef<HTMLDivElement>(null);
-  const priceField = useRef<HTMLInputElement>(null);
+function useAlertForm(stock: Candidate, initialPrice?: number, register?: RegisterChartAlert) {
   const [open, setOpen] = useState(false);
   const [price, setPrice] = useState("");
   const [direction, setDirection] = useState<PriceAlertDirection>("crosses_above");
+  const [dirty, setDirty] = useState(false);
   const save = usePriceAlert(stock, () => {
     setOpen(false);
     setPrice("");
+    setDirty(false);
+    setDirection("crosses_above");
     toast.success(`${stock.symbol} alert added`);
   });
 
+  const fill = useCallback((proposal: AgentAlertProposal) => {
+    setPrice(String(proposal.price));
+    setDirection(proposal.direction);
+    setDirty(true);
+    setOpen(true);
+  }, []);
+  useChartAlertPreparation(register, stock.conid, !open && !dirty && !save.isPending, fill);
+
   function changeOpen(next: boolean) {
-    if (next && !price && initialPrice !== undefined) setPrice(String(initialPrice));
+    if (next && !dirty && !price && initialPrice !== undefined) setPrice(String(initialPrice));
     setOpen(next);
   }
 
+  return { open, changeOpen, save, price, direction,
+    changePrice: (value: string) => { setDirty(true); setPrice(value); },
+    changeDirection: (value: PriceAlertDirection) => { setDirty(true); setDirection(value); },
+  };
+}
+
+export function ChartPriceAlert({ stock, initialPrice, register }: {
+  stock: Candidate; initialPrice?: number; register?: RegisterChartAlert;
+}) {
+  const anchor = useRef<HTMLDivElement>(null);
+  const priceField = useRef<HTMLInputElement>(null);
+  const { open, changeOpen, save, price, direction, changePrice, changeDirection } = useAlertForm(stock, initialPrice, register);
   return <div className="chart-alert-anchor" ref={anchor}>
     <Popover.Root open={open} onOpenChange={changeOpen}>
       <Popover.Trigger type="button" aria-label="Price alert" title="Price alert" className="chart-alert-bell">
@@ -42,9 +66,9 @@ export function ChartPriceAlert({ stock, initialPrice }: { stock: Candidate; ini
             </div>
             <form onSubmit={(event) => { event.preventDefault(); if (!save.isPending) save.mutate({ direction, price }); }}>
               <div className="chart-alert-fields">
-                <Picker label="Direction" value={direction} groups={directions} onChange={setDirection} />
+                <Picker label="Direction" value={direction} groups={directions} onChange={changeDirection} />
                 <label>Price ($)<input ref={priceField} name="price" type="number" inputMode="decimal"
-                  min="0.00000001" step="any" required value={price} onChange={(event) => setPrice(event.target.value)} /></label>
+                  min="0.00000001" step="any" required value={price} onChange={(event) => changePrice(event.target.value)} /></label>
               </div>
               <Popover.Description>Uses 5-minute closes while Orbit and Gateway are running.</Popover.Description>
               {save.error && <p role="alert">{errorText(save.error)}</p>}

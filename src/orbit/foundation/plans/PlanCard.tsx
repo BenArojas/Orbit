@@ -26,15 +26,15 @@ function PlanSummaryLines({ plan }: { plan: Plan }) {
   </>;
 }
 
-export function PlanCard({ plan, edit }: { plan: Plan; edit: () => void }) {
+export function PlanCard({ plan, edit, allowAgentEdit = false }: { plan: Plan; edit: () => void; allowAgentEdit?: boolean }) {
   const { liveState, setLiveState, preview, submit, watch } = usePlanSubmission(plan);
+  const orderState = liveState ?? plan.order_state;
+  const hasSubmitted = !!orderState && orderState.status !== "not_submitted";
   const savedReview = useWorkspaceReview({
     label: `${plan.draft.spread?.underlying_symbol ?? `Contract ${plan.draft.conid}`} · saved plan revision ${plan.revision}`,
     selection: { kind: "plan", plan_id: plan.id, revision: plan.revision },
-  });
+  }, allowAgentEdit && !hasSubmitted && !submit.isPending ? { editPlan: edit } : undefined);
   const { draft } = plan;
-  const orderState = liveState ?? plan.order_state;
-  const hasSubmitted = !!orderState && orderState.status !== "not_submitted";
   const actionLabel = draft.paper_only ? "Submit paper order" : draft.instrument === "option_spread"
     ? "Place vertical spread"
     : draft.instrument === "option" ? "Place long option" : draft.trigger ? "Arm breakout" : "Place stock plan";

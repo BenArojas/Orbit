@@ -164,3 +164,26 @@ async def test_stale_or_changed_evidence_does_not_publish_findings(mutation, sta
     assert result.status == status
     assert not result.fingerprint
     assert "setup_comparison_objection" not in _by_code(result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("last,direction", [(105.0, "crosses_below"), (100.0, "crosses_above"), (104.5, None)])
+async def test_chart_alert_uses_only_fresh_verified_level(last, direction):
+    from services.agent_privacy import review_payload
+
+    market = _market("decisive_sector")
+    observed = market.now_utc()
+    quote = SimpleNamespace(last=last, market_data_type="live")
+    market.adapter._quote_pool = SimpleNamespace(get_warm_with_meta=lambda *a, **kw: (quote, observed, False))
+    selection = _selection(market, kind="chart", peer_refs=[])
+    fresh = await _resolve(market, selection)
+    if direction is None:
+        assert fresh.alert_proposal is None
+        return
+    assert fresh.alert_proposal.model_dump() == {"conid": 101, "price": 104.5, "direction": direction}
+    payload = review_payload("chart", fresh, "Explain the rules")
+    assert payload and "104.5" not in payload and "alert_proposal" not in payload
+    assert (await _resolve(market, _selection(market, peer_refs=[]))).alert_proposal is None
+    assert (await _resolve(market, selection.model_copy(update={"timeframe": "1w"}))).alert_proposal is None
+    market.clock.elapsed = 6
+    assert (await _resolve(market, selection)).alert_proposal is None

@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from models.agent_review import ReviewSelection, ReviewSnapshot, SetupSelection
 from models.agent_runtime import AgentReply, CritiqueResponse
 from services.agent_model_catalog import model_readiness
+from services.agent_chat_history import answered_turn, attach_review_history, review_scope
 from services.agent_privacy import load_settings, review_payload
 from services.agent_provider import ProviderUnavailable
 from services.comparison_registry import extract_scope_guard
@@ -113,13 +114,16 @@ async def _explain(value, *, state, db, checks):
     data = review_payload(value.selection.kind, snapshot, value.message.replace(key, "[redacted]"))
     if data is None:
         return AgentReply(status="unavailable", content=_UNAVAILABLE)
+    scope = review_scope(value, key)
+    data = attach_review_history(data, value, scope)
     async with asyncio.timeout(6):
         result = await state.agent_provider.run("review", {"input": data}, key=key, connection=connection)
     if not await revalidate_review(value, state=state, db=db, checks=checks):
         return _reject_changed()
     if result.calls or not result.text.strip():
         raise ProviderUnavailable
-    return AgentReply(status="answered", content=result.text.replace(key, "[redacted]"), review=snapshot)
+    reply = answered_turn(scope, value, result.text.replace(key, "[redacted]"), key)
+    return reply.model_copy(update={"review": snapshot})
 
 
 class ForegroundReview:

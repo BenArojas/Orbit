@@ -99,6 +99,7 @@ POST /engine/scenarios/{tree_id}/branches
 DELETE /engine/scenarios/{tree_id}
 POST /scanner/board
 POST /scanner/evidence
+POST /scanner/prices
 POST /scanner/run
 POST /engine/catalysts/batch
 POST /engine/playbooks/presets

@@ -50,12 +50,14 @@ export function mergeCandidates(
   }
   for (const item of pool?.items ?? []) {
     if (!item.conid || item.conid <= 0) continue;
+    const leader = item.leader && pool?.rs.status === "available";
+    if (!leader && !item.lists.length) continue;
     byConid.set(item.conid, {
       conid: item.conid,
       symbol: item.symbol.toUpperCase(),
       name: item.name ?? null,
       fromBroker: false,
-      fromLeaders: item.leader,
+      fromLeaders: leader,
       fromWatchlists: item.lists.length > 0,
       lists: [...item.lists],
       providerRank: null,
@@ -270,14 +272,21 @@ export function filterVisibleRows(
   });
 }
 
+export function deferredEvidence(code: string | null) {
+  return code === "history_budget_exceeded" || code === "queue_full";
+}
+
 export function computeCoverage(
   candidates: readonly DiscoveryCandidate[],
   rows: readonly DiscoveryRow[],
 ): CoverageSummary {
   let matched = 0, near = 0, noMatch = 0, missing = 0, pending = 0, filtered = 0, failed = 0;
+  let deferred = 0, ineligible = 0;
   for (const row of rows) {
-    if (row.errorCode) {
-      failed += 1;
+    if (row.errorCode && !row.evidence) {
+      if (row.errorCode === "not_in_universe") ineligible += 1;
+      else if (deferredEvidence(row.errorCode)) deferred += 1;
+      else failed += 1;
       continue;
     }
     if (row.status === "matched") matched += 1;
@@ -293,7 +302,10 @@ export function computeCoverage(
   const rawTotal = brokerCount + leaderCount + watchlistCount;
   return {
     discovered: candidates.length,
-    checked: rows.length - pending - failed,
+    inScope: rows.length,
+    checked: rows.length - pending - failed - deferred - ineligible,
+    deferred,
+    ineligible,
     matched,
     near,
     noMatch,
@@ -376,10 +388,16 @@ export function referenceLevelInfo(
   };
 }
 
+export function evidenceIssue(code: string) {
+  if (deferredEvidence(code)) return "Waiting for broker request capacity.";
+  if (code === "not_in_universe") return "This stock is outside the current scan universe.";
+  return "Could not check this stock. Retry scheduled.";
+}
+
 export function evidenceSentence(row: DiscoveryRow, playbookId: PlaybookId | null): string {
   const pid = playbookId ?? row.primaryPlaybook;
   if (!row.evidence) {
-    return row.errorCode ? `Evidence unavailable (${row.errorCode}).` : "Waiting for completed-bar evidence.";
+    return row.errorCode ? evidenceIssue(row.errorCode) : "Waiting for completed-bar evidence.";
   }
   const ref = referenceLevelInfo(row, pid);
   if (row.status === "matched" && pid && ref && ref.close !== null) {
