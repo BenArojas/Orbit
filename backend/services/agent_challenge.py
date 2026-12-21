@@ -30,7 +30,7 @@ from models.agent_challenge import (
     ExpectedRoute,
 )
 from models.agent_comparison import ComparisonReadyResult
-from models.agent_runtime import AgentSettings
+from models.agent_runtime import AgentSettings, StoredAgentSettings
 from services.agent_challenge_policy import (
     PRODUCTION_POLICY,
     ApprovedRoute,
@@ -96,7 +96,7 @@ async def _load_settings_strict(db: Any) -> AgentSettings | None:
     if raw is None:
         return AgentSettings()
     try:
-        return AgentSettings.model_validate_json(raw)
+        return StoredAgentSettings.load(raw)
     except (ValidationError, ValueError, TypeError):
         return None
 

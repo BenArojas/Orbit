@@ -3,7 +3,8 @@ import json
 
 from pydantic import ValidationError
 
-from models.agent_runtime import AgentSettings
+from domain.agent_controls import control_context
+from models.agent_runtime import AgentSettings, StoredAgentSettings
 from services.agent_memory import memory_preview
 from services.agent_provider import ProviderUnavailable
 
@@ -13,7 +14,7 @@ SETTING_KEY = "orbit.agent.privacy"
 async def load_settings(db):
     raw = await db.get_setting(SETTING_KEY)
     try:
-        return AgentSettings.model_validate_json(raw) if raw else AgentSettings()
+        return StoredAgentSettings.load(raw) if raw else AgentSettings()
     except ValidationError:
         return AgentSettings()
 
@@ -22,11 +23,11 @@ async def save_settings(db, settings):
     previous = await load_settings(db)
     if settings.connection != previous.connection:
         settings = settings.model_copy(update={"share_positions": False})
-    await db.set_setting(SETTING_KEY, settings.model_dump_json())
+    await db.set_setting(SETTING_KEY, StoredAgentSettings.encode(settings))
     return settings
 
 
-def review_payload(kind, snapshot, question):
+def review_payload(kind, snapshot, question, controls=()):
     if kind in {"setup", "chart"}:
         from domain.agent_setup_review import REVIEW_CODES, REVIEW_FACTS
     else:
@@ -43,12 +44,15 @@ def review_payload(kind, snapshot, question):
         categories.append(item)
     if not categories:
         return None
-    return json.dumps({"view": kind, "findings": categories, "question": question}, separators=(",", ":"))
+    packet = {"view": kind, "findings": categories, "question": question}
+    if controls and (ui := control_context(controls, snapshot)):
+        packet["controls"] = ui
+    return json.dumps(packet, separators=(",", ":"))
 
 
-async def build_model_context(db, holdings, checkin=None, *, connection, workspace=None):
+async def build_model_context(db, holdings, checkin=None, *, connection, workspace=None, controls=()):
     settings = await load_settings(db)
-    context = {}
+    context = {"controls": control_context(controls)} if controls else {}
     if workspace is not None:
         context["workspace"] = {"symbol": workspace.symbol}
     if settings.share_positions:

@@ -1,3 +1,4 @@
+import type { AgentControl } from "@/types/agentControls";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agentApi } from "@/services/agentApi";
 import { useReviewDialogue } from "./useReviewDialogue";
@@ -81,8 +82,8 @@ export function useAgentReview(target: RegisteredReview | undefined, broker: str
   });
   useLocalReview(open && !occupied && !current && !stale && pending?.key !== key ? key : undefined, run);
   const canExplain = !stale && current?.status === "ready" && !!current.review_id && runtime?.credential === "configured";
-  const explain = (message?: string, includeHistory = true) => canExplain && !(deadline <= Date.now())
-    ? explainReview(target, current, runtime, shared, setStored, dialogue.ask, includeHistory, message) : undefined;
+  const explain = (message?: string, includeHistory = true, controls?: AgentControl[]) => canExplain && !(deadline <= Date.now())
+    ? explainReview(target, current, runtime, shared, setStored, dialogue.ask, includeHistory, message, controls) : undefined;
   return {
     run, explain, canExplain, current: stale ? undefined : current,
     previous: stored && (stored.key !== key || stale) ? stored.label : undefined,
@@ -143,7 +144,7 @@ function loadLocal(target: RegisteredReview | undefined, request: ReviewRequest,
 }
 
 function explainReview(target: RegisteredReview | undefined, current: ReviewSnapshot | undefined, runtime: AgentStatus | undefined,
-  request: ReviewRequest, store: Store<StoredReview>, ask: ReturnType<typeof useReviewDialogue>["ask"], includeHistory: boolean, message?: string) {
+  request: ReviewRequest, store: Store<StoredReview>, ask: ReturnType<typeof useReviewDialogue>["ask"], includeHistory: boolean, message?: string, controls?: AgentControl[]) {
   if (!target || !("selection" in target) || !current?.review_id || !runtime) return;
   const { selection } = target;
   const reviewId = current.review_id;
@@ -152,7 +153,7 @@ function explainReview(target: RegisteredReview | undefined, current: ReviewSnap
     : "Explain what matters in this review, the evidence for it, and what to check next.";
   const question = message?.trim() || starter;
   return foreground(request, "explanation", (signal, key) => ask(question, {
-    signal, selection, reviewId, connection: runtime.settings.connection,
+    signal, selection, reviewId, controls, connection: runtime.settings.connection,
     changed: snapshot => store({ key, label: target.label, snapshot }),
   }, includeHistory));
 }

@@ -181,7 +181,9 @@ async def test_chart_alert_uses_only_fresh_verified_level(last, direction):
         assert fresh.alert_proposal is None
         return
     assert fresh.alert_proposal.model_dump() == {"conid": 101, "price": 104.5, "direction": direction}
-    payload = review_payload("chart", fresh, "Explain the rules")
+    payload = review_payload("chart", fresh, "Explain the rules", ["prepareAlert", "priceAlert"])
+    assert "Prepare alert" in payload and "Create alert" in payload
+    assert direction not in payload
     assert payload and "104.5" not in payload and "alert_proposal" not in payload
     assert (await _resolve(market, _selection(market, peer_refs=[]))).alert_proposal is None
     assert (await _resolve(market, selection.model_copy(update={"timeframe": "1w"}))).alert_proposal is None

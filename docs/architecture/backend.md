@@ -319,6 +319,12 @@ actually run.
 
 ## Agent model readiness
 
+- New selections default to GPT-6 Luna. Unversioned saved selections with
+  a null model keep GPT-4.1 Mini. Explicit models retain their permissions.
+  Coaching stops before sending if the connection changes during key lookup.
+- Vercel reviews pin Gemini 3.1 Flash Lite to Vertex and DeepSeek V4 Flash
+  to Baseten. Orbit rejects unexpected routing, missing zero-retention
+  confirmation and truncated replies without automatically retrying.
 - `models/agent_runtime.py` defines `ModelReadiness` and immutable
   `CapabilityProfile` records keyed by `(provider, endpoint, model, task,
   schema_version)`. `services/agent_model_catalog.py` exposes pure

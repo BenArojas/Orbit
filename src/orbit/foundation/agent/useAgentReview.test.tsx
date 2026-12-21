@@ -47,7 +47,7 @@ describe("local Agent review", () => {
       void result.current.explain("Why is this weaker?");
     });
     await waitFor(() => expect(remote).toHaveBeenCalledExactlyOnceWith("Why is this weaker?", runtime.settings.connection,
-      target.selection, "review1", expect.any(AbortSignal), []));
+      target.selection, "review1", expect.any(AbortSignal), [], undefined));
     rerender({ broker: "live" });
     expect(remote.mock.calls[0][4].aborted).toBe(true);
     await act(async () => { finish({ status: "answered", content: "Earlier answer" }); });

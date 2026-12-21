@@ -1,3 +1,4 @@
+import type { AgentControl } from "@/types/agentControls";
 import type { ChatPair } from "@/types/orbitChat";
 import { sidecarRequest } from "@/lib/sidecarClient";
 import type {
@@ -15,14 +16,14 @@ export const agentApi = {
   settings: (value: AgentSettings) => sidecarRequest<AgentSettings>("PUT", "/agent/settings", value),
   saveKey: (provider: ProviderId, key: string) => sidecarRequest<void>("PUT", `/agent/key?provider=${provider}`, { key }),
   removeKey: (provider: ProviderId) => sidecarRequest<void>("DELETE", `/agent/key?provider=${provider}`),
-  turn: (message: string, connection: ProviderSelection, checkin_id?: string, signal?: AbortSignal, workspace?: AgentWorkspace, history?: ChatPair[]) =>
-    sidecarRequest<AgentReply>("POST", "/agent/turn", { message, connection, checkin_id, workspace, history }, signal),
+  turn: (message: string, connection: ProviderSelection, checkin_id?: string, signal?: AbortSignal, workspace?: AgentWorkspace, history?: ChatPair[], controls?: AgentControl[]) =>
+    sidecarRequest<AgentReply>("POST", "/agent/turn", { message, connection, checkin_id, workspace, history, controls }, signal),
   critique: (body: CritiqueRequest) =>
     sidecarRequest<CritiqueResponse>("POST", "/agent/critique", body),
   review: (selection: ReviewSelection, signal: AbortSignal) =>
     sidecarRequest<ReviewResponse>("POST", "/agent/critique", { selection }, signal),
-  explainReview: (message: string, connection: ProviderSelection, selection: ReviewSelection, review_id: string, signal: AbortSignal, review_history?: ChatPair[]) =>
-    sidecarRequest<AgentReply & { review?: ReviewSnapshot }>("POST", "/agent/turn", { message, connection, selection, review_id, review_history }, signal),
+  explainReview: (message: string, connection: ProviderSelection, selection: ReviewSelection, review_id: string, signal: AbortSignal, review_history?: ChatPair[], controls?: AgentControl[]) =>
+    sidecarRequest<AgentReply & { review?: ReviewSnapshot }>("POST", "/agent/turn", { message, connection, selection, review_id, review_history, controls }, signal),
   debrief: (body: DebriefRequest) =>
     sidecarRequest<DebriefResponse>("POST", "/agent/debrief", body),
   checkins: (signal?: AbortSignal) => sidecarRequest<{ items: CheckIn[] }>("GET", "/agent/check-ins", undefined, signal),

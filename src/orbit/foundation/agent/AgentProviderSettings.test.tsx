@@ -6,12 +6,12 @@ import type { AgentModelCatalog, AgentSettings as AgentSettingsValue, AgentStatu
 import { AgentProviderSettings } from "./AgentProviderSettings";
 import { AgentSettings } from "./AgentSettings";
 
-function makeStatus(overrides: Partial<AgentStatus> = {}): AgentStatus {
+function makeStatus(overrides: Partial<AgentStatus> = {}, model: string | null = null): AgentStatus {
   return {
     settings: {
       share_positions: false,
       memory_level: 1,
-      connection: { provider: "openai", model: null, custom_images: false, custom_tools: false },
+      connection: { provider: "openai", model, custom_images: false, custom_tools: false },
     },
     credential: "missing",
     credentials: { openai: "missing", openrouter: "missing", vercel: "missing" },
@@ -53,7 +53,7 @@ describe("AgentProviderSettings readiness and explicit migration", () => {
         retirement_date: "2027-01-14",
         replacement_candidate: "gpt-6-luna",
       },
-    });
+    }, "gpt-4.1-mini");
 
     renderWithQuery(<AgentProviderSettings status={status} pending={false} onSave={onSave} />);
 
@@ -97,7 +97,7 @@ describe("AgentProviderSettings readiness and explicit migration", () => {
         retirement_date: "2027-01-14",
         replacement_candidate: "gpt-6-luna",
       },
-    });
+    }, "gpt-4.1-mini");
     renderWithQuery(<AgentProviderSettings status={status} pending={false} onSave={vi.fn()} />);
 
     expect(screen.getByRole("button", { name: "Select gpt-6-luna" })).toBeVisible();
@@ -226,7 +226,7 @@ describe("AgentProviderSettings readiness and explicit migration", () => {
       settings: {
         share_positions: true,
         memory_level: 1,
-        connection: { provider: "openai", model: null, custom_images: false, custom_tools: false },
+        connection: { provider: "openai", model: "gpt-4.1-mini", custom_images: false, custom_tools: false },
       },
       readiness: {
         effective_model: "gpt-4.1-mini",
@@ -253,8 +253,8 @@ describe("AgentProviderSettings readiness and explicit migration", () => {
     expect(modelsSpy).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("combobox", { name: /^Model / }));
-    const option = await screen.findByRole("option", { name: /GPT-6 Luna/ });
-    expect(screen.getByRole("option", { name: /Embedding/ })).toHaveAttribute("aria-disabled", "true");
+    expect(await screen.findByRole("option", { name: /Embedding/ })).toHaveAttribute("aria-disabled", "true");
+    const option = screen.getByRole("option", { name: /GPT-6 Luna/ });
     fireEvent.click(option);
     expect(saveSpy).not.toHaveBeenCalled();
 
@@ -263,7 +263,7 @@ describe("AgentProviderSettings readiness and explicit migration", () => {
     expect(saveSpy).toHaveBeenCalledWith({
       share_positions: false,
       memory_level: 1,
-      connection: { provider: "openai", model: "gpt-6-luna", custom_images: false, custom_tools: false },
+      connection: { provider: "openai", model: null, custom_images: false, custom_tools: false },
     });
   });
 
@@ -309,28 +309,28 @@ describe("AgentProviderSettings readiness and explicit migration", () => {
   it("uses the real default ID and honors an earlier retirement in the user-loaded catalog", async () => {
     const status = makeStatus({ credential: "configured",
       credentials: {openai:"configured", vercel:"missing", openrouter:"missing"},
-      readiness: {effective_model:"gpt-4.1-mini",state:"retiring",retirement_date:"2099-01-01",replacement_candidate:null},
+      readiness: {effective_model:"gpt-6-luna",state:"retiring",retirement_date:"2099-01-01",replacement_candidate:null},
     });
     vi.spyOn(agentApi, "models").mockResolvedValue({provider:"openai",items:[
-      {id:"gpt-4.1-mini",label:"GPT-4.1 Mini",compatibility:"incompatible",retirement_date:"2025-01-01"},
+      {id:"gpt-6-luna",label:"GPT-6 Luna",compatibility:"incompatible",retirement_date:"2025-01-01"},
     ]});
     renderWithQuery(<AgentProviderSettings status={status} pending={false} onSave={vi.fn()} />);
     fireEvent.click(screen.getByRole("combobox",{name:/^Model /}));
-    expect(await screen.findByText(/Active model gpt-4.1-mini retired on 2025-01-01/)).toBeVisible();
+    expect(await screen.findByText(/Active model gpt-6-luna retired on 2025-01-01/)).toBeVisible();
     expect(screen.getByRole("option",{name:/Provider default/})).toHaveAttribute("aria-disabled","true");
   });
 
   it("keeps an incompatibility separate from a future retirement date", async () => {
     const status = makeStatus({ credential: "configured",
       credentials: {openai:"configured", vercel:"missing", openrouter:"missing"},
-      readiness: {effective_model:"gpt-4.1-mini",state:"retiring",retirement_date:"2099-01-01",replacement_candidate:null},
+      readiness: {effective_model:"gpt-6-luna",state:"retiring",retirement_date:"2099-01-01",replacement_candidate:null},
     });
     vi.spyOn(agentApi, "models").mockResolvedValue({provider:"openai",items:[
-      {id:"gpt-4.1-mini",label:"GPT-4.1 Mini",compatibility:"incompatible",retirement_date:"2099-01-01"},
+      {id:"gpt-6-luna",label:"GPT-6 Luna",compatibility:"incompatible",retirement_date:"2099-01-01"},
     ]});
     renderWithQuery(<AgentProviderSettings status={status} pending={false} onSave={vi.fn()} />);
     fireEvent.click(screen.getByRole("combobox",{name:/^Model /}));
-    expect(await screen.findByText(/Active model gpt-4.1-mini is unavailable/)).toBeVisible();
+    expect(await screen.findByText(/Active model gpt-6-luna is unavailable/)).toBeVisible();
     expect(screen.queryByText(/retired on 2099/)).toBeNull();
     expect(screen.getByText("Screenshots off")).toBeVisible();
   });

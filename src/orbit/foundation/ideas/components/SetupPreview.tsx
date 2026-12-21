@@ -1,3 +1,4 @@
+import { useVisibleControls } from "../../agent/useVisibleControls";
 import { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import type { CompactBar } from "@/types/marketScanner";
@@ -178,6 +179,8 @@ export function SetupPreview({ discovery, open, onAskAboutSetup, comparison, rev
 }) {
   const { selectedRow, selection, connected, activePlaybooks, posture } = discovery;
   const [whyOpen, setWhyOpen] = useState(false);
+  useVisibleControls(!!selectedRow && "chartButton", !!selectedRow && !whyOpen && "whySetup",
+    !!selectedRow && comparison?.canExpand && !comparison.expanded && "compareButton");
   const agentReview = useWorkspaceReview(review ?? null, selectedRow ? {
     showRules: () => setWhyOpen(true),
     openChart: () => open(selectedRow.asCandidate),

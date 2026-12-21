@@ -1,3 +1,4 @@
+import { useVisibleControls } from "../agent/useVisibleControls";
 import type { AgentAlertProposal } from "@/types/agentReview";
 import type { RegisterChartAlert } from "@/types/chartAlertPreparation";
 import { useChartAlertPreparation } from "./useChartAlertPreparation";
@@ -53,6 +54,7 @@ export function ChartPriceAlert({ stock, initialPrice, register }: {
   const anchor = useRef<HTMLDivElement>(null);
   const priceField = useRef<HTMLInputElement>(null);
   const { open, changeOpen, save, price, direction, changePrice, changeDirection } = useAlertForm(stock, initialPrice, register);
+  useVisibleControls("priceAlert", open && "alertPrice", open && "alertDirection", open && !save.isPending && "createAlert");
   return <div className="chart-alert-anchor" ref={anchor}>
     <Popover.Root open={open} onOpenChange={changeOpen}>
       <Popover.Trigger type="button" aria-label="Price alert" title="Price alert" className="chart-alert-bell">

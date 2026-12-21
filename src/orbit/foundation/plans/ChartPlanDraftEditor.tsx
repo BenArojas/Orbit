@@ -1,3 +1,4 @@
+import { useVisibleControls } from "../agent/useVisibleControls";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Plus, X } from "lucide-react";
@@ -74,6 +75,7 @@ function DraftOptions({ fields, update }: {
 
 function DraftTargets({ fields, update }: Parameters<typeof DraftOptions>[0]) {
   const [secondTarget, setSecondTarget] = useState(fields.targets.length > 1);
+  useVisibleControls(secondTarget ? "target1" : "targets", secondTarget && "target2");
   const added = useRef(false);
   const targets = useRef<HTMLDivElement>(null);
   const entry = Number(fields.entry);
@@ -102,6 +104,7 @@ function DraftTargets({ fields, update }: Parameters<typeof DraftOptions>[0]) {
 }
 
 function DraftPrices({ fields, update }: Parameters<typeof DraftOptions>[0]) {
+  useVisibleControls("entryLimit", "protectiveStop", "riskBudget");
   const enableShort = useFoundationPreferences((s) => s.enableShortSelling);
   const direction = fields.direction ?? "long";
   const entry = Number(fields.entry);
@@ -128,6 +131,7 @@ function DraftPrices({ fields, update }: Parameters<typeof DraftOptions>[0]) {
 }
 
 function DraftSizing({ sizing }: { sizing: ReturnType<typeof useChartPlanDraft>["sizing"] }) {
+  useVisibleControls(!!sizing.size && "estimatedSize");
   return <div className="chart-draft-size" role="status" aria-label="Estimated position sizing">
     {sizing.size ? <>
       <div><span>Estimated size</span><strong>{sizing.size.quantity.toLocaleString()} shares</strong></div>

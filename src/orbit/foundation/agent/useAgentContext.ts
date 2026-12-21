@@ -1,3 +1,5 @@
+import type { NativeControl } from "@/types/agentControls";
+import { agentControls } from "./domain/agentControls";
 import type { OrbitMessage } from "@/types/orbitChat";
 import { chatHistory } from "./domain/orbitMessages";
 import { useState } from "react";
@@ -28,7 +30,7 @@ function reviewSummary(target: RegisteredReview, snapshot?: ReviewSnapshot) {
 }
 
 export function useAgentContext(target: RegisteredReview | undefined, snapshot: ReviewSnapshot | undefined,
-  ticker: string | null, runtime: AgentStatus | undefined, messages: OrbitMessage[] = []) {
+  ticker: string | null, runtime: AgentStatus | undefined, messages: OrbitMessage[] = [], visible: NativeControl[] = []) {
   const [remember, setRemember] = useState(true);
   const [excluded, setExcluded] = useState(false);
   const symbol = target ? undefined : workspaceSymbol(ticker);
@@ -41,10 +43,11 @@ export function useAgentContext(target: RegisteredReview | undefined, snapshot: 
   const includeHistory = eligible && remember;
   const history = includeHistory ? chatHistory(messages, workspace) : [];
   const prior = history.length ? `${history.length} prior ${history.length === 1 ? "exchange" : "exchanges"}` : "";
-  const items = [workspace?.symbol, prior, positions && "Positions enabled", statistics && "Statistics enabled"].filter(Boolean);
+  const controls = agentControls(visible, target, snapshot);
+  const items = [workspace?.symbol, controls.length && "Form labels", prior, positions && "Positions enabled", statistics && "Statistics enabled"].filter(Boolean);
   return {
     summary: target ? [reviewSummary(target, snapshot), prior].filter(Boolean).join(" · ") : items.join(" · ") || "Message only",
-    eligible, includeHistory, history, setRemember, workspace, symbol, provider, positions, statistics, review: !!target, ready,
+    controls: controls.length ? controls : undefined, eligible, includeHistory, history, setRemember, workspace, symbol, provider, positions, statistics, review: !!target, ready,
     local: !!target && !("selection" in target),
     includeTicker: () => setExcluded(false), excludeTicker: () => setExcluded(true),
   };

@@ -59,7 +59,7 @@ export function AgentSettings() {
       <div className="setting-row"><div><h3>Share positions with the model</h3><p>Off by default. On allows holdings and P&amp;L in model requests. Account numbers and credentials stay private.</p></div>
         <Toggle aria-label="Share positions with the model" pressed={sharing} disabled={!preferences || update.isPending}
           onPressedChange={(value) => { if (preferences) update.mutate({ ...preferences, share_positions: value }); }}>{sharing ? "On" : "Off"}</Toggle></div>
-      <div className="setting-row"><div><h3>Agent memory</h3><p>Level 0 sends no history. Level 1 sends computed closed-trade statistics only.</p></div>
+      <div className="setting-row"><div><h3>Agent memory</h3><p>Level 0 keeps trade history private. Level 1 shares closed-trade statistics. Check the Agent panel to see which recent messages are included.</p></div>
         <select aria-label="Agent memory level" value={preferences?.memory_level ?? 1} disabled={!preferences || update.isPending}
           onChange={(event) => { if (preferences) update.mutate({ ...preferences, memory_level: event.target.value === "0" ? 0 : 1 }); }}>
           <option value={0}>Level 0</option><option value={1}>Level 1</option></select></div>

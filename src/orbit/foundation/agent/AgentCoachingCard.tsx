@@ -1,6 +1,7 @@
 import { Button } from "@ui-sdk/react/button";
 import type { CoachingCheck } from "@/types/agent";
 import type { CoachingResult } from "./useAgentCoaching";
+import { AgentAnswer } from "./components/AgentAnswer";
 
 function CheckList({ checks }: { checks: readonly CoachingCheck[] }) {
   if (!checks.length) return null;
@@ -46,7 +47,7 @@ export function AgentCoachingCard({
         </p>
       )}
       <CheckList checks={result.data.checks} />
-      <p className="dock-coaching-body agent-answer">{result.data.content}</p>
+      <AgentAnswer coaching content={result.data.content} />
     </>}
   </section>;
 }

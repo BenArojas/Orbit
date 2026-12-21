@@ -328,7 +328,7 @@ async def test_gateway_selection_routes_only_selected_key_and_never_falls_back(r
     assert (await client.post("/agent/turn", json=turn)).json()["status"] == "answered"
     app.state.agent_mcp.quote.assert_awaited_once_with("IREN")
     assert sent[-2]["tools"][0]["function"]["name"] == "market_quote" and "tools" not in sent[-1]
-    assert sent[-1]["model"] == "openai/gpt-4.1-mini"
+    assert sent[-1]["model"] == "openai/gpt-6-luna"
     assert sent[-1].get("provider") == (
         {"data_collection": "deny", "require_parameters": True, "allow_fallbacks": False} if provider == "openrouter" else None)
     switches.update(call="submit_order")
@@ -468,16 +468,16 @@ async def test_model_catalog_returns_full_list_and_marks_incompatible_models(run
 async def test_gateway_model_readiness_is_independent_of_openai_retirement(gateway):
     before, after = date(2026, 12, 13), date(2027, 2, 1)
     default_gw = ProviderSelection(provider=gateway, model=None)
-    assert model_readiness(default_gw, None, after).model_dump() == {"effective_model": "openai/gpt-4.1-mini", "state": "unknown", "retirement_date": None, "replacement_candidate": None}
+    assert model_readiness(default_gw, None, after).model_dump() == {"effective_model": "openai/gpt-6-luna", "state": "unknown", "retirement_date": None, "replacement_candidate": None}
     catalog = AgentModelCatalog(provider=gateway, items=[
-        CatalogModel(id="openai/gpt-4.1-mini", label="Mini", compatibility="unknown"),
+        CatalogModel(id="openai/gpt-6-luna", label="Luna", compatibility="unknown"),
         CatalogModel(id="acme/bad", label="Bad", compatibility="incompatible"),
     ])
     assert model_readiness(default_gw, catalog, after).state == "available"
     assert model_readiness(default_gw, AgentModelCatalog(provider=gateway, items=[]), before).state == "unavailable"
     assert model_readiness(ProviderSelection(provider=gateway, model="acme/bad"), catalog, before).state == "unavailable"
     assert model_readiness(default_gw, AgentModelCatalog(provider="openai", items=[]), before).state == "unknown"
-    exp = AgentModelCatalog(provider=gateway, items=[CatalogModel(id="openai/gpt-4.1-mini", label="Mini", compatibility="compatible", retirement_date="2027-03-01")])
+    exp = AgentModelCatalog(provider=gateway, items=[CatalogModel(id="openai/gpt-6-luna", label="Luna", compatibility="compatible", retirement_date="2027-03-01")])
     assert (model_readiness(default_gw, exp, before).state, model_readiness(default_gw, exp, date(2027, 3, 1)).state) == ("retiring", "unavailable")
     custom = ProviderSelection(provider=gateway, model="google/gemini-2.5-flash", custom_tools=True)
     custom_cat = AgentModelCatalog(provider=gateway, items=[CatalogModel(id="google/gemini-2.5-flash", label="Gemini", compatibility="compatible")])
@@ -488,9 +488,10 @@ async def test_gateway_model_readiness_is_independent_of_openai_retirement(gatew
 
 async def test_openai_direct_model_readiness_and_capability_profiles():
     before, cutoff = date(2026, 12, 13), date(2027, 1, 14)
-    for model in (None, "gpt-4.1-mini", "gpt-4.1-mini-2025-04-14"):
+    assert model_readiness(ProviderSelection(), None, cutoff).effective_model == "gpt-6-luna"
+    for model in ("gpt-4.1-mini", "gpt-4.1-mini-2025-04-14"):
         sel = ProviderSelection(provider="openai", model=model)
-        assert model_readiness(sel, None, before).model_dump() == {"effective_model": model or "gpt-4.1-mini", "state": "retiring", "retirement_date": "2027-01-14", "replacement_candidate": "gpt-6-luna"}
+        assert model_readiness(sel, None, before).model_dump() == {"effective_model": model, "state": "retiring", "retirement_date": "2027-01-14", "replacement_candidate": "gpt-6-luna"}
         assert sel.model == model and model_readiness(sel, None, cutoff).state == "unavailable"
     assert model_readiness(ProviderSelection(provider="openai", model="gpt-4.1-nano"), None, before).state == "unavailable"
     embed = ProviderSelection(provider="openai", model="text-embedding-3-large", custom_images=True, custom_tools=True)
@@ -499,7 +500,7 @@ async def test_openai_direct_model_readiness_and_capability_profiles():
     assert not (embed_p.supports_text or embed_p.supports_images or embed_p.supports_tools)
     assert not capability_profile(ProviderSelection(provider="openrouter", model="acme/embed-v1"), "chat").supports_text
     for raw in ("2026-01-01-garbage", "2026-12-01T99:99:99Z", "2026-12-01T12:00:00", "20260101", "2026-02-30"):
-        cat = AgentModelCatalog(provider="openrouter", items=[CatalogModel(id="openai/gpt-4.1-mini", label="Mini", compatibility="compatible", retirement_date=raw)])
+        cat = AgentModelCatalog(provider="openrouter", items=[CatalogModel(id="openai/gpt-6-luna", label="Luna", compatibility="compatible", retirement_date=raw)])
         res = model_readiness(ProviderSelection(provider="openrouter"), cat, before)
         assert (res.state, res.retirement_date) == ("available", None)
     luna = ProviderSelection(provider="openai", model="gpt-6-luna")
@@ -509,6 +510,29 @@ async def test_openai_direct_model_readiness_and_capability_profiles():
     assert capability_profile(luna, "structured_review", schema_version="comparison.v2").name == "unprofiled"
 
 
+@pytest.mark.parametrize("provider", ["openai", "openrouter", "vercel"])
+async def test_stored_default_is_pinned_until_user_saves_luna(runtime, provider):
+    client, app, sent, _ = runtime
+    prefix = "" if provider == "openai" else "openai/"
+    connection = {**OPENAI_CONNECTION, "provider": provider}
+    raw = json.dumps({"connection": connection, "share_positions": True})
+    await app.state.db.set_setting(SETTING_KEY, raw)
+    status = (await client.get("/agent/status")).json()
+    assert status["settings"]["connection"]["model"] == prefix + "gpt-4.1-mini"
+    assert await app.state.db.get_setting(SETTING_KEY) == raw
+    saved = await client.put("/agent/settings", json={"connection": connection, "share_positions": True})
+    assert saved.json()["share_positions"] is False
+    current = (await client.get("/agent/status")).json()
+    assert current["settings"]["connection"] == connection
+    assert current["readiness"]["effective_model"] == prefix + "gpt-6-luna"
+    assert current["supports_images"] and current["supports_tools"]
+    custom = {**connection, "model": prefix + "gpt-6-luna"}
+    await app.state.db.set_setting(SETTING_KEY, json.dumps({"connection": custom}))
+    explicit = (await client.get("/agent/status")).json()
+    assert explicit["settings"]["connection"] == custom
+    assert not explicit["supports_images"] and not explicit["supports_tools"] and not sent
+
+
 async def test_status_readiness_legacy_settings_and_replacement_fixture(runtime):
     client, app, sent, switches = runtime
     await app.state.db.set_setting(SETTING_KEY, json.dumps({"share_positions": True, "memory_level": 1}))
@@ -516,8 +540,9 @@ async def test_status_readiness_legacy_settings_and_replacement_fixture(runtime)
     original = app.state.agent_provider
     app.state.agent_provider = Provider(transport=httpx.MockTransport(lambda req: (_ for _ in ()).throw(AssertionError(f"unexpected {req.url}"))))
     status = (await client.get("/agent/status")).json()
-    assert status["settings"] == {"share_positions": True, "memory_level": 1, "connection": OPENAI_CONNECTION}
-    assert status["readiness"] == model_readiness(ProviderSelection()).model_dump()
+    legacy = {**OPENAI_CONNECTION, "model": "gpt-4.1-mini"}
+    assert status["settings"] == {"share_positions": True, "memory_level": 1, "connection": legacy}
+    assert status["readiness"] == model_readiness(ProviderSelection(**legacy)).model_dump()
 
     app.state.agent_provider = original
     conn = {"provider": "openai", "model": "gpt-6-luna", "custom_images": True, "custom_tools": True}
@@ -540,7 +565,7 @@ async def test_status_readiness_legacy_settings_and_replacement_fixture(runtime)
 
 async def test_invalid_model_changes_preserve_stored_settings_and_legacy_privacy_edits(runtime):
     client, app, sent, _ = runtime
-    original = {"connection": OPENAI_CONNECTION, "share_positions": True, "memory_level": 1}
+    original = {"connection": {**OPENAI_CONNECTION, "model": "gpt-4.1-mini"}, "share_positions": True, "memory_level": 1}
     await app.state.db.set_setting(SETTING_KEY, json.dumps(original))
     for model in ("gpt-4.1-nano", "text-embedding-3-large"):
         invalid = {**OPENAI_CONNECTION, "model": model, "custom_images": True, "custom_tools": True}
@@ -620,3 +645,21 @@ async def test_chat_history_bounds_and_route_isolation(runtime):
                     {"selection": {"kind": "plan", "plan_id": "p", "revision": 1}, "review_id": "0" * 64}]:
         assert (await client.post("/agent/turn", json={**turn, **invalid})).status_code == 422
     assert not sent
+
+
+async def test_visible_controls_are_bounded_labels_only(runtime):
+    client, _, sent, _ = runtime
+    await client.put("/agent/key", json={"key": CANARY})
+    await client.put("/agent/settings", json={"share_positions": False, "memory_level": 0})
+    turn = {"message": "Which field should I inspect?", "connection": OPENAI_CONNECTION}
+    for controls in (["submitOrder"], ["editPlan"], ["alertPrice", "riskBudget"], [{"price": 99}], ["riskBudget"] * 13):
+        assert (await client.post("/agent/turn", json={**turn, "controls": controls})).status_code == 422
+    assert not sent
+    packet = {**turn, "controls": ["entryLimit", "riskBudget", "estimatedSize"]}
+    assert (await client.post("/agent/turn", json=packet)).json()["status"] == "answered"
+    context = json.loads(sent[0]["input"].split("\nUser message: ")[0].removeprefix("Orbit context: "))
+    assert context == {"controls": {"fields": ["Entry limit ($)", "Risk budget ($)"], "computed": ["Estimated size"]}}
+    packet["controls"] = ["alertPrice", "alertDirection", "createAlert"]
+    assert (await client.post("/agent/turn", json=packet)).json()["status"] == "answered"
+    assert "Create alert" in sent[-1]["input"] and "Estimated size" not in sent[-1]["input"]
+    assert len(sent) == 2

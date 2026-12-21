@@ -7,6 +7,8 @@ from fastmcp.exceptions import FastMCPError
 from pydantic import ValidationError
 
 from deps import get_db, get_market_assessment, get_rs_leaders, get_tws_adapter
+from domain.agent_controls import control_context
+from domain.agent_order_intent import requests_order_action
 from models.agent_challenge import (
     MAX_CHALLENGE_BODY_BYTES,
     ChallengeReply,
@@ -26,18 +28,11 @@ from services.agent_memory import memory_preview
 from services.agent_model_catalog import MODEL_POLICY, CatalogChecks, CatalogUnavailable, model_readiness
 from services.agent_review_context import ForegroundReview, local_review
 from services.agent_privacy import build_model_context, load_settings, save_settings
-from services.agent_provider import ProviderUnavailable
+from services.agent_provider import ProviderOutputLimit, ProviderUnavailable
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 BLOCKED = "Blocked order action. Only you can place, change, or cancel orders in Orbit."
 UNAVAILABLE = "Agent unavailable. You can still use Plans, Live, and alerts without it."
-_ORDER_ACTION = re.compile(
-    r"(?<!\bshould i )(?<!\bif i )(?<!\bwhen i )(?<!\bwhy i )"
-    r"\b(?:place|submit|arm|cancel|modify|change|adjust|edit|tighten|widen|move|remove|execute|send|buy|sell|flatten|close|exit|liquidate)\b"
-    r"(?:\s+(?!if\b|whether\b|when\b|why\b|how\b)[A-Za-z0-9.$_-]+){0,5}\s+"
-    r"(?:it|all|order|orders|trade|trades|position|positions|plan|plans|stop|stops|target|targets|entry|bracket|shares?|contracts?)\b",
-    re.I,
-)
 QUOTE_TOOL = {"type": "function", "name": "market_quote", "description": "Read a US stock quote.",
               "parameters": {"type": "object", "properties": {"symbol": {"type": "string"}},
                              "required": ["symbol"], "additionalProperties": False}, "strict": True}
@@ -141,7 +136,7 @@ async def checkins(request: Request) -> CheckInPage:
 @router.post("/turn", response_model_exclude_none=True)
 async def turn(value: AgentTurn, request: Request, response: Response, db=Depends(get_db)) -> AgentReply:
     response.headers["Cache-Control"] = "no-store"
-    if _ORDER_ACTION.search(value.message):
+    if requests_order_action(value.message):
         return AgentReply(status="blocked", content=BLOCKED)
     try:
         if value.selection:
@@ -153,6 +148,8 @@ async def turn(value: AgentTurn, request: Request, response: Response, db=Depend
         return await _turn(value, request.app.state, db)
     except ClientDisconnected:
         raise HTTPException(499, detail="Client disconnected") from None
+    except ProviderOutputLimit:
+        return AgentReply(status="unavailable", content="The model ran out of space for its answer. Try asking about one detail at a time.")
     except (KeychainUnavailable, ProviderUnavailable, FastMCPError, TimeoutError, RuntimeError):
         return AgentReply(status="unavailable", content=UNAVAILABLE)
 
@@ -231,6 +228,11 @@ async def _guard_history(value, state, db, settings, key, scope):
         raise ProviderUnavailable
 
 
+def _quote_followup(quote, message, controls):
+    visible = f"Orbit controls: {json.dumps(control_context(controls))}\n" if controls else ""
+    return {"input": f"Orbit market quote: {json.dumps(quote, default=str)}\n{visible}User message: {message}"}
+
+
 async def _turn(value, state, db):
     settings = await load_settings(db)
     connection = settings.connection
@@ -244,7 +246,7 @@ async def _turn(value, state, db):
         return AgentReply(status="unavailable", content="This check-in expired. You can still review the trade in Live.")
     scope = history_scope(value, state, settings, key)
     context = await build_model_context(db, lambda: _holdings(state.tws_adapter), checkin,
-                                        connection=connection, workspace=value.workspace)
+                                        connection=connection, workspace=value.workspace, controls=value.controls)
     message = value.message.replace(key, "[redacted]")
     await _guard_history(value, state, db, settings, key, scope)
     dialogue = prior_dialogue(value, scope)
@@ -260,7 +262,7 @@ async def _turn(value, state, db):
             raise ProviderUnavailable
         # Do not resend private context that could have been revoked during the tool call.
         result = await state.agent_provider.run(
-            "chat", {"input": f"Orbit market quote: {json.dumps(quote, default=str)}\nUser message: {message}"},
+            "chat", _quote_followup(quote, message, value.controls),
             key=key, connection=connection,
         )
         if result.calls:

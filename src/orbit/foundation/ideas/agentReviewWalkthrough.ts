@@ -156,7 +156,7 @@ async function checkPlans(page: Page, ctx: Context, baseURL: string) {
 
   state.providerUnavailable = true;
   await dock.getByRole("button", { name: "Explain this to me" }).click();
-  await expect(dock.getByText("Provider explanation unavailable.")).toBeVisible();
+  await expect(dock.getByText("Provider unavailable for this review.")).toBeVisible();
   await expect(dock.getByText("Planned risk", { exact: true })).toBeVisible();
   expect(count("/agent/turn")).toBe(3);
 

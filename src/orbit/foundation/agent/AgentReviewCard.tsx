@@ -1,6 +1,8 @@
+import type { AgentControl } from "@/types/agentControls";
 import type { ReactNode } from "react";
 import type { WorkspaceAction } from "@/types/agentActions";
 import { AgentNextAction } from "./components/AgentNextAction";
+import { AgentAnswer } from "./components/AgentAnswer";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@ui-sdk/react/button";
 import type { RegisteredReview, ReviewFinding } from "@/types/agentReview";
@@ -17,7 +19,8 @@ function Finding({ finding, onFocus }: { finding: ReviewFinding; onFocus: (findi
   </li>;
 }
 
-export function AgentReviewCard({ target, review, connected, provider, occupied, onClear, onFocus, onOpen, starters, includeHistory }: {
+export function AgentReviewCard({ target, review, connected, provider, occupied, onClear, onFocus, onOpen, starters, includeHistory, controls }: {
+  controls?: AgentControl[];
   includeHistory: boolean;
   starters: ReactNode;
   target: RegisteredReview; review: ReturnType<typeof useAgentReview>; connected: boolean; provider: string; occupied: boolean;
@@ -53,13 +56,14 @@ export function AgentReviewCard({ target, review, connected, provider, occupied,
     {canExplain && <div className="dock-review-explain">
       {connected && explanation?.status !== "answered" && <Button type="button" disabled={occupied || !!pending}
         title={`Share your question and verified finding categories with ${provider}`}
-        onClick={() => { void review.explain(undefined, includeHistory); }}>
+        onClick={() => { void review.explain(undefined, includeHistory, controls); }}>
         {pending === "explanation" ? "Thinking…" : "Explain this to me"}
       </Button>}
     </div>}
     {current && <ol>{review.dialogue.exchanges.map(({ id, question, reply }) => <li key={id}>
       <p className="dock-message dock-question">{question}</p>
-      <p className="dock-coaching-body agent-answer">{reply?.status === "unavailable" ? "Provider explanation unavailable." : reply?.content ?? "Thinking…"}</p>
+      {reply ? <AgentAnswer coaching content={reply.content} />
+        : <p className="dock-pending">Thinking…</p>}
     </li>)}</ol>}
     {current && !pending && !occupied && <AgentNextAction key={current.review_id} target={target} snapshot={current} onOpen={onOpen} />}
     {starters}

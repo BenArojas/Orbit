@@ -1,3 +1,4 @@
+import { useVisibleControls } from "../agent/useVisibleControls";
 import { useCallback, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { GitFork, MessageSquare } from "lucide-react";
@@ -33,6 +34,7 @@ export function PlanEditor({ plan, close }: { plan?: Plan; close: () => void }) 
   const activePicked = picked && picked.contractId === draft.conid ? picked : undefined;
   const isSpread = draft.instrument === "option_spread";
   const label = draft.spread?.underlying_symbol ?? activePicked?.symbol ?? contract?.symbol ?? "Option";
+  useVisibleControls("optionPremium", "riskBudget");
   const draftReview = useWorkspaceReview({
     label: `${label} · local-only draft feedback`,
     automatic: 20,

@@ -198,7 +198,7 @@ test("agent setup, screenshot drafts, order refusal, and quota fallback", async 
   await page.getByLabel("Agent provider").selectOption("openai");
   await page.getByRole("button", { name: "Save provider and model" }).click();
   await expect(page.getByRole("form", { name: "OpenAI API key" }).getByRole("button", { name: "Replace key" })).toBeVisible();
-  await expect(activeModel.getByText("gpt-4.1-mini", { exact: true })).toBeVisible();
+  await expect(activeModel.getByText("gpt-6-luna", { exact: true })).toBeVisible();
   await expect(customModel).toHaveCount(0);
   await page.getByLabel("Agent memory level").selectOption("0");
   await page.getByRole("button", { name: "Review", exact: true }).click();

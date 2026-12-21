@@ -155,13 +155,13 @@ async def _run_ai_coaching(state, db, task: str, payload: dict, requested_conn) 
     settings = await load_settings(db)
     conn = settings.connection
     if requested_conn is not None and requested_conn != conn:
-        return "unavailable", "The agent connection changed. Review settings and try again.", settings.share_positions, bool(settings.memory_level)
+        return "unavailable", "The agent connection changed. Review settings and try again.", False, False
     key = await state.agent_keys[conn.provider].load()
     if not key:
-        return "local_only", "Local coaching checks ready. Connect an AI provider in Settings for narrative coaching.", settings.share_positions, bool(settings.memory_level)
+        return "local_only", "Local coaching checks ready. Connect an AI provider in Settings for narrative coaching.", False, False
     latest = await load_settings(db)
     if latest.connection != conn:
-        raise ProviderUnavailable
+        return "unavailable", "The agent connection changed. Review settings and try again.", False, False
     clean = _sanitize_outbound_payload(
         payload, share_positions=latest.share_positions, memory_level=latest.memory_level, task=task,
     )

@@ -1,3 +1,4 @@
+import { controlLabels } from "../domain/agentControls";
 import { useRef } from "react";
 import { Info } from "lucide-react";
 import { Popover } from "@base-ui/react/popover";
@@ -35,6 +36,8 @@ export function AgentContextLine({ context, onClear }: { context: Context; onCle
           <Popover.Popup className="agent-sharing">
             <Popover.Title>What goes with your question?</Popover.Title>
             <SharingDetails context={context} />
+            {context.provider && context.controls && <p>Available controls · {context.controls.map(id => controlLabels[id]).join(" · ")}.
+              {" "}Only labels are shared, including applicable editor field names. No field values.</p>}
             {context.symbol && <label><input type="checkbox" checked={!!context.workspace}
               onChange={context.workspace ? context.excludeTicker : context.includeTicker} /> Include the workspace ticker ({context.symbol})</label>}
             {context.eligible ? <>

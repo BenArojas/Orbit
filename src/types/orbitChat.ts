@@ -1,3 +1,4 @@
+import type { AgentControl } from "@/types/agentControls";
 import type { UIMessage } from "ai";
 import type { AgentReply, AgentWorkspace, ProviderSelection } from "./agent";
 
@@ -18,6 +19,7 @@ export type OrbitMessage = UIMessage<OrbitChatMetadata>;
 
 export interface OrbitChatRequest {
   connection: ProviderSelection;
+  controls?: AgentControl[];
 }
 
 export interface DockExchange {

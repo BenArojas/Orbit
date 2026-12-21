@@ -1,3 +1,4 @@
+import { useControlRegistry } from "./agent/useVisibleControls";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useShellShortcuts } from "./useShellShortcuts";
 import { ShellHeader } from "./ShellHeader";
@@ -31,6 +32,7 @@ function ShellWorkspace() {
   const promptId = useRef(0);
   const agent = useAgentDockLayout();
   const review = useAgentReviewWorkspace(agent.openDock);
+  const controls = useControlRegistry();
   const openAgentCoaching = useCallback((trigger: CoachingTrigger) => {
     agent.openDock();
     setCoachingRequest({ id: Date.now(), trigger });
@@ -63,8 +65,8 @@ function ShellWorkspace() {
         loading={accountSnapshot.loading} failed={accountSnapshot.failed} />}
     <div className="foundation-body" data-agent-docked={agent.open && !agent.overlay}>
       <main id="workspace" tabIndex={-1}><Outlet context={{ setAgentTicker, openAgentCoaching, openAgentPrompt,
-        registerReview: review.registerReview, openReview: review.openReview }} /></main>
-      <AgentDock open={agent.open} overlay={agent.overlay} pinned={agent.pinned} ticker={agentTicker} brokerScope={brokerScope}
+        registerControls: controls.registerControls, registerReview: review.registerReview, openReview: review.openReview }} /></main>
+      <AgentDock visibleControls={controls.visible} open={agent.open} overlay={agent.overlay} pinned={agent.pinned} ticker={agentTicker} brokerScope={brokerScope}
         reviewTarget={review.current} reviewRun={review.run} onClearReview={review.clear}
         coachingRequest={coachingRequest} promptRequest={promptRequest} onClose={agent.close} onTogglePin={agent.togglePin} onRestoreFocus={agent.restoreFocus} />
     </div>

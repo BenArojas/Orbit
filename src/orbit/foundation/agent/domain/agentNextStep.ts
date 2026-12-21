@@ -1,7 +1,7 @@
 import type { AgentNextStep, WorkspaceAction } from "@/types/agentActions";
 import type { RegisteredReview, ReviewSnapshot } from "@/types/agentReview";
 
-const labels: Record<WorkspaceAction, string> = {
+export const labels: Record<WorkspaceAction, string> = {
   compareSetups: "Compare these setups",
   openWatchlists: "Choose a watchlist",
   focusTrigger: "Show the scenario trigger",

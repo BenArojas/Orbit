@@ -19,7 +19,7 @@ export const reviewChatTransport: ChatTransport<OrbitMessage> = {
     signal.throwIfAborted();
     abortSignal?.throwIfAborted();
     try {
-      const reply = await agentApi.explainReview(messageText(last), connection, selection, reviewId, signal, history);
+      const reply = await agentApi.explainReview(messageText(last), connection, selection, reviewId, signal, history, input.controls);
       signal.throwIfAborted();
       abortSignal?.throwIfAborted();
       if (reply.review?.status === "changed") {

@@ -47,9 +47,15 @@
 }
 
 .agent-answer {
-  white-space: pre-wrap;
+  display: grid;
+  gap: 6px;
   overflow-wrap: anywhere;
 }
+.agent-answer > p { margin:0; white-space:pre-line; }
+.dock-conversation .agent-answer > :is(ul,ol) { margin:0; padding-inline-start:1.5em; }
+.dock-conversation .agent-answer > ol { list-style:decimal; }
+.dock-conversation .agent-answer > ul { list-style:disc; }
+.agent-answer li + li { margin-block-start:3px; }
 
 .thesis-card .thesis-heading {
   padding:9px 12px; border-radius:8px;

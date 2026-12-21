@@ -3,10 +3,14 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
+from models.agent_controls import ControlIds, validate_controls
 from models.agent_review import ReviewSelection, ReviewSnapshot
 
 ProviderId = Literal["openai", "openrouter", "vercel"]
 DEFAULT_MODELS: dict[ProviderId, str] = {
+    "openai": "gpt-6-luna", "openrouter": "openai/gpt-6-luna", "vercel": "openai/gpt-6-luna",
+}
+LEGACY_DEFAULT_MODELS: dict[ProviderId, str] = {
     "openai": "gpt-4.1-mini", "openrouter": "openai/gpt-4.1-mini", "vercel": "openai/gpt-4.1-mini",
 }
 
@@ -77,11 +81,11 @@ class ProviderSelection(BaseModel):
 
     @property
     def supports_images(self):
-        return self.model_id == DEFAULT_MODELS[self.provider] or self.custom_images
+        return self.model is None or self.model == LEGACY_DEFAULT_MODELS[self.provider] or self.custom_images
 
     @property
     def supports_tools(self):
-        return self.model_id == DEFAULT_MODELS[self.provider] or self.custom_tools
+        return self.model is None or self.model == LEGACY_DEFAULT_MODELS[self.provider] or self.custom_tools
 
 
 class AgentSettings(BaseModel):
@@ -90,6 +94,22 @@ class AgentSettings(BaseModel):
     share_positions: bool = False
     memory_level: Literal[0, 1] = 1
     connection: ProviderSelection = Field(default_factory=ProviderSelection)
+
+
+class StoredAgentSettings(AgentSettings):
+    defaults_version: Literal[1, 2] = 1
+
+    @classmethod
+    def load(cls, raw: str) -> AgentSettings:
+        stored = cls.model_validate_json(raw)
+        connection = stored.connection
+        if stored.defaults_version == 1 and connection.model is None:
+            connection = connection.model_copy(update={"model": LEGACY_DEFAULT_MODELS[connection.provider]})
+        return AgentSettings(connection=connection, memory_level=stored.memory_level, share_positions=stored.share_positions)
+
+    @classmethod
+    def encode(cls, settings: AgentSettings) -> str:
+        return cls(**settings.model_dump(), defaults_version=2).model_dump_json()
 
 
 class MemoryStat(BaseModel):
@@ -147,6 +167,7 @@ class AgentTurn(BaseModel):
     message: str = Field(min_length=1, max_length=4000, pattern=r"\S")
     checkin_id: str | None = Field(default=None, max_length=128)
     workspace: ChatWorkspace | None = None
+    controls: ControlIds = Field(default_factory=list)
     history: list[ChatPair] | None = Field(default=None, max_length=6)
     review_history: list[ChatPair] | None = Field(default=None, max_length=6)
     connection: ProviderSelection | None = None
@@ -155,6 +176,10 @@ class AgentTurn(BaseModel):
 
     @model_validator(mode="after")
     def review_scope(self):
+        if self.controls:
+            if self.connection is None or self.checkin_id is not None:
+                raise ValueError("Controls require a workspace question and an explicit provider")
+            validate_controls(self.controls, self.selection.kind if self.selection else None)
         if self.workspace or self.history is not None:
             if self.connection is None or self.checkin_id is not None or self.selection:
                 raise ValueError("Workspace context requires a chat with an explicit provider")

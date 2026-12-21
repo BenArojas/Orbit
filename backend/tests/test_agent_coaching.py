@@ -144,7 +144,8 @@ def test_disconnected_debrief_does_not_call_provider(coaching_app):
     assert not response.json()["used_memory"] and not sent
 
 
-def test_devils_advocate_strips_derived_checks_on_privacy_revocation(coaching_app):
+@pytest.mark.parametrize("version", [1, 2])
+def test_devils_advocate_strips_derived_checks_on_privacy_revocation(coaching_app, version):
     app, plan_id, sent = coaching_app
     client = TestClient(app)
     client.put("/agent/settings", headers=HEADERS, json={
@@ -158,6 +159,7 @@ def test_devils_advocate_strips_derived_checks_on_privacy_revocation(coaching_ap
         await app.state.db.set_setting(
             "orbit.agent.privacy",
             json.dumps({
+                "defaults_version": version,
                 "share_positions": False, "memory_level": 0,
                 "connection": {"provider": "openai", "model": None, "custom_images": False, "custom_tools": False},
             }),
@@ -169,6 +171,11 @@ def test_devils_advocate_strips_derived_checks_on_privacy_revocation(coaching_ap
     assert res.status_code == 200
     assert res.json()["shared_positions"] is False
     assert res.json()["used_memory"] is False
+    if version == 1:
+        assert res.json()["status"] == "unavailable"
+        assert not sent
+        return
+    assert res.json()["status"] == "answered"
     outbound = sent[-1]["input"]
     assert "Already holding NVDA" not in outbound
     assert "positions" not in outbound

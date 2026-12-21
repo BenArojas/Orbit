@@ -1,3 +1,4 @@
+import type { NativeControl } from "@/types/agentControls";
 import { useCallback, useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { AgentContextLine } from "./agent/components/AgentContextLine";
 import { AgentStart } from "./agent/components/AgentStart";
@@ -15,6 +16,7 @@ import { actionFocus } from "./agent/domain/actionFocus";
 import type { WorkspaceAction } from "@/types/agentActions";
 import type { RegisteredReview, ReviewFinding } from "@/types/agentReview";
 import { AgentReviewCard } from "./agent/AgentReviewCard";
+import { AgentAnswer } from "./agent/components/AgentAnswer";
 import { useAgentReview } from "./agent/useAgentReview";
 import { reviewEvidenceElement } from "./agent/useAgentReviewWorkspace";
 import "./agent/agent.css";
@@ -24,6 +26,7 @@ interface AgentDockProps {
   overlay: boolean;
   pinned: boolean;
   ticker: string | null;
+  visibleControls?: NativeControl[];
   reviewTarget?: RegisteredReview;
   reviewRun?: number;
   onClearReview: () => void;
@@ -127,14 +130,14 @@ function DockComposer({ placeholder, connected, sending, message, setMessage, in
 }
 
 export function AgentDock({ open, overlay, pinned, ticker, brokerScope, coachingRequest, promptRequest, onClose, onTogglePin, onRestoreFocus,
-  reviewTarget, reviewRun, onClearReview }: AgentDockProps) {
+  visibleControls = [], reviewTarget, reviewRun, onClearReview }: AgentDockProps) {
   const { data, isPending, isError } = useAgentRuntime();
   const scope = JSON.stringify([brokerScope, data?.settings, data?.credential]);
   const { message, setMessage, thread, messages, clear, send, sending } = useAgentDockConversation(scope, ticker);
   const coaching = useAgentCoaching(brokerScope, data?.settings.connection);
   const occupied = sending || coaching.pending;
   const review = useAgentReview(reviewTarget, brokerScope, isError ? undefined : data, occupied || !open, open);
-  const context = useAgentContext(reviewTarget, review.current, ticker, isError ? undefined : data, reviewTarget ? review.dialogue.messages : messages);
+  const context = useAgentContext(reviewTarget, review.current, ticker, isError ? undefined : data, reviewTarget ? review.dialogue.messages : messages, visibleControls);
   const symbol = context.workspace?.symbol;
   const placeholder = reviewTarget ? "Ask about this review…" : symbol ? `Ask about ${symbol}…` : "Ask a question…";
   const reviewedSequence = useRef<number | undefined>(undefined);
@@ -201,11 +204,11 @@ export function AgentDock({ open, overlay, pinned, ticker, brokerScope, coaching
       <AgentCoachingCard result={coaching.result} pending={coaching.pending} error={coaching.error} onDismiss={coaching.clear} />
       <ol>{thread.map(({ id, question, reply }) => <li key={id}>
         <p className="dock-message dock-question"><span className="sr-only">You: </span>{question}</p>
-        {reply ? <p className="dock-message agent-answer"><span className="sr-only">Orbit Agent: </span>{reply.content}</p> : <p className="dock-pending">Thinking…</p>}
+        {reply ? <AgentAnswer content={reply.content} /> : <p className="dock-pending">Thinking…</p>}
       </li>)}</ol>
       {reviewTarget && <AgentReviewCard target={reviewTarget} review={review} connected={connected && !isError}
         provider={provider} occupied={occupied} onClear={() => { context.excludeTicker(); onClearReview(); input.current?.focus(); }} onFocus={focusEvidence}
-        onOpen={openedWorkspace} starters={starters} includeHistory={context.includeHistory} />}
+        onOpen={openedWorkspace} starters={starters} includeHistory={context.includeHistory} controls={context.controls} />}
       {!reviewTarget && starters}
     </div>
     <AgentContextLine context={context} onClear={reviewTarget ? (review.explanation && !review.pending ? review.dialogue.clear : undefined) : (thread.length && !sending ? clear : undefined)} />
@@ -214,8 +217,8 @@ export function AgentDock({ open, overlay, pinned, ticker, brokerScope, coaching
       connected={(reviewTarget ? review.canExplain : connected) && !coaching.pending && !review.pending}
       onSubmit={() => {
         if (reviewTarget) {
-          if (message.trim() && review.explain(message, context.includeHistory)) setMessage("");
-        } else if (data) send(data.settings.connection, context.workspace, context.includeHistory);
+          if (message.trim() && review.explain(message, context.includeHistory, context.controls)) setMessage("");
+        } else if (data) send(data.settings.connection, context.workspace, context.includeHistory, context.controls);
       }} />
     <div className="dock-coaching-bar" data-agent-hidden="">
       <span>{provider}</span>

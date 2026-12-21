@@ -66,7 +66,10 @@ function useModelOptions(status: AgentStatus, provider: ProviderId, catalog: rea
   const providerDefault = providerDisplay[provider].model;
   const today = todayUtcDate();
   return useMemo(() => {
-    const options = new Map(catalog.map(item => [item.id, checkedOption(status, provider, item.id, item, today)]));
+    const options = new Map(catalog.map(item => {
+      const label = providerModelName(provider, item.id, [item]);
+      return [item.id, checkedOption(status, provider, item.id, { ...item, label }, today)] as const;
+    }));
     if (!options.has(providerDefault)) {
       const fallback = { id: providerDefault, label: providerModelName(provider, providerDefault) };
       options.set(providerDefault, checkedOption(status, provider, providerDefault, fallback, today));

@@ -16,7 +16,7 @@ function ActiveModel({ status, unavailable }: { status: AgentStatus; unavailable
     <h4>Active model</h4>
     <div className="agent-active-model-heading">
       <strong>{label}</strong>
-      {id === defaultModel && <span className="foundation-badge">Provider default</span>}
+      {model === null && <span className="foundation-badge">Provider default</span>}
     </div>
     <p>{providerDisplay[provider].name}</p>
     {label !== id && <code>{id}</code>}
@@ -100,19 +100,19 @@ function ModelReadinessNotice({ readiness, showCandidate, drafted, pending, onSe
 }
 
 function isCustomModel({ provider, model }: ProviderSelection, models: readonly AgentModelOption[]) {
-  return model !== null && model !== providerDisplay[provider].model &&
-    !models.some((option) => option.id === model);
+  return model !== null && (model === providerDisplay[provider].model ||
+    !models.some((option) => option.id === model));
 }
 
 function checkDraft(status: AgentStatus, draft: ProviderSelection, models: readonly AgentModelOption[]) {
   const current = status.settings.connection;
   const model = draft.model?.trim() || null;
-  const override = model !== null && model !== providerDisplay[draft.provider].model;
+  const override = model !== null && model !== (draft.provider === "openai" ? "gpt-4.1-mini" : "openai/gpt-4.1-mini");
   const effectiveDraft = model ?? providerDisplay[draft.provider].model;
   const item = checkedOption(status, draft.provider, effectiveDraft, models.find(option => option.id === effectiveDraft));
   const blocked = item.compatibility === "incompatible" ? item.reason : null;
   const warning = { blocked, retiring: blocked ? null : item.retirement_date };
-  const selection = { ...draft, model, custom_images: override && draft.custom_images, custom_tools: override && draft.custom_tools };
+  const selection = { ...draft, model };
   const changed = selection.provider !== current.provider || selection.model !== current.model ||
     selection.custom_images !== current.custom_images || selection.custom_tools !== current.custom_tools;
   return { model, override, selection, changed, effectiveDraft, warning };
@@ -181,7 +181,8 @@ export function AgentProviderSettings({ status, pending, onSave }: {
             catalogMessage={connection.catalog.message} retryCatalog={connection.catalog.retry} />
           {custom && <CustomModelField draft={draft} disabled={pending} focus={connection.focusCustom} onChange={connection.changeModel} />}
         </div>
-        {connection.override && <ModelCapabilities draft={draft} disabled={pending} onChange={connection.update} />}
+        {connection.override ? <ModelCapabilities draft={draft} disabled={pending} onChange={connection.update} />
+          : connection.changed && !warning.blocked && <small>This selection enables screenshots and the market quote tool.</small>}
         {connection.changed && warning.blocked && <p role="status">{warning.blocked}</p>}
         {connection.changed && warning.retiring && <p role="status">Selected model {connection.effectiveDraft} is scheduled to retire on {warning.retiring}.</p>}
         <small>Changing the connection turns position sharing off.</small>

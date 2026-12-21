@@ -20,7 +20,7 @@ export function replyStream(reply: AgentReply): ReadableStream<UIMessageChunk> {
 export const orbitChatTransport: ChatTransport<OrbitMessage> = {
   async sendMessages({ messages, trigger, abortSignal, body }) {
     const last = messages[messages.length - 1];
-    const connection = (body as Partial<OrbitChatRequest> | undefined)?.connection;
+    const { connection, controls } = (body as Partial<OrbitChatRequest> | undefined) ?? {};
     if (trigger !== "submit-message" || last?.role !== "user" || !connection) {
       throw new Error("Expected an explicit Orbit message.");
     }
@@ -28,7 +28,7 @@ export const orbitChatTransport: ChatTransport<OrbitMessage> = {
     try {
       const workspace = last.metadata?.workspace;
       const history = last.metadata?.includeHistory ? chatHistory(messages.slice(0, -1), workspace) : undefined;
-      const reply = await agentApi.turn(messageText(last), connection, undefined, abortSignal, workspace, history);
+      const reply = await agentApi.turn(messageText(last), connection, undefined, abortSignal, workspace, history, controls);
       abortSignal?.throwIfAborted();
       return replyStream(reply);
     } catch {

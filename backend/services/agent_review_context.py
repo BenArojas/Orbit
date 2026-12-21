@@ -111,7 +111,7 @@ async def _explain(value, *, state, db, checks):
     snapshot = await revalidate_review(value, state=state, db=db, checks=checks)
     if snapshot is None:
         return _reject_changed()
-    data = review_payload(value.selection.kind, snapshot, value.message.replace(key, "[redacted]"))
+    data = review_payload(value.selection.kind, snapshot, value.message.replace(key, "[redacted]"), value.controls)
     if data is None:
         return AgentReply(status="unavailable", content=_UNAVAILABLE)
     scope = review_scope(value, key)

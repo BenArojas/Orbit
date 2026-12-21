@@ -1,3 +1,4 @@
+import type { AgentControl } from "@/types/agentControls";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Chat, useChat } from "@ai-sdk/react";
 import type { AgentWorkspace, ProviderSelection } from "@/types/agent";
@@ -15,13 +16,13 @@ export function useAgentDockConversation(scope: string, ticker?: string | null) 
   useLayoutEffect(() => { setMessage(""); }, [scope]);
   useLayoutEffect(() => () => { void chat.stop(); }, [chat]);
 
-  function send(connection: ProviderSelection, workspace?: AgentWorkspace, includeHistory = false) {
+  function send(connection: ProviderSelection, workspace?: AgentWorkspace, includeHistory = false, controls?: AgentControl[]) {
     const question = message.trim();
     if (!question || pending.current === chat) return;
     pending.current = chat;
     setMessage("");
     void chat.sendMessage({ text: question, metadata: { workspace, includeHistory } }, {
-      body: { connection } satisfies OrbitChatRequest,
+      body: { connection, controls } satisfies OrbitChatRequest,
     }).finally(() => {
       if (pending.current === chat) pending.current = null;
     });

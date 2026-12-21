@@ -1,6 +1,7 @@
 import type { AgentModelOption, ProviderId } from "@/types/agent";
 
 const openaiModels: readonly AgentModelOption[] = [
+  { id: "gpt-6-luna", label: "GPT-6 Luna" },
   { id: "gpt-4.1-mini", label: "GPT-4.1 Mini" },
   { id: "gpt-4.1", label: "GPT-4.1" },
   { id: "gpt-4.1-nano", label: "GPT-4.1 Nano" },

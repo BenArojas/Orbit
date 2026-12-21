@@ -196,3 +196,21 @@ async def test_review_followup_uses_only_verified_same_snapshot_dialogue(session
     assert "prior_dialogue" not in json.loads(s.sent[-1]["messages"][1]["content"])
     assert (await s.client.post("/agent/turn", json={"message": "why", "review_history": [pair]})).status_code == 422
     assert len(s.sent) == 3
+
+
+async def test_plan_control_names_use_verified_instrument_and_never_expose_values(session):
+    turn = await _turn(session)
+    for controls in (["prepareAlert"], ["editPlan", "editPlan"], ["editPlan", "entryLimit"]):
+        assert (await session.client.post("/agent/turn", json={**turn, "controls": controls})).status_code == 422
+    assert not session.sent
+    result = await session.client.post("/agent/turn", json={**turn, "controls": ["editPlan", "editPlanButton"]})
+    assert result.json()["status"] == "answered" and len(session.sent) == 1
+    packet = json.loads(session.sent[0]["messages"][1]["content"])
+    assert packet["controls"] == {
+        "suggested_action": "Open this plan for editing", "buttons": ["Edit plan"],
+        "after_opening": {
+            "fields": ["Entry limit ($)", "Protective stop ($)", "Risk budget ($)"],
+            "computed": ["Estimated size"],
+        },
+    }
+    assert all(private not in json.dumps(packet) for private in ("182.12", "SECRETCO", session.plan["id"]))
