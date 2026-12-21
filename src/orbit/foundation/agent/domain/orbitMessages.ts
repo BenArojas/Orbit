@@ -12,7 +12,7 @@ export function dockExchanges(messages: OrbitMessage[]): DockExchange[] {
     if (message.role === "user") {
       thread.push({ id: message.id, question: content });
     } else if (message.role === "assistant" && message.metadata?.status && thread.length) {
-      thread[thread.length - 1].reply = { status: message.metadata.status, content };
+      thread[thread.length - 1].reply = { status: message.metadata.status, content, action: message.metadata.action };
     }
   }
   return thread;

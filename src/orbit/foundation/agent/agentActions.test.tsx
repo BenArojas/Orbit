@@ -94,3 +94,26 @@ it("prioritizes a relevant available workflow without taking an action", () => {
   expect(agentNextStep(scenario, snapshot("scenario_branch"))?.action).toBe("focusTrigger");
   expect(commands.run).not.toHaveBeenCalled();
 });
+
+it("lets a current chart request override a failed rule without executing the default", () => {
+  const commands = { available: ["showRules", "openChart"] as const, run: vi.fn(() => true) };
+  const exchange = { id: "turn", question: "Open the chart", reply: {
+    status: "answered" as const, content: "Inspect the candles.", action: "openChart" as const,
+  } };
+  const review = snapshot("setup_rules_failed");
+  render(<AgentNextAction target={{ ...target, commands }} snapshot={review} exchange={exchange} onOpen={vi.fn()} />);
+  expect(commands.run).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Open the chart" }));
+  expect(commands.run).toHaveBeenCalledWith("openChart", undefined, undefined);
+  expect(agentNextStep(target, review, Date.now(), null)).toBeUndefined();
+  expect(agentNextStep(target, review, Date.now(), "editPlan")).toBeUndefined();
+});
+
+it("labels a local fallback and hides it for blocked requests", () => {
+  const props = { target, snapshot: snapshot("setup_rules_failed"), onOpen: vi.fn() };
+  const turn = { id: "turn", question: "Why?", reply: { status: "unavailable" as const, content: "Offline" } };
+  const view = render(<AgentNextAction {...props} exchange={turn} />);
+  expect(screen.getByText("From Orbit’s local review")).toBeTruthy();
+  view.rerender(<AgentNextAction {...props} exchange={{ ...turn, reply: { status: "blocked", content: "Blocked" } }} />);
+  expect(screen.queryByRole("button")).toBeNull();
+});

@@ -30,6 +30,8 @@ export function AgentReviewCard({ target, review, connected, provider, occupied,
   const { current, previous, explanation, pending } = review;
   const observed = current?.observed_at ?? target.observedAt;
   const validObservation = observed && Number.isFinite(Date.parse(observed));
+  const exchanges = review.dialogue.exchanges;
+  const latest = exchanges[exchanges.length - 1];
   const canExplain = current?.status === "ready" && !!current.review_id;
   const findings = current?.findings ?? [];
   const split = starters && findings.length > 1 ? 1 : findings.length;
@@ -65,7 +67,7 @@ export function AgentReviewCard({ target, review, connected, provider, occupied,
       {reply ? <AgentAnswer coaching content={reply.content} />
         : <p className="dock-pending">Thinking…</p>}
     </li>)}</ol>}
-    {current && !pending && !occupied && <AgentNextAction key={current.review_id} target={target} snapshot={current} onOpen={onOpen} />}
+    {current && !pending && !occupied && <AgentNextAction key={latest?.id ?? current.review_id} exchange={latest} target={target} snapshot={current} onOpen={onOpen} />}
     {starters}
     {split < findings.length && <ul className="coaching-checks">{findings.slice(split).map((finding, index) =>
       <Finding key={finding.code + index} finding={finding} onFocus={onFocus} />)}</ul>}

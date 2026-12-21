@@ -120,7 +120,7 @@ function PlanLists({ items, edit, allowAgentEdit }: { items: Plan[]; allowAgentE
       return <section key={label} aria-label={label}>
         <h2>{label}</h2>
         <div className="plan-grid">{list.map((plan) =>
-          <PlanCard key={`${plan.id}:${plan.revision}`} plan={plan} allowAgentEdit={allowAgentEdit} edit={() => edit(plan)} />)}</div>
+          <PlanCard key={`${plan.id}:${plan.revision}`} plan={plan} allowAgentEdit={allowAgentEdit} edit={(budget) => edit(budget ? { ...plan, draft: { ...plan.draft, risk_budget: budget } } : plan)} />)}</div>
       </section>;
     })}
   </>;

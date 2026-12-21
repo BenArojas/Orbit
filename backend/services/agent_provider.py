@@ -7,6 +7,7 @@ from typing import Literal
 
 import httpx
 
+from domain.agent_handoff import ACTION_GUIDANCE, action_format
 from models.agent_runtime import AgentModelCatalog, ProviderId, ProviderSelection
 from services.agent_model_catalog import capability_profile, list_provider_models
 
@@ -140,9 +141,22 @@ class Provider:
         return _parse_model_choice(raw_text, packet)
 
 
+def _review_actions(task, context):
+    if task != "review":
+        return []
+    try:
+        return list(json.loads(context["input"]).get("controls", {}).get("actions", {}))
+    except (ValueError, TypeError, AttributeError, KeyError):
+        return []
+
+
+def _instructions(task, context):
+    return INSTRUCTIONS[task] + (" " + ACTION_GUIDANCE if _review_actions(task, context) else "")
+
+
 def _responses_body(task, context, connection):
     return {"model": connection.model_id, "store": False, "max_output_tokens": 600,
-            "instructions": INSTRUCTIONS[task], **context}
+            "instructions": _instructions(task, context), **context}
 
 
 _DEEPSEEK_FLASH = "deepseek/deepseek-v4-flash"
@@ -163,11 +177,13 @@ def _chat_body(task, context, connection):
             "type": "image_url", "image_url": {"url": content[0]["content"][0]["image_url"]},
         }]
     payload = {"model": connection.model_id, "max_tokens": 600, "stream": False,
-               "messages": [{"role": "system", "content": INSTRUCTIONS[task]},
+               "messages": [{"role": "system", "content": _instructions(task, context)},
                             {"role": "user", "content": content}]}
     if task in {"chat", "review"} and connection.provider == "vercel" and connection.model_id == _DEEPSEEK_FLASH:
         payload["max_tokens"] = 1200
     if task == "review" and connection.provider == "vercel":
+        if connection.model_id == "openai/gpt-6-luna" and (actions := _review_actions(task, context)):
+            payload["response_format"] = action_format(actions)
         upstream = _vercel_review_upstream(connection.model_id)
         payload["providerOptions"] = {"gateway": {"only": [upstream], "zeroDataRetention": True}}
         if connection.model_id in {"openai/gpt-6-luna", "openai/gpt-5.4-mini"}:

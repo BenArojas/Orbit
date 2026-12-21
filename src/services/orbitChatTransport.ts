@@ -7,7 +7,7 @@ import { agentApi } from "./agentApi";
 export function replyStream(reply: AgentReply): ReadableStream<UIMessageChunk> {
   return new ReadableStream({
     start(controller) {
-      controller.enqueue({ type: "start", messageMetadata: { status: reply.status, receipt: reply.history_receipt } });
+      controller.enqueue({ type: "start", messageMetadata: { status: reply.status, receipt: reply.history_receipt, action: reply.action } });
       controller.enqueue({ type: "text-start", id: "answer" });
       controller.enqueue({ type: "text-delta", id: "answer", delta: reply.content });
       controller.enqueue({ type: "text-end", id: "answer" });

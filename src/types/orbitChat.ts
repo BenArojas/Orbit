@@ -11,6 +11,7 @@ export interface ChatPair {
 export interface OrbitChatMetadata {
   includeHistory?: boolean;
   receipt?: string;
+  action?: AgentReply["action"];
   status?: AgentReply["status"];
   workspace?: AgentWorkspace;
 }

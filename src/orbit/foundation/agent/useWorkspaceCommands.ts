@@ -11,12 +11,12 @@ export function useWorkspaceCommands(identity: string | null, handlers?: Workspa
     const available = workspaceActions.filter(name => enabled.has(name));
     const binding: WorkspaceCommands = {
       available,
-      run(action, proposal) {
+      run(action, proposal, riskBudget) {
         if (live.current !== binding || !available.includes(action)) return false;
         if (action === "prepareAlert") return !!proposal && !!current.current?.prepareAlert?.(proposal);
         const perform = current.current?.[action];
         if (!perform) return false;
-        perform();
+        perform(action === "editPlan" ? riskBudget : undefined);
         return true;
       },
     };

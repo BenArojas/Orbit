@@ -59,9 +59,10 @@ def control_context(controls: Sequence[str], snapshot: ReviewSnapshot | None = N
     visible = [name for name in controls if snapshot is None or _supported(name, snapshot)]
     for name in visible:
         if name in STEPS:
-            result["suggested_action"] = _LABELS[name]
+            result.setdefault("actions", {})[name] = _LABELS[name]
         elif name in _BUTTONS:
-            result.setdefault("buttons", []).append(_LABELS[name])
+            if not STEPS.intersection(visible):
+                result.setdefault("buttons", []).append(_LABELS[name])
         else:
             group = "computed" if name == "estimatedSize" else "fields"
             result.setdefault(group, []).append(_LABELS[name])

@@ -207,7 +207,7 @@ async def test_plan_control_names_use_verified_instrument_and_never_expose_value
     assert result.json()["status"] == "answered" and len(session.sent) == 1
     packet = json.loads(session.sent[0]["messages"][1]["content"])
     assert packet["controls"] == {
-        "suggested_action": "Open this plan for editing", "buttons": ["Edit plan"],
+        "actions": {"editPlan": "Open this plan for editing"},
         "after_opening": {
             "fields": ["Entry limit ($)", "Protective stop ($)", "Risk budget ($)"],
             "computed": ["Estimated size"],

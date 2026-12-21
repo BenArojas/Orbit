@@ -1,3 +1,4 @@
+import { forwardChartStream, routeGatewayRequests, useSameOriginChartStream } from "./gatewayChartStream";
 import { verifyIdeasLayout } from "./ideasLayout.browser";
 import { test, expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
@@ -30,6 +31,7 @@ test.beforeAll(async () => {
   const root = resolve("dist");
   const types: Record<string, string> = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".woff2": "font/woff2" };
   server = createServer(async (request, response) => {
+    if (gateway && forwardChartStream(request, response, apiURL)) return;
     const file = resolve(root, `.${decodeURIComponent(new URL(request.url ?? "/", "http://localhost").pathname)}`);
     if (!file.startsWith(`${root}/`)) { response.writeHead(403).end(); return; }
     try {
@@ -52,6 +54,7 @@ test.afterAll(async () => {
   if (directory) await rm(directory, { recursive: true, force: true });
 });
 test.beforeEach(async ({ page }) => {
+  if (gateway) await page.addInitScript(useSameOriginChartStream);
   await page.addInitScript((token) => {
     Object.defineProperty(window, "isTauri", { value: true });
     Object.defineProperty(window, "__TAURI_INTERNALS__", {
@@ -288,17 +291,10 @@ if (gateway) test("Ideas read-only Gateway journeys with isolated local edits an
   await expect.poll(async () => {
     try { return (await request.get(`${apiURL}/settings`, { headers: { "X-Orbit-Session": secret } })).status(); } catch { return 0; }
   }, { timeout: 45_000 }).toBe(200);
-  await page.route("http://127.0.0.1:8000/**", async (route) => {
-    const url = new URL(route.request().url());
-    const headers: Record<string, string> = { ...route.request().headers(), "x-orbit-session": secret };
-    delete headers.origin;
-    const response = await route.fetch({ url: `${apiURL}${url.pathname}${url.search}`, headers, timeout: 120_000 });
-    if (route.request().method() === "GET") captured[`${url.pathname}${url.search}`] = response.headers()["content-type"]?.includes("application/json") ? await response.json() : { status: response.status(), error: await response.text() };
-    else mutations.push(url.pathname);
-    await route.fulfill({ response });
-  });
+  await routeGatewayRequests(page, apiURL, secret, captured, mutations);
   await page.goto(`${baseURL}/ideas`);
   await expect(page.locator(".market-stance")).toHaveText(/^(healthy|selective|defensive)$/, { timeout: 120_000 });
+  await expect(page.locator(".foundation-paper-notice")).toContainText("Account snapshot checked");
   await page.screenshot({ path: `${evidence}/gateway-morning.png` });
   await page.getByRole("button", { name: "Watchlists", exact: true }).click();
   const showImport = page.getByRole("button", { name: "Import watchlist", exact: true });
@@ -318,7 +314,10 @@ if (gateway) test("Ideas read-only Gateway journeys with isolated local edits an
   await expect(range).not.toHaveText(before);
   for (const mode of ["Chart", "Compare"]) {
     await page.getByRole("button", { name: mode, exact: true }).click();
-    if (mode === "Compare") await expect(page.getByText(/^(Leading|Lagging|In line with) SPY$/)).toBeVisible({ timeout: 120_000 });
+    if (mode === "Compare") {
+      await page.getByRole("button", { name: "Returns", exact: true }).click();
+      await expect(page.getByText(/^(Leading|Lagging|In line with) SPY$/)).toBeVisible({ timeout: 120_000 });
+    }
     for (const theme of ["light", "dark"]) {
       if (await page.locator(".plan-agent-shell").getAttribute("data-theme") !== theme) await page.getByRole("button", { name: "Toggle theme", exact: true }).click();
       for (const width of [1024, 1280, 1440, 1920]) {

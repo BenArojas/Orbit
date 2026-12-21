@@ -34,7 +34,7 @@ export type AgentStatus = {
   comparison_challenge_available?: boolean;
 };
 export type AgentWorkspace = { symbol: string };
-export type AgentReply = { history_receipt?: string; status: "answered" | "blocked" | "unavailable"; content: string };
+export type AgentReply = { action?: import("./agentActions").WorkspaceAction | null; history_receipt?: string; status: "answered" | "blocked" | "unavailable"; content: string };
 export type Choice = "keep_plan" | "stop_to_entry" | "exit_now" | "cancel_remainder";
 export type CheckIn = {
   id: string; plan_id: string; symbol: string; kind: "fill" | "target" | "near_stop" | "volume" | "checkpoint";

@@ -81,7 +81,7 @@ async function install(page: Page, ctx: Context, serveMarket: ServeMarket) {
     if (path === "/agent/critique") return serveReview(route, ctx, now);
     if (path === "/agent/turn") return route.fulfill({ json: state.providerUnavailable
       ? { status: "unavailable", content: "Provider unavailable for this review." }
-      : { status: "answered", content: "Simulated explanation for the current review." } });
+      : { status: "answered", action: request.postDataJSON().selection.kind === "setup" ? "showRules" : null, content: "Simulated explanation for the current review." } });
     return serveMarket(route, url, now, "rev-1", true);
   });
 }

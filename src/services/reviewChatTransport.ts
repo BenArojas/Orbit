@@ -26,7 +26,7 @@ export const reviewChatTransport: ChatTransport<OrbitMessage> = {
         changed(reply.review);
         return unavailable();
       }
-      return replyStream(reply);
+      return replyStream({ ...reply, action: reply.action ?? null });
     } catch {
       signal.throwIfAborted();
       abortSignal?.throwIfAborted();

@@ -31,7 +31,14 @@ export function agentControls(visible: NativeControl[], target?: RegisteredRevie
   const controls: AgentControl[] = [];
   const step = agentNextStep(target, snapshot);
   if (step && !(step.action === "prepareAlert" && visible.includes("alertPrice"))) controls.push(step.action);
-  if (target.selection.kind === "setup") controls.push(...setup.filter(id => visible.includes(id)));
+  if (target.selection.kind === "setup") {
+    for (const action of target.commands?.available ?? []) {
+      if (["showRules", "openChart", "compareSetups", "openWatchlists"].includes(action) && action !== step?.action) {
+        controls.push(action);
+      }
+    }
+    controls.push(...setup.filter(id => visible.includes(id)));
+  }
   if (target.selection.kind === "chart") {
     controls.push(...(["priceAlert" as const, ...alert]).filter(id => visible.includes(id)));
   }

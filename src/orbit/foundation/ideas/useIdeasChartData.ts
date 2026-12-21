@@ -1,3 +1,4 @@
+import { chartTimeLabels } from "./chartTimeLabels";
 import { useLayoutEffect, type RefObject } from "react";
 import { ColorType, type UTCTimestamp } from "lightweight-charts";
 import { isIntradayTimeframe } from "@/types/chartTimeframe";
@@ -41,7 +42,7 @@ function syncChartFrame(chart: Chart, data: ChartEvidence, preset: ChartViewport
   const reset = frameChanged || (matching && loaded?.preset !== preset);
   if (!changed && !reset) return loaded;
   const previousRange = timeScale.getVisibleLogicalRange();
-  if (frameChanged) timeScale.applyOptions({ timeVisible: isIntradayTimeframe(data.timeframe) });
+  if (frameChanged) chart.api.applyOptions(chartTimeLabels(isIntradayTimeframe(data.timeframe)));
   if (changed) replaceChartData(chart, data);
   const candleTimes = changed ? data.candles
     : chart.candles.data().flatMap(({ time }) => typeof time === "number" ? [{ time }] : []);

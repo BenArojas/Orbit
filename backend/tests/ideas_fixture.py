@@ -136,6 +136,7 @@ def fixture_app(path, *, gateway=False):
     adapter = None
     if gateway:
         import shutil
+        from routers.product_data import account_status
         from services.tws_broker_adapter import TwsBrokerAdapter
         from services.market_assessment import MarketAssessmentService
         from services.rs_leaders import RSLeadersService
@@ -176,6 +177,8 @@ def fixture_app(path, *, gateway=False):
     app = FastAPI(lifespan=lifespan)
     for router in (market_scanner.router, plan_engine.router, chart_plan_drafts.router, drawings.router, triggers.router, watchlist.router):
         app.include_router(router)
+    if gateway:
+        app.add_api_route("/data/account/status", account_status, methods=["GET"])
     app.dependency_overrides[get_db] = lambda: db
     app.dependency_overrides[get_tws_adapter] = lambda: adapter if gateway else data
     app.dependency_overrides[get_product_data] = lambda: data

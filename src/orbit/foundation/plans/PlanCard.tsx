@@ -26,7 +26,7 @@ function PlanSummaryLines({ plan }: { plan: Plan }) {
   </>;
 }
 
-export function PlanCard({ plan, edit, allowAgentEdit = false }: { plan: Plan; edit: () => void; allowAgentEdit?: boolean }) {
+export function PlanCard({ plan, edit, allowAgentEdit = false }: { plan: Plan; edit: (riskBudget?: string) => void; allowAgentEdit?: boolean }) {
   const { liveState, setLiveState, preview, submit, watch } = usePlanSubmission(plan);
   const orderState = liveState ?? plan.order_state;
   const hasSubmitted = !!orderState && orderState.status !== "not_submitted";
@@ -43,7 +43,7 @@ export function PlanCard({ plan, edit, allowAgentEdit = false }: { plan: Plan; e
   return <article id={savedReview.id} tabIndex={-1} className="foundation-card plan-card" data-agent-hidden="">
     <PlanSummaryLines plan={plan} />
     <div className="plan-actions">
-      <Button disabled={hasSubmitted} onClick={edit}>Edit plan</Button>
+      <Button disabled={hasSubmitted} onClick={() => edit()}>Edit plan</Button>
       <Button disabled={watch.isPending || hasSubmitted} onClick={() => watch.mutate()}>{draft.watching ? "Stop watching" : "Watch it"}</Button>
       <Button disabled={preview.isPending || hasSubmitted} onClick={() => preview.mutate()}>Check preflight</Button>
       {savedReview.open && <Button type="button" onClick={savedReview.open}>Devil's Advocate</Button>}

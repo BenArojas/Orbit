@@ -18,7 +18,7 @@ REVIEW_CONTROLS = {
 
 def validate_controls(controls: list[str], kind: str | None) -> None:
     names = set(controls)
-    if len(names) != len(controls) or len(names & STEPS) > 1:
+    if len(names) != len(controls) or (kind != "setup" and len(names & STEPS) > 1):
         raise ValueError("Duplicate or conflicting controls")
     if kind is None:
         if not any(names <= form for form in (STOCK, OPTION, ALERT)):

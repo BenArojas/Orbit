@@ -7,6 +7,7 @@ import json
 import secrets
 from datetime import datetime, timezone
 
+from domain.agent_handoff import review_answer
 from models.agent_review import ReviewSelection, ReviewSnapshot, SetupSelection
 from models.agent_runtime import AgentReply, CritiqueResponse
 from services.agent_model_catalog import model_readiness
@@ -122,8 +123,9 @@ async def _explain(value, *, state, db, checks):
         return _reject_changed()
     if result.calls or not result.text.strip():
         raise ProviderUnavailable
-    reply = answered_turn(scope, value, result.text.replace(key, "[redacted]"), key)
-    return reply.model_copy(update={"review": snapshot})
+    text, action = review_answer(result.text, value.controls, snapshot)
+    reply = answered_turn(scope, value, text.replace(key, "[redacted]"), key)
+    return reply.model_copy(update={"review": snapshot, "action": action})
 
 
 class ForegroundReview:

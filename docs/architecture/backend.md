@@ -319,6 +319,11 @@ actually run.
 
 ## Agent model readiness
 
+- Review replies can select a single currently offered action. Vercel Luna
+  receives an enum of the allowed choices. Orbit validates the choice again
+  on click. The chart supplies alert levels and an explicit risk budget comes
+  from the current user question. Only the user can save the resulting draft.
+
 - New selections default to GPT-6 Luna. Unversioned saved selections with
   a null model keep GPT-4.1 Mini. Explicit models retain their permissions.
   Coaching stops before sending if the connection changes during key lookup.

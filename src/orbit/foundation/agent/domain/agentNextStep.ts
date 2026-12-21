@@ -38,10 +38,13 @@ function chooseAction(target: RegisteredReview, snapshot: ReviewSnapshot): Works
   }
 }
 
-export function agentNextStep(target: RegisteredReview, snapshot?: ReviewSnapshot, now = Date.now()): AgentNextStep | undefined {
+export function agentNextStep(target: RegisteredReview, snapshot?: ReviewSnapshot, now = Date.now(), choice?: WorkspaceAction | null): AgentNextStep | undefined {
   if (!snapshot?.review_id || snapshot.status !== "ready") return;
   if (snapshot.valid_until !== null && !(Date.parse(snapshot.valid_until) > now)) return;
-  const action = chooseAction(target, snapshot);
+  const defaultAction = chooseAction(target, snapshot);
+  const action = choice === undefined ? defaultAction : choice;
+  if (action !== defaultAction && (!("selection" in target) || target.selection.kind !== "setup"
+      || !action || !["showRules", "openChart", "compareSetups", "openWatchlists"].includes(action))) return;
   if (!action || !target.commands?.available.includes(action)) return;
   const proposal = snapshot.alert_proposal;
   if (action === "prepareAlert" && proposal) {

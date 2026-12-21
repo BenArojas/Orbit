@@ -196,6 +196,7 @@ class AgentTurn(BaseModel):
 
 
 class AgentReply(BaseModel):
+    action: str | None = None
     history_receipt: str | None = None
     review: ReviewSnapshot | None = None
     status: Literal["answered", "blocked", "unavailable"]

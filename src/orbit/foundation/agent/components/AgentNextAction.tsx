@@ -2,25 +2,34 @@ import { useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import type { RegisteredReview, ReviewSnapshot } from "@/types/agentReview";
 import type { WorkspaceAction } from "@/types/agentActions";
+import type { DockExchange } from "@/types/orbitChat";
+import { requestedBudget } from "../domain/requestedBudget";
 import { agentNextStep } from "../domain/agentNextStep";
 
-export function AgentNextAction({ target, snapshot, onOpen }: {
+export function AgentNextAction({ target, snapshot, onOpen, exchange }: {
+  exchange?: DockExchange;
   target: RegisteredReview;
   snapshot: ReviewSnapshot;
   onOpen: (action: WorkspaceAction) => void;
 }) {
   const [unavailable, setUnavailable] = useState(false);
-  const step = agentNextStep(target, snapshot);
+  const choice = exchange?.reply?.status === "answered" ? exchange.reply.action : undefined;
+  const step = agentNextStep(target, snapshot, Date.now(), choice);
+  const budget = choice === "editPlan" && exchange ? requestedBudget(exchange.question) : undefined;
   if (unavailable) return <p role="status">The workspace changed. Review it again to continue.</p>;
-  if (!step) return null;
+  if (!step || exchange?.reply?.status === "blocked") return null;
   function accept(action: WorkspaceAction) {
-    if (agentNextStep(target, snapshot)?.action !== action || !target.commands?.run(action, snapshot.alert_proposal ?? undefined)) {
+    const current = agentNextStep(target, snapshot, Date.now(), choice);
+    if (current?.action !== action || !target.commands?.run(action, snapshot.alert_proposal ?? undefined, budget)) {
       setUnavailable(true);
       return;
     }
     onOpen(action);
   }
-  return <button className="agent-next-action" type="button" onClick={() => accept(step.action)}>
-    {step.label} <ArrowUpRight aria-hidden="true" size={15} />
-  </button>;
+  return <>
+    {exchange?.reply?.status === "unavailable" && <small>From Orbit’s local review</small>}
+    <button className="agent-next-action" type="button" onClick={() => accept(step.action)}>
+      {budget ? `Preview risk budget of $${budget}` : step.label} <ArrowUpRight aria-hidden="true" size={15} />
+    </button>
+  </>;
 }
