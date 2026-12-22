@@ -44,7 +44,8 @@ from services.plan_analysis import assemble_analysis, completed_bars, recent_com
 _ET_ZONE = ZoneInfo("America/New_York")
 _MAX_EVIDENCE_CACHE = 150
 _EVIDENCE_REFRESH_MARGIN = timedelta(seconds=25)
-_QUOTE_FRESH_SEC = 5.0
+_BOOK_FRESH_SEC = 5.0
+_DISCOVERY_TRADE_FRESH_SEC = 45.0
 _CHART_BAR_LIMIT = 40
 _DISCOVERY_QUOTE_OWNER = "discovery:evidence"
 _VISIBLE_QUOTE_LIMIT = 5
@@ -74,12 +75,12 @@ def _below_broker_floor(sources: SourceMembership, filters: ScannerHygieneFilter
             and volume is not None and float(volume) < filters.min_avg_dollar_volume)
 
 
-def _displayable(snap, stamp, now):
+def _displayable(snap, stamp, now, max_age_sec: float = _BOOK_FRESH_SEC):
     price = getattr(snap, "last", None)
     return (
         getattr(snap, "market_data_type", None) in {"live", "delayed"}
         and stamp is not None and stamp.tzinfo is not None
-        and 0 <= (now - stamp).total_seconds() < _QUOTE_FRESH_SEC
+        and 0 <= (now - stamp).total_seconds() < max_age_sec
         and isinstance(price, (float, int)) and math.isfinite(price) and price > 0
     )
 
@@ -102,17 +103,19 @@ def _price_obs_from_pool(
     conid: int,
     pool: Any,
     now_utc: datetime,
+    *,
+    max_age_sec: float = _BOOK_FRESH_SEC,
 ) -> PriceObservation:
     if pool is None or not hasattr(pool, "get_warm_with_meta"):
         return PriceObservation(conid=conid, state="missing")
     read = getattr(pool, "get_discovery_trade", pool.get_warm_with_meta)
-    snap, observed_utc, is_stale = read(conid, max_age_sec=_QUOTE_FRESH_SEC)
+    snap, observed_utc, is_stale = read(conid, max_age_sec=max_age_sec)
     if snap is None:
         return PriceObservation(conid=conid, state="missing")
     mdt = str(getattr(snap, "market_data_type", "unknown") or "unknown")
     received_iso = observed_utc.isoformat() if observed_utc else None
-    valid_iso = (observed_utc + timedelta(seconds=_QUOTE_FRESH_SEC)).isoformat() if observed_utc else None
-    if is_stale or not _displayable(snap, observed_utc, now_utc):
+    valid_iso = (observed_utc + timedelta(seconds=max_age_sec)).isoformat() if observed_utc else None
+    if is_stale or not _displayable(snap, observed_utc, now_utc, max_age_sec=max_age_sec):
         return PriceObservation(
             conid=conid,
             prior_close=getattr(snap, "close", None),
@@ -292,16 +295,22 @@ class DiscoveryEvidenceService:
         if sample and hasattr(pool, "sample_discovery_trade"):
             async with self._quote_turn:
                 self._check_connection(connection_id)
-                quote, observed, stale = await pool.sample_discovery_trade(conid, meta, max_age_sec=_QUOTE_FRESH_SEC)
+                quote, observed, stale = await pool.sample_discovery_trade(
+                    conid, meta, max_age_sec=_DISCOVERY_TRADE_FRESH_SEC,
+                )
         elif hasattr(pool, "get_discovery_trade"):
-            quote, observed, stale = pool.get_discovery_trade(conid, max_age_sec=_QUOTE_FRESH_SEC)
+            quote, observed, stale = pool.get_discovery_trade(conid, max_age_sec=_DISCOVERY_TRADE_FRESH_SEC)
         elif hasattr(pool, "get_warm_with_meta"):
-            quote, observed, stale = pool.get_warm_with_meta(conid, max_age_sec=_QUOTE_FRESH_SEC)
+            quote, observed, stale = pool.get_warm_with_meta(conid, max_age_sec=_DISCOVERY_TRADE_FRESH_SEC)
         else:
-            quote = pool.get_warm(conid, max_age_sec=_QUOTE_FRESH_SEC)
+            quote = pool.get_warm(conid, max_age_sec=_DISCOVERY_TRADE_FRESH_SEC)
             observed, stale = getattr(quote, "received_at", None), False
         self._check_connection(connection_id)
-        return (quote, observed) if not stale and _displayable(quote, observed, self._now_utc()) else (None, None)
+        return (
+            (quote, observed)
+            if not stale and _displayable(quote, observed, self._now_utc(), max_age_sec=_DISCOVERY_TRADE_FRESH_SEC)
+            else (None, None)
+        )
 
     def _orb_spread_deadlines(
         self, quote: Any | None, observed: datetime | None, now: datetime
@@ -320,9 +329,9 @@ class DiscoveryEvidenceService:
             return None, None
         observed = min(observed, book)
         age = (now - observed).total_seconds()
-        if age < 0 or age >= _QUOTE_FRESH_SEC:
+        if age < 0 or age >= _BOOK_FRESH_SEC:
             return None, None
-        valid_utc = observed.astimezone(timezone.utc) + timedelta(seconds=_QUOTE_FRESH_SEC)
+        valid_utc = observed.astimezone(timezone.utc) + timedelta(seconds=_BOOK_FRESH_SEC)
         remaining = max(0.0, (valid_utc - now).total_seconds())
         return valid_utc, self._mono() + remaining
 
@@ -572,5 +581,5 @@ class DiscoveryEvidenceService:
         return PriceBatch(
             connection_id=active_cid,
             served_at=now.isoformat(),
-            items=[_price_obs_from_pool(cid, pool, now) for cid in conids],
+            items=[_price_obs_from_pool(cid, pool, now, max_age_sec=_DISCOVERY_TRADE_FRESH_SEC) for cid in conids],
         )

@@ -94,6 +94,23 @@ it("honors an explicit stale quote immediately even if the last observation has 
   expect(result.current.selectedRow?.price).toMatchObject({ state: "stale", last: null });
 });
 
+it("keeps a quiet active-stream trade live through a 45s deadline and expires afterward", async () => {
+  const quiet: PriceBatch = {
+    connection_id: "session", served_at: stamp(),
+    items: [{
+      conid: 1, last: 11, prior_close: 10, high: 12, low: 9, volume: 5000,
+      received_at: stamp(), valid_until: stamp(45_000), state: "live", market_data_type: "live",
+    }],
+  };
+  vi.mocked(api.prices).mockResolvedValueOnce(quiet).mockResolvedValue({ ...quiet, items: [] });
+  const { result } = mount();
+  await advance(0);
+  await advance(25_000);
+  expect(result.current.selectedRow?.price).toMatchObject({ state: "live", last: 11 });
+  await advance(20_001);
+  expect(result.current.selectedRow?.price).toMatchObject({ state: "stale", last: null });
+});
+
 it("renews evidence during long chart visits without polling visible quotes", async () => {
   vi.mocked(api.evidence).mockImplementation(async () => ({
     ...batch(1), errors: [], items: [{ conid: 1, valid_until: stamp(60_000), missing: [],

@@ -5,8 +5,10 @@ import type { CandidatePool } from "../api";
 import {
   buildDiscoveryRows,
   computeCoverage,
+  DISCOVERY_TRADE_MAX_AGE_MS,
   evidenceSentence,
   filterVisibleRows,
+  liveQuoteExpiry,
   mergeCandidates,
   reconcileSelection,
   referenceLevelInfo,
@@ -198,5 +200,28 @@ describe("discoveryRows pure domain logic", () => {
     expect(next.selectedConid).toBe(3);
     expect(next.noLongerMatches).toBe(true);
     expect(next.droppedRow?.candidate.symbol).toBe("NVDA");
+  });
+
+  it("honors active-stream 45s discovery trade expiry while respecting shorter server deadlines", () => {
+    const now = Date.parse("2026-12-22T15:00:00Z");
+    const cand = { conid: 4, symbol: "SKIL", name: null, fromBroker: true, fromLeaders: false,
+      fromWatchlists: false, lists: [], providerRank: 1, scanValue: null, rsPercentile: null };
+    const makeRow = (validMs: number) => buildDiscoveryRows({
+      candidates: [cand], evidenceByConid: new Map(), errorsByConid: new Map(), sectors,
+      activePlaybooks: ["bo"], sourceFilter: "all",
+      pricesByConid: new Map([[4, {
+        conid: 4, last: 6.47, prior_close: 5.26, high: 6.6, low: 5.9, volume: 200_000,
+        received_at: new Date(now).toISOString(), valid_until: new Date(now + validMs).toISOString(),
+        state: "live", market_data_type: "live",
+      }]]),
+    })[0];
+
+    const activeRow = makeRow(DISCOVERY_TRADE_MAX_AGE_MS);
+    expect(liveQuoteExpiry(activeRow, now + 20_000)).toBe(now + DISCOVERY_TRADE_MAX_AGE_MS);
+    expect(liveQuoteExpiry(activeRow, now + DISCOVERY_TRADE_MAX_AGE_MS)).toBeNull();
+
+    const shortRow = makeRow(5_000);
+    expect(liveQuoteExpiry(shortRow, now + 4_000)).toBe(now + 5_000);
+    expect(liveQuoteExpiry(shortRow, now + 5_000)).toBeNull();
   });
 });

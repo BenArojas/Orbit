@@ -227,14 +227,31 @@ async def test_discovery_trade_freshness_separates_trade_from_stale_book():
     assert snap is not None and snap.last == 107.25 and observed is not None
     assert stale is False and snap.entry_data_eligible is False
 
-    # Aging trade_ns past 5s without a trade tick marks trade stale even after a book tick
-    entry.trade_ns -= int(10e9)
+    # Quiet active stream: 20s-old trade stays non-stale while book remains strictly gated at 5s
+    entry.trade_ns -= int(20e9)
     entry.ticker.bid = 107.20
     entry.ticker.ask = 107.30
     entry.ticker.ticks = [NS(tickType=1), NS(tickType=2)]
     entry.ticker.updateEvent.emit(entry.ticker)
+    snap_mid, _obs_mid, stale_mid = pool.get_discovery_trade(20)
+    assert snap_mid is not None and snap_mid.last == 107.25 and stale_mid is False
+    assert snap_mid.entry_data_eligible is True  # fresh book tick just arrived
+
+    # Aging book past 5s revokes entry_data_eligible while trade stays valid under 45s
+    entry.book_observed_ns -= int(10e9)
+    snap_book_aged, _, stale_book_aged = pool.get_discovery_trade(20)
+    assert snap_book_aged is not None and stale_book_aged is False and snap_book_aged.entry_data_eligible is False
+
+    # Aging trade_ns past 45s marks trade stale even after a book tick
+    entry.trade_ns -= int(30e9)
     _snap2, _obs2, stale2 = pool.get_discovery_trade(20)
     assert stale2 is True
+
+    # Disconnecting IBKR immediately marks an otherwise fresh trade stale
+    entry.trade_ns = entry.observed_ns
+    ib.isConnected = lambda: False
+    _snap3, _obs3, stale3 = pool.get_discovery_trade(20)
+    assert stale3 is True
     pool.reset()
 
 

@@ -21,6 +21,8 @@ _BOOK_TICK_TYPES = frozenset({0, 1, 2, 3, 66, 67, 69, 70})
 _LAST_PRICE_TICK_TYPES = frozenset({4, 48, 68, 77})
 _SAMPLE_OWNER = "discovery:sample"
 _MAX_VISIBLE_DISCOVERY_LINES = 5
+_BOOK_FRESH_SEC = 5.0
+_DISCOVERY_TRADE_FRESH_SEC = 45.0
 
 
 @dataclass(frozen=True)
@@ -305,21 +307,35 @@ class TwsQuotePool:
         return _build_snapshot(entry.ticker, entry.book_observed_utc, entry.captured_errors), entry.observed_utc, False
 
     def get_discovery_trade(
-        self, conid: int, *, max_age_sec: float = 5.0,
+        self,
+        conid: int,
+        *,
+        max_age_sec: float = _DISCOVERY_TRADE_FRESH_SEC,
+        book_max_age_sec: float = _BOOK_FRESH_SEC,
     ) -> tuple[QuoteSnapshot | None, datetime | None, bool]:
         entry = self._entries.get(conid)
         if not entry or not entry.trade_ns:
             return None, None, False
         now = monotonic_ns()
-        fresh_book = 0 <= now - entry.book_observed_ns < max_age_sec * 1e9
+        connected = self._a._ib.isConnected()
+        fresh_book = connected and 0 <= now - entry.book_observed_ns < book_max_age_sec * 1e9
         snapshot = _build_snapshot(entry.ticker, entry.book_observed_utc if fresh_book else None, entry.captured_errors)
-        stale = not 0 <= now - entry.trade_ns < max_age_sec * 1e9 or snapshot.last != entry.trade_price
+        stale = (
+            not connected
+            or not 0 <= now - entry.trade_ns < max_age_sec * 1e9
+            or snapshot.last != entry.trade_price
+        )
         if not stale:
             self._entries.move_to_end(conid)
         return snapshot, entry.trade_utc, stale
 
     async def sample_discovery_trade(
-        self, conid: int, contract_info: dict, *, max_age_sec: float = 5.0,
+        self,
+        conid: int,
+        contract_info: dict,
+        *,
+        max_age_sec: float = _DISCOVERY_TRADE_FRESH_SEC,
+        book_max_age_sec: float = _BOOK_FRESH_SEC,
     ) -> tuple[QuoteSnapshot | None, datetime | None, bool]:
         if conid not in self._entries:
             self.try_discovery_quote(conid, contract_info, _SAMPLE_OWNER)
@@ -336,7 +352,9 @@ class TwsQuotePool:
                     pass
             if self._entries.get(conid) is not entry:
                 return None, None, False
-            return self.get_discovery_trade(conid, max_age_sec=max_age_sec)
+            return self.get_discovery_trade(
+                conid, max_age_sec=max_age_sec, book_max_age_sec=book_max_age_sec,
+            )
         finally:
             if self._entries.get(conid) is entry:
                 self._release_discovery_owner(entry, _SAMPLE_OWNER)

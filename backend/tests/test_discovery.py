@@ -295,6 +295,35 @@ async def test_below_broker_floor_skips_intraday_history_and_offscreen_quote_sam
 
 
 @pytest.mark.asyncio
+async def test_discovery_trade_accepts_45s_active_print_while_orb_spread_keeps_5s_gate():
+    now = datetime(2026, 12, 14, 15, 0, tzinfo=timezone.utc)
+    trade_20s_ago = now - timedelta(seconds=20)
+    book_20s_ago = now - timedelta(seconds=20)
+    snap = SimpleNamespace(
+        last=52.5, close=50.0, high=53.0, low=49.5, volume=400_000.0,
+        ask=52.55, bid=52.45, received_at=book_20s_ago,
+        entry_data_eligible=True, market_data_type="live",
+    )
+    adapter = SimpleNamespace(
+        _connection_id="conn-live",
+        is_connected=lambda: True,
+        _quote_pool=SimpleNamespace(
+            get_warm_with_meta=lambda cid, max_age_sec=5.0: (None, None, False),
+            get_discovery_trade=lambda cid, max_age_sec=45.0: (snap, trade_20s_ago, False),
+        ),
+    )
+    svc = DiscoveryEvidenceService(adapter, now_utc=lambda: now)
+    obs = svc.prices([101], "conn-live").items[0]
+    assert obs.state == "live" and obs.last == 52.5
+    assert obs.valid_until == (trade_20s_ago + timedelta(seconds=45)).isoformat()
+    # ORB spread deadlines remain strictly gated at 5s
+    assert svc._orb_spread_deadlines(snap, trade_20s_ago, now) == (None, None)
+    fresh_snap = SimpleNamespace(**{**vars(snap), "received_at": now - timedelta(seconds=2)})
+    orb_utc, orb_mono = svc._orb_spread_deadlines(fresh_snap, now - timedelta(seconds=2), now)
+    assert orb_utc == now + timedelta(seconds=3) and orb_mono is not None
+
+
+@pytest.mark.asyncio
 async def test_strip_reuses_completed_sessions_and_never_substitutes_yesterday_for_live_prices(monkeypatch):
     from constants import SECTOR_BENCHMARK, SECTOR_ETFS
     from services import sectors

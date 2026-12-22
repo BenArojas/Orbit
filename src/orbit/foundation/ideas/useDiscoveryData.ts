@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { DISCOVERY_TRADE_MAX_AGE_MS } from "./domain/discoveryRows";
 import { nextEvidenceRead, recordEvidenceRead } from "./domain/evidenceSchedule";
 import { marketScannerApi } from "@/services/marketScannerApi";
 import type { DiscoveryDemand, DiscoveryEvidenceState, EvidenceSchedule } from "@/types/ideasDiscovery";
@@ -16,7 +17,7 @@ function expirePrices(prices: Map<number, PriceObservation>, now: number) {
     if (quote.state !== "live" && quote.state !== "delayed") continue;
     const expiry = Date.parse(quote.valid_until ?? "");
     const received = Date.parse(quote.received_at ?? "");
-    if (now >= received && now < Math.min(expiry, received + 5000)) continue;
+    if (now >= received && now < Math.min(expiry, received + DISCOVERY_TRADE_MAX_AGE_MS)) continue;
     next.set(id, { ...quote, last: null, state: "stale" });
     changed = true;
   }
@@ -45,7 +46,7 @@ export function useDiscoveryPrices(connectionId: string | null, enabled: boolean
   useEffect(() => {
     const next = Math.min(...Array.from(prices.values())
       .filter(p => p.state === "live" || p.state === "delayed")
-      .map(p => Math.min(Date.parse(p.valid_until ?? ""), Date.parse(p.received_at ?? "") + 5000)));
+      .map(p => Math.min(Date.parse(p.valid_until ?? ""), Date.parse(p.received_at ?? "") + DISCOVERY_TRADE_MAX_AGE_MS)));
     if (!Number.isFinite(next)) return;
     const timer = setTimeout(() => setPrices(prev => expirePrices(prev, Date.now())), Math.max(0, next - Date.now()));
     return () => clearTimeout(timer);

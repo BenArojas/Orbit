@@ -19,6 +19,7 @@ import { nearMissResults, setupPlaybookOrder } from "../setupResults";
 import { missingEvidenceMessage, scannerFilterLabel } from "./scanCoverage";
 
 export const BOARD_INTERVAL_MS = 20_000;
+export const DISCOVERY_TRADE_MAX_AGE_MS = 45_000;
 
 const BUCKET_RANK: Record<EvidenceStatus, number> = {
   matched: 0,
@@ -383,7 +384,7 @@ export function liveQuoteExpiry(row: DiscoveryRow, nowMs: number): number | null
   if (!price || price.conid !== row.candidate.conid || price.state !== "live") return null;
   if (!Number.isFinite(price.last) || price.last === null || price.last <= 0) return null;
   const received = Date.parse(price.received_at ?? "");
-  const expiry = Math.min(Date.parse(price.valid_until ?? ""), received + 5000);
+  const expiry = Math.min(Date.parse(price.valid_until ?? ""), received + DISCOVERY_TRADE_MAX_AGE_MS);
   return received <= nowMs && nowMs < expiry ? expiry : null;
 }
 
