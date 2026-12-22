@@ -222,7 +222,7 @@ function useChartHistory(conid: number, timeframe: ChartTimeframe, includeExtend
     },
     gcTime: Infinity,
     retry: false,
-    refetchInterval: historical && connected !== false ? 300_000 : false,
+    refetchInterval: ({ state }) => connected !== false && (historical || state.data?.chart_ref) ? 300_000 : false,
   });
   useEffect(() => {
     if (connection === "connected" && (priorConnection.current === "disconnected" || priorConnection.current === "unavailable")) void client.invalidateQueries({ queryKey: ideasChartKey(conid, timeframe, includeExtended) });
@@ -326,7 +326,11 @@ function ChartWorkspace({ name, preset, setPreset, active, toggle, showOverlays,
     automatic: 10,
     observedAt: observedBar ? new Date(observedBar.time * 1000).toISOString() : null,
     evidenceKey: String(showExtendedHours),
-    selection: { ...boundSetup, kind: "chart", conid: name.conid, timeframe, connection_id: connectionId },
+    selection: {
+      ...boundSetup, kind: "chart", conid: name.conid, timeframe, connection_id: connectionId,
+      ...(observedBar && !query.isError && query.data?.chart_ref
+        ? { chart_ref: query.data.chart_ref, include_extended: showExtendedHours } : {}),
+    },
   }, boundSetup && prepareAlert ? { prepareAlert } : undefined);
   const offline = connection === "disconnected" || connection === "unavailable";
   const chartReady = connection === "connected" && hasCandles && !query.isError && data?.timeframe === timeframe;

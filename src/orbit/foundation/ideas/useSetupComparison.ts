@@ -62,12 +62,18 @@ export function setupReviewSelection(discovery: DiscoveryState, row: DiscoveryRo
     const ref = metadataByConid.get(conid)?.connectionId === connectionId ? peer?.evidence?.evidence_ref : null;
     return ref ? [ref] : [];
   }) : [];
+  const board = discovery.board;
+  const activeBoard = current && board && board.connection_id === connectionId
+    && board.preset_id === filters.preset && (board.state === "fresh" || board.state === "partial")
+    && board.rows.slice(0, filters.hygiene.limit).some(
+      (candidate) => candidate.conid === row.candidate.conid && candidate.symbol === row.candidate.symbol,
+    );
   const sector = discovery.sectors.find((item) => item.symbol === row.sectorEtf && item.coverage !== "missing");
   return {
     kind: "setup", conid: row.candidate.conid, timeframe: "1d", connection_id: connectionId,
     selected_ref: current ? row.evidence?.evidence_ref : undefined,
     peer_refs: peers, sector_ref: current ? sector?.sector_ref : undefined,
-    snapshot_id: current ? metadataByConid.get(row.candidate.conid)?.snapshotId : undefined,
+    snapshot_id: activeBoard ? board.snapshot_id : current ? metadataByConid.get(row.candidate.conid)?.snapshotId : undefined,
     source: filters.source,
     playbook_id: playbook && discovery.activePlaybooks.includes(playbook) ? playbook : undefined,
   };

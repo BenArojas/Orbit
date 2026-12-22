@@ -4,6 +4,7 @@ import math
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from domain.agent_challenge import build_options
 from domain.setup_proximity import _RULE_LABELS
@@ -22,10 +23,11 @@ REVIEW_CODES = frozenset({
     "setup_evidence_missing", "setup_evidence_unavailable", "setup_evidence_changed",
     "setup_comparison_balanced", "setup_comparison_objection", "setup_comparison_no_objection",
     "setup_comparison_unavailable", "setup_rules_passed", "setup_rules_failed", "setup_rules_missing",
-    "setup_market_context", "setup_chart_observation", "setup_chart_observation_missing",
+    "setup_scanner_filtered", "setup_market_context", "setup_chart_observation", "setup_chart_observation_missing",
     "setup_price_distance", "setup_price_distance_missing", "setup_orb_spread_expired",
 })
 REVIEW_FACTS = frozenset({
+    "chart_close_above_open", "chart_close_below_open", "chart_close_at_open", "scanner_filtered",
     "stance_healthy", "stance_selective", "stance_defensive",
     "sector_available", "sector_missing", "rs_available", "rs_missing",
     "price_above_level", "price_below_level", "price_at_level",
@@ -164,7 +166,7 @@ def _chart_finding(evidence: SetupReviewEvidence) -> ReviewFinding:
         )
     return ReviewFinding(
         code="setup_chart_observation", title="Latest verified chart observation",
-        detail=f"{evidence.timeframe} bar completed {evidence.observation:%Y-%m-%d %H:%M UTC}.",
+        detail=f"{evidence.timeframe} bar completed {evidence.observation.astimezone(ZoneInfo('America/New_York')):%Y-%m-%d %H:%M ET}.",
         recheck="Check the next completed bar on this timeframe.",
     )
 
@@ -260,7 +262,15 @@ def evaluate_setup(evidence: SetupReviewEvidence) -> list[ReviewFinding]:
             detail="The selected setups lack a current, verified comparison for this playbook.",
             recheck="Refresh the selected playbook and peers.",
         ))
-    findings.extend((_rule_finding(evidence), _market_finding(evidence)))
+    if evidence.row.filter_state == "filtered" and evidence.playbook is None:
+        findings.append(ReviewFinding(
+            code="setup_scanner_filtered", title="Outside your scanner filters",
+            detail="The broker returned this symbol, but it did not pass the active scanner filters.",
+            facts=["scanner_filtered"], recheck="Check price, average dollar volume and daily range in Scanner.",
+        ))
+    else:
+        findings.append(_rule_finding(evidence))
+    findings.append(_market_finding(evidence))
     if evidence.timeframe is not None:
         findings.append(_chart_finding(evidence))
     if evidence.playbook is not None:

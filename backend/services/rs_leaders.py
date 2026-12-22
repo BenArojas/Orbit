@@ -35,6 +35,7 @@ SCHEMA_VERSION = 2
 STALE_AFTER = dt.timedelta(days=4)
 AUTO_PUBLISHED_AGE = dt.timedelta(days=1)
 AUTO_CHECK_INTERVAL = dt.timedelta(hours=6)
+FAILED_CHECK_INTERVAL = dt.timedelta(minutes=15)
 SOURCE_TIMEOUT_SECONDS = 10.0
 MAX_LEADERS = 30
 MAX_RESOLUTION_ATTEMPTS = 120
@@ -247,7 +248,8 @@ class RSLeadersService:
 
     def _auto_check_due(self) -> bool:
         now = self._now().astimezone(dt.UTC)
-        if self._source_checked_at is not None and now - self._source_checked_at < AUTO_CHECK_INTERVAL:
+        interval = FAILED_CHECK_INTERVAL if self._source_issue else AUTO_CHECK_INTERVAL
+        if self._source_checked_at is not None and now - self._source_checked_at < interval:
             return False
         snapshot = self._snapshot
         if snapshot is None or snapshot.source_revision != self._source_revision or self._source_issue:

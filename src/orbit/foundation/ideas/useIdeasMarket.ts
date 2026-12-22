@@ -58,8 +58,8 @@ function useMarketReconciliation(connection: IdeasConnection, visible: boolean, 
 
 export function useIdeasMarket(visible: boolean) {
   const { sidecar, status } = usePaperBrokerStatus();
-  const connection: IdeasConnection = sidecar.status === "error" || status.isError ? "unavailable"
-    : sidecar.status === "starting" || status.isPending ? "checking"
+  const connection: IdeasConnection = sidecar.status === "error" || status.isError || status.data?.adapter_state === "error" ? "unavailable"
+    : sidecar.status === "starting" || status.isPending || status.data?.adapter_state === "connecting" ? "checking"
     : status.data?.connected ? "connected" : "disconnected";
   const enabled = visible && connection === "connected";
   useAutomaticPublishedLeadersRefresh(enabled);

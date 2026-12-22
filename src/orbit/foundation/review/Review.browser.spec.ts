@@ -85,6 +85,7 @@ test("Review preserves stories, results and unmatched activity after process res
   await control("review/baseline");
   await review();
   await expect(page.getByText(/No Orbit trade stories yet/)).toBeVisible();
+  await expect(page.getByText(/There are no closed-trade statistics to share yet/)).toBeVisible();
   await control("review/pending");
   await control("review/replay");
   await review();
@@ -130,10 +131,10 @@ async function verifyJournal(page: import("@playwright/test").Page) {
   await expect(table).toBeHidden();
   await broker.getByRole("button", { name: /OTHER.*1 change/ }).click();
   await expect(broker.getByText("Unexplained position change")).toBeVisible();
-  const payload = await page.getByRole("region", { name: "Exact memory payload" }).innerText();
-  expect(JSON.parse(payload)).toEqual({ closed_trade_statistics: [
-    { playbook: "bo", trades: 2, wins: 1, win_rate: "0.5000", average_r: "0.3700" },
-  ] });
+  const memory = page.getByRole("table", { name: "Statistics shared with the Agent" });
+  await expect(memory.locator("tbody tr")).toHaveCount(1);
+  await expect(memory.locator("tbody tr > *")).toHaveText(["bo", "2", "1", "50%", "0.3700 R"]);
+  await expect(page.getByText(/closed_trade_statistics/)).toHaveCount(0);
 }
 
 async function verifyLayout(page: import("@playwright/test").Page) {

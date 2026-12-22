@@ -703,7 +703,7 @@ if (!gateway) test("Ideas pauses offline, keeps published leaders, and resumes m
   session.connected = true;
   await expect(market.locator('time[datetime="2026-11-27"]')).toBeVisible({ timeout: 12_000 });
   await expect.poll(() => session.analysisReads).toBeGreaterThan(0);
-  await expect(setups.getByText(/No verified matches/)).toBeVisible();
+  await expect(setups.getByText(/Scan incomplete/)).toBeVisible();
   await expect(market.getByRole("button", { name: "Refresh market" })).toHaveCount(0);
   await pushMarketFixturePrice(page);
   await expect(market.getByText("$602.45", { exact: true })).toBeVisible();

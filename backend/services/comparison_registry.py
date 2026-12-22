@@ -654,7 +654,7 @@ class ComparisonRegistry:
         self, selection: ComparisonSelection, scope: RegistryScopeGuard | None,
         now: datetime | None = None, *, scanner: Any = None,
         rs_conids: set[int] | None = None, watchlist_conids: set[int] | None = None,
-        require_fresh_spread: bool = True,
+        require_fresh_spread: bool = True, allow_filtered_review: bool = False,
     ) -> ResolvedEvidence:
         """Resolve submitted opaque refs against active generation, expiry, and source membership."""
         if scope is None or self._active_scope != scope or scope.connection_id != selection.connection_id:
@@ -672,7 +672,8 @@ class ComparisonRegistry:
         if board_check is False:
             return ResolvedEvidence(ok=False, reason="evidence_unavailable")
         active_board = board_check if isinstance(board_check, BoardScopeRecord) else None
-        memberships = [self._membership(r, active_board, rs_conids, watchlist_conids) for r in rows]
+        inspect_filtered = allow_filtered_review and len(rows) == 1
+        memberships = [self._membership(r, active_board, rs_conids, watchlist_conids, inspect_filtered) for r in rows]
         if not all(self._qualifies(m, selection.source) for m in memberships):
             return ResolvedEvidence(ok=False, reason="evidence_unavailable")
         rows = tuple(r.model_copy(update={"sources": m}) for r, m in zip(rows, memberships))
@@ -748,9 +749,9 @@ class ComparisonRegistry:
             return False
         return rec
 
-    def _membership(self, row, board, rs_conids, watchlist_conids) -> SourceMembership:
+    def _membership(self, row, board, rs_conids, watchlist_conids, inspect_filtered=False) -> SourceMembership:
         return SourceMembership(
-            broker=self._row_qualifies_broker(row, board),
+            broker=self._row_qualifies_broker(row, board, inspect_filtered),
             leaders=row.sources.leaders and rs_conids is not None and row.conid in rs_conids,
             watchlists=row.sources.watchlists and watchlist_conids is not None and row.conid in watchlist_conids,
         )
@@ -761,8 +762,10 @@ class ComparisonRegistry:
             return membership.broker or membership.leaders or membership.watchlists
         return getattr(membership, source, False) is True
 
-    def _row_qualifies_broker(self, row: RowEvidenceRecord, board: BoardScopeRecord | None) -> bool:
-        if board is None or not row.sources.broker or row.filter_state != "verified":
+    def _row_qualifies_broker(self, row: RowEvidenceRecord, board: BoardScopeRecord | None,
+                              inspect_filtered: bool = False) -> bool:
+        allowed = ("verified", "filtered") if inspect_filtered else ("verified",)
+        if board is None or not row.sources.broker or row.filter_state not in allowed:
             return False
         if row.filter_scope != board.filter_scope or row.broker_preset != board.preset_id:
             return False

@@ -11,6 +11,12 @@ The default for a tracer-bullet slice is zero new tests.
 4. Main user workflows work from start to finish.
 5. External failures stop safely and visibly.
 
+## Connected Paper acceptance
+
+- Open a standalone chart and a filtered scanner row. Verify that review uses completed bars from the current connection, contract and interval. A filtered row must stay ineligible for comparisons and alert proposals.
+- Watch a 25-symbol scan through a chart visit longer than one minute. Confirm that expired evidence is rechecked, partial results stay labeled and empty polls cannot extend a quote's lifetime. Weekly bars derived from daily history must consume no additional broker history slots.
+- At the open, compare the first time label in 1D and Fit Chart, then watch the next minute form. Confirm that account timestamps advance and missing P&L stays neutral until a value arrives.
+
 ## Decision Rule
 
 Before adding a test:

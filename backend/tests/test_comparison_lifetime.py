@@ -341,3 +341,26 @@ def test_monotonic_orb_deadline_survives_wall_clock_rollback(comparison_market):
     m.clock.mono_sec += 6
     assert not m.reg.resolve(daily.model_copy(update={"playbook_id": "orb"}), m.guard).ok
     assert m.reg.resolve(daily, m.guard).ok
+
+
+@pytest.mark.asyncio
+async def test_filtered_broker_row_can_be_inspected_without_qualifying_for_comparison(comparison_market):
+    from models.agent_review import SetupSelection
+    from services.agent_setup_review import resolve_setup
+
+    m = comparison_market
+    m.batch.items[0] = m.batch.items[0].model_copy(update={"filter_state": "filtered"})
+    a, b = m.reg.record_rows(m.reg.begin(m.guard), m.batch, m.prov).items
+    pair = m.sel.model_copy(update={"selected_ref": a.evidence_ref, "peer_refs": (b.evidence_ref,)})
+    assert not m.reg.resolve(pair, m.guard).ok
+    selection = SetupSelection(
+        kind="setup", conid=1, connection_id=m.guard.connection_id,
+        selected_ref=a.evidence_ref, snapshot_id="b1", source="broker",
+    )
+    result = await resolve_setup(selection, **_sources(m))
+    assert result.status == "ready"
+    assert result.findings[0].code == "setup_scanner_filtered"
+    assert result.alert_proposal is None
+    assert (await resolve_setup(selection.model_copy(update={"playbook_id": "bor"}), **_sources(m))).status == "unavailable"
+    m.reg.record_board(m.reg.begin(m.guard), m.board.model_copy(update={"snapshot_id": "b2", "rows": []}), m.filters)
+    assert (await resolve_setup(selection, **_sources(m))).status == "unavailable"

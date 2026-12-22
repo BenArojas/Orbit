@@ -41,12 +41,15 @@ function holdingProtectionUpdates(snapshot: LiveSnapshot, cancellation: WorkingO
   return protections;
 }
 
-function HoldingAccountTotals({ snapshot, protectionUpdating }: { snapshot: LiveSnapshot; protectionUpdating: boolean }) {
+function HoldingAccountTotals({ snapshot, protectionUpdating, refreshing }: {
+  snapshot: LiveSnapshot; protectionUpdating: boolean; refreshing: boolean;
+}) {
   const covered = snapshot.holdings.some((holding) => holding.protection_status === "protected"
     || (holding.protection_status === "option_defined_risk" && holding.quantity > 0 && holding.at_risk_value != null))
     || snapshot.orbit_trades.some((trade) => trade.current_stop != null);
   const uncovered = snapshot.holdings.some((holding) => holding.protection_status === "no_stop" || (holding.is_option && holding.quantity < 0));
-  return <AccountStrip acct={snapshot.account_summary} covered={covered} uncovered={uncovered} protectionUpdating={protectionUpdating} />;
+  return <AccountStrip acct={snapshot.account_summary} covered={covered} uncovered={uncovered}
+    protectionUpdating={protectionUpdating} refreshing={refreshing} />;
 }
 
 function usePositionActions(snapshot: LiveSnapshot, cancellation: WorkingOrderCancellation) {
@@ -65,7 +68,7 @@ function usePositionActions(snapshot: LiveSnapshot, cancellation: WorkingOrderCa
   return { tableActions, errors, protectionUpdating: protectionUpdates.size > 0 };
 }
 
-export function HoldingsPanel({ snapshot, scope }: { snapshot: LiveSnapshot; scope?: string }) {
+export function HoldingsPanel({ snapshot, scope, refreshing = false }: { snapshot: LiveSnapshot; scope?: string; refreshing?: boolean }) {
   const [view, setView] = useState<HoldingsView>("positions");
   const titleId = useId();
   const cancellation = useWorkingOrderCancellation(snapshot, scope);
@@ -75,7 +78,7 @@ export function HoldingsPanel({ snapshot, scope }: { snapshot: LiveSnapshot; sco
     <section className="foundation-card live-holdings" aria-labelledby={titleId}>
       <HoldingsViewHeader titleId={titleId} count={holdings.length} view={view} setView={setView} />
       {view === "positions" && <>
-        <HoldingAccountTotals snapshot={snapshot} protectionUpdating={protectionUpdating} />
+        <HoldingAccountTotals snapshot={snapshot} protectionUpdating={protectionUpdating} refreshing={refreshing} />
         <HoldingsTable holdings={holdings} {...tableActions} />
       </>}
       {view === "exposure" && <HoldingsExposure holdings={holdings} />}

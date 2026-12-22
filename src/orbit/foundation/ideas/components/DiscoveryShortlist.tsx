@@ -40,6 +40,19 @@ function formatDayMove(row: DiscoveryRow, connected: boolean): { text: string; t
   return { text: `${sign}${row.dayChangePct.toFixed(2)}%`, tone };
 }
 
+function emptyShortlistMessage(discovery: DiscoveryShortlistProps["discovery"], checking: boolean, incomplete: boolean) {
+  const { coverage, filters } = discovery;
+  if (!discovery.posture) return "Awaiting market evidence.";
+  if (checking) return "Checking candidate evidence…";
+  if (incomplete) {
+    const summary = "Scan incomplete. " + coverage.checked + " of " + coverage.inScope + " checked.";
+    return filters.bucket === "all" ? summary : summary + " Open All to inspect candidates.";
+  }
+  if (filters.bucket === "matches") return "No verified matches in this view. Switch to Near or All to inspect candidates.";
+  if (filters.bucket === "near" && !filters.sector && filters.playbook === "all") return "No near matches in this scan.";
+  return "No candidates match the active sector or playbook filter.";
+}
+
 export function DiscoveryShortlist({ discovery, headingRef }: DiscoveryShortlistProps) {
   const {
     pageRows,
@@ -78,6 +91,7 @@ export function DiscoveryShortlist({ discovery, headingRef }: DiscoveryShortlist
 
   const checking = connected && !discovery.paused && !discovery.boardError && !coverage.checked &&
     (!discovery.board || coverage.pending > 0 || coverage.deferred > 0 || coverage.failed > 0);
+  const incomplete = coverage.checked < coverage.inScope || coverage.missing > 0;
   const rangeStart = visibleRows.length ? page * pageSize + 1 : 0;
   const rangeEnd = Math.min(visibleRows.length, (page + 1) * pageSize);
 
@@ -128,13 +142,7 @@ export function DiscoveryShortlist({ discovery, headingRef }: DiscoveryShortlist
       >
         {pageRows.length === 0 ? (
           <div className="discovery-chart-empty" role="status" style={{ minHeight: 160 }}>
-            {!discovery.posture
-              ? "Awaiting market evidence."
-              : checking
-                ? "Checking candidate evidence…"
-                : filters.bucket === "matches"
-                  ? "No verified matches in this view. Switch to Near or All to inspect candidates."
-                  : "No candidates match the active sector or playbook filter."}
+            {emptyShortlistMessage(discovery, checking, incomplete)}
           </div>
         ) : (
           pageRows.map((row) => {
@@ -172,7 +180,7 @@ export function DiscoveryShortlist({ discovery, headingRef }: DiscoveryShortlist
           {checking ? "Checking candidates…" : <>
             {visibleRows.length ? `${rangeStart}–${rangeEnd} of ${visibleRows.length}` : "0 results"}
             {" · "}{coverage.checked} of {coverage.inScope} checked
-            {coverage.missing > 0 || coverage.checked < coverage.inScope ? " · Partial coverage" : ""}
+            {incomplete ? " · Partial coverage" : ""}
           </>}
         </span>
         <div className="discovery-pager">

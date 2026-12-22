@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { deferredEvidence } from "./domain/discoveryRows";
 import { marketScannerApi } from "@/services/marketScannerApi";
 import type { DiscoveryDemand, DiscoveryEvidenceState, EvidenceSchedule } from "@/types/ideasDiscovery";
 import type { EvidenceBatch, PriceObservation } from "@/types/marketScanner";
@@ -22,6 +23,22 @@ function expirePrices(prices: Map<number, PriceObservation>, now: number) {
   return changed ? next : prices;
 }
 
+function mergePrices(previous: Map<number, PriceObservation>, items: PriceObservation[],
+  ids: number[], initial: boolean, now: number) {
+  const next = new Map<number, PriceObservation>();
+  for (const id of ids) {
+    const old = previous.get(id);
+    const incoming = items.find(item => item.conid === id);
+    if (!incoming || (incoming.state === "missing" && !incoming.received_at && incoming.market_data_type === "unknown")) {
+      if (old) next.set(id, old);
+      else if (incoming && !initial) next.set(id, incoming);
+    } else if (!initial || incoming.state !== "missing") {
+      next.set(id, incoming);
+    }
+  }
+  return expirePrices(next, now);
+}
+
 export function useDiscoveryPrices(connectionId: string | null, enabled: boolean, targets: string,
   prices: Map<number, PriceObservation>, setPrices: React.Dispatch<React.SetStateAction<Map<number, PriceObservation>>>) {
   useEffect(() => { setPrices(new Map()); }, [connectionId]);
@@ -43,11 +60,9 @@ export function useDiscoveryPrices(connectionId: string | null, enabled: boolean
       try {
         const result = await marketScannerApi.prices(ids, connectionId, controller.signal);
         if (controller.signal.aborted || result.connection_id !== connectionId) return;
-        const visible = result.items.filter(item => ids.includes(item.conid) &&
-          !(awaitingFirstSample && item.state === "missing"));
+        const initial = awaitingFirstSample;
         awaitingFirstSample = false;
-        const fresh = new Map(visible.map(item => [item.conid, item]));
-        setPrices(expirePrices(fresh, Date.now()));
+        setPrices(prev => mergePrices(prev, result.items, ids, initial, Date.now()));
       } catch {
         // The independent expiration timer also runs when a broker read stalls.
       } finally {
@@ -62,9 +77,10 @@ export function useDiscoveryPrices(connectionId: string | null, enabled: boolean
 function nextBatch(ids: number[], schedule: Map<number, EvidenceSchedule>, visible: number[], now: number) {
   const ready = ids.filter(id => (schedule.get(id)?.due ?? 0) <= now);
   ready.sort((a, b) => (schedule.get(a)?.attempted ?? 0) - (schedule.get(b)?.attempted ?? 0));
-  const oldest = ready.slice(0, 50);
-  const priority = visible.filter(id => ready.includes(id)).slice(0, 2);
-  return [...new Set([...priority, ...oldest])].slice(0, 3);
+  const paced = ready.find(id => schedule.get(id)?.paced);
+  const priority = visible.filter(id => ready.includes(id)).slice(0, paced === undefined ? 2 : 1);
+  if (paced !== undefined) priority.unshift(paced);
+  return [...new Set([...priority, ...ready])].slice(0, 3);
 }
 
 function toRowStamp(batch: EvidenceBatch, item: EvidenceBatch["items"][number]): RowStamp {
@@ -116,8 +132,10 @@ function recordDue(schedule: Map<number, EvidenceSchedule>, batch: EvidenceBatch
       schedule.set(id, { attempted: now, due: Infinity });
       continue;
     }
-    const delay = error ? Math.max(1000, error.retry_after_ms ?? 20_000) : ttl;
-    schedule.set(id, { attempted: now, due: now + delay });
+    const expires = Date.parse(item?.valid_until ?? "");
+    const refresh = Number.isFinite(expires) ? Math.max(1000, Math.min(ttl, expires - now - 5000)) : ttl;
+    const delay = error ? Math.max(1000, error.retry_after_ms ?? 20_000) : refresh;
+    schedule.set(id, { attempted: now, due: now + delay, paced: deferredEvidence(error?.code ?? null) });
   }
 }
 
@@ -160,7 +178,7 @@ export function useDiscoveryEvidence(demand: DiscoveryDemand, targets: React.Mut
     scheduled.current.clear();
     if (connectionId) setState(emptyState());
   }, [revision, connectionId]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const active = new Set(roster ? roster.split(",").map(Number) : []);
     for (const id of scheduled.current.keys()) if (!active.has(id)) scheduled.current.delete(id);
     const expire = () => setState(prev => prune(prev, active, Date.now()));
@@ -175,6 +193,7 @@ export function useDiscoveryEvidence(demand: DiscoveryDemand, targets: React.Mut
     const schedule = scheduled.current;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let retryDelay = 5000;
     const work = async () => {
       const selected = nextBatch(ids, schedule, targets.current, Date.now());
       if (!selected.length) {
@@ -184,7 +203,13 @@ export function useDiscoveryEvidence(demand: DiscoveryDemand, targets: React.Mut
         return;
       }
       const batch = await readBatch(connectionId, snapshotId, selected, controller.signal);
-      if (controller.signal.aborted || !batch) return;
+      if (controller.signal.aborted) return;
+      if (!batch) {
+        timer = setTimeout(work, retryDelay);
+        retryDelay = Math.min(20_000, retryDelay * 2);
+        return;
+      }
+      retryDelay = 5000;
       recordDue(schedule, batch, selected);
       setState(prev => publish(prev, batch, selected));
       timer = setTimeout(work, 200);

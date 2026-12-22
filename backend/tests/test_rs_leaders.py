@@ -200,6 +200,33 @@ async def test_automatic_refresh_resumes_pending_resolution_then_reuses_stale_li
 
 
 @pytest.mark.asyncio
+async def test_failed_check_retries_after_15_minutes_and_keeps_old_publication_stale(monkeypatch, tmp_path):
+    monkeypatch.setattr(FakeHttpClient, "csv_text", CSV)
+    monkeypatch.setattr(FakeHttpClient, "fail", False)
+    monkeypatch.setattr(FakeHttpClient, "requests", [])
+    monkeypatch.setattr("services.rs_leaders.httpx.AsyncClient", FakeHttpClient)
+    clock = dt.datetime(2026, 10, 3, tzinfo=dt.UTC)
+    service = RSLeadersService(FakeIBKR(), FakeIdentity(), cache_path=tmp_path / "snapshot.json", now=lambda: clock)
+    original = await service.refresh()
+    monkeypatch.setattr(FakeHttpClient, "fail", True)
+    clock += dt.timedelta(hours=6)
+    failed = await service.refresh(automatic=True)
+    assert any(issue.startswith("Fred source check failed") for issue in failed.issues)
+    assert failed.items == original.items
+    monkeypatch.setattr(FakeHttpClient, "fail", False)
+    clock += dt.timedelta(minutes=14)
+    assert (await service.refresh(automatic=True)).checked_at == failed.checked_at
+    clock += dt.timedelta(minutes=1)
+    recovered = await service.refresh(automatic=True)
+    assert recovered.checked_at == clock
+    assert recovered.status == "stale"
+    assert recovered.source_revision == original.source_revision
+    assert recovered.source_published_at == original.source_published_at
+    assert [item.symbol for item in recovered.items] == ["BAD", "AAA", "AMB", "BBB"]
+    assert not any(issue.startswith("Fred source check failed") for issue in recovered.issues)
+
+
+@pytest.mark.asyncio
 async def test_leaders_validate_snapshot_cache_failure_and_published_values(monkeypatch, tmp_path, caplog):
     FakeHttpClient.csv_text = CSV
     FakeHttpClient.fail = False

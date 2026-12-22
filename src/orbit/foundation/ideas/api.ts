@@ -38,6 +38,7 @@ export interface Analysis {
   }[];
 }
 export interface ChartEvidence {
+  chart_ref?: string;
   source: string; timeframe: ChartTimeframe; candles: CandleData[];
   series: Record<ChartIndicatorId, { points: { time: number; value: number }[]; needs_bars: number; has_bars: number; unit: string }>;
   indicators: Analysis["indicators"]; overlays?: ChartSessionOverlays;

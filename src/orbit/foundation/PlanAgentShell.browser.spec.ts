@@ -58,8 +58,9 @@ test("trusted UI holds, revision invalidation, immediate exits and offline shell
   await page.goto(`${baseURL}/foundation-test`);
   await expect(page.getByRole("heading", { name: "Test action workspace" })).toBeVisible();
   await page.getByRole("button", { name: "Open Orbit Agent" }).click();
-  await page.clock.install();
-  await page.clock.pauseAt(new Date());
+  const start = Date.now();
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(start + 10_000);
   let count = 0;
   const expectCount = () => expect(page.getByLabel("Test action count")).toHaveText(String(count));
   const hold = page.getByRole("button", { name: "Arm", exact: true });

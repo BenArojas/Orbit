@@ -454,7 +454,14 @@ async def chart(
     include_extended: bool = False,
     data=Depends(get_product_data),
 ):
-    return await chart_evidence(data, conid, timeframe, include_extended=include_extended)
+    from services.agent_chart_review import register_chart
+    from services.comparison_registry import extract_scope_guard
+
+    adapter = getattr(data, "adapter", None)
+    guard = extract_scope_guard(adapter)
+    result = await chart_evidence(data, conid, timeframe, include_extended=include_extended)
+    register_chart(adapter, guard, result, include_extended)
+    return result
 
 
 @router.get("/microstructure/{conid}")

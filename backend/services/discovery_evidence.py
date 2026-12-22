@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 
+from domain.bar_resampler import resample_daily_bars
 from domain.discovery import average_dollar_volume, filter_eligibility, session_range_pct
 from models.discovery import (
     CompactBar,
@@ -41,6 +42,7 @@ from services.plan_analysis import assemble_analysis, completed_bars, recent_com
 
 _ET_ZONE = ZoneInfo("America/New_York")
 _MAX_EVIDENCE_CACHE = 150
+_EVIDENCE_REFRESH_MARGIN = timedelta(seconds=25)
 _QUOTE_FRESH_SEC = 5.0
 _CHART_BAR_LIMIT = 40
 _DISCOVERY_QUOTE_OWNER = "discovery:evidence"
@@ -246,31 +248,34 @@ class DiscoveryEvidenceService:
         cached = self._histories.get(key)
         if cached and cached[0] == period_key and cached[1] > self._mono():
             self._histories.move_to_end(key)
-            return cached[2], cached[3]
+            return cached[2], cached[3], cached[4]
         self._check_connection(connection_id)
         history = await self._fetch_history_bounded(
             data, conid, "2d" if bar == "5min" else "3y", bar, include_earliest=bar == "1d",
         )
         self._check_connection(connection_id)
-        bars = (session_bars(history, now) if bar == "5min"
-                else completed_bars(history, now, weekly=bar == "1w"))
+        bars = session_bars(history, now) if bar == "5min" else completed_bars(history, now)
+        weekly = []
+        if bar == "1d":
+            grouped = resample_daily_bars(bars, "1 week", now=now)
+            weekly = completed_bars({"data": grouped}, now, weekly=True)
         coverage = history.get("coverage", {}).get("ath_status", "unknown")
         current = bars and (bar != "1d" or bars[-1]["date"] == recent_completed_sessions(now, 1)[-1])
         expiry = float("inf") if current else self._mono() + 60
-        self._histories[key] = (period_key, expiry, bars, coverage)
+        self._histories[key] = (period_key, expiry, bars, coverage, weekly)
         self._histories.move_to_end(key)
         while len(self._histories) > 3 * _MAX_EVIDENCE_CACHE:
             self._histories.popitem(last=False)
-        return bars, coverage
+        return bars, coverage, weekly
 
-    async def _quote_with_observed(self, conid, meta, connection_id) -> tuple[Any | None, datetime | None]:
+    async def _quote_with_observed(self, conid, meta, connection_id, *, wait=True) -> tuple[Any | None, datetime | None]:
         pool = getattr(self._a, "_quote_pool", None)
         if not pool:
             return None, None
         quote = pool.get_warm(conid, max_age_sec=_QUOTE_FRESH_SEC)
         if not quote and hasattr(pool, "try_discovery_quote"):
             quote = pool.try_discovery_quote(conid, meta, _DISCOVERY_QUOTE_OWNER)
-            if not quote and hasattr(pool, "await_discovery_tick"):
+            if wait and not quote and hasattr(pool, "await_discovery_tick"):
                 quote = await pool.await_discovery_tick(conid)
         self._check_connection(connection_id)
         now = self._now_utc()
@@ -303,12 +308,7 @@ class DiscoveryEvidenceService:
         remaining = max(0.0, (valid_utc - now).total_seconds())
         return valid_utc, self._mono() + remaining
 
-    async def _evaluate_one(
-        self, conid, fallback_symbol, *, connection_id, filters, settings, rules_rev,
-        leader_rev, rating, posture_val, data, now, session_date,
-    ) -> tuple[Evidence, datetime | None, float | None]:
-        self._check_connection(connection_id)
-        period, slot = _history_period(now)
+    async def _verified_contract(self, data, conid, fallback_symbol, connection_id):
         meta = await data.contract_info(conid) or {}
         self._check_connection(connection_id)
         symbol = str(meta.get("symbol") or "").upper()
@@ -321,22 +321,31 @@ class DiscoveryEvidenceService:
             self._verified_stocks.move_to_end(key)
             if len(self._verified_stocks) > 150:
                 self._verified_stocks.popitem(last=False)
+        return symbol, meta
+
+    async def _evaluate_one(
+        self, conid, fallback_symbol, *, connection_id, filters, settings, rules_rev,
+        leader_rev, rating, posture_val, data, now, session_date,
+    ) -> tuple[Evidence, datetime | None, float | None]:
+        self._check_connection(connection_id)
+        period, slot = _history_period(now)
+        symbol, meta = await self._verified_contract(data, conid, fallback_symbol, connection_id)
         quote, observed = await self._quote_with_observed(conid, meta, connection_id)
         spread = (quote.ask - quote.bid if quote and quote.entry_data_eligible
                   and quote.ask is not None and quote.bid is not None else None)
         key = (connection_id, conid, period, slot, rules_rev, posture_val, leader_rev, rating,
                meta.get("sector_etf"), symbol, spread)
         cached = self._cache.get(key)
-        if cached and cached.valid_until and datetime.fromisoformat(cached.valid_until) > self._now_utc():
+        refresh_after = self._now_utc() + _EVIDENCE_REFRESH_MARGIN
+        if cached and cached.valid_until and datetime.fromisoformat(cached.valid_until) > refresh_after:
             self._cache.move_to_end(key)
             orb_utc, orb_mono = self._orb_spread_deadlines(quote, observed, self._now_utc())
             return self._refresh_quote_overlay(cached, filters, quote), orb_utc, orb_mono
-        daily, ath = await self._bars(data, conid, "1d", now, connection_id, period)
-        weekly, _ = await self._bars(data, conid, "1w", now, connection_id, period)
+        daily, ath, weekly = await self._bars(data, conid, "1d", now, connection_id, period)
         intraday = []
         if slot is not None and posture_val in settings.model_dump()["orb"]["postures"]:
-            intraday, _ = await self._bars(data, conid, "5min", now, connection_id, (period, slot))
-        quote, observed = await self._quote_with_observed(conid, meta, connection_id)
+            intraday, _, _ = await self._bars(data, conid, "5min", now, connection_id, (period, slot))
+        quote, observed = await self._quote_with_observed(conid, meta, connection_id, wait=False)
         spread = (quote.ask - quote.bid if quote and quote.entry_data_eligible
                   and quote.ask is not None and quote.bid is not None else None)
         analysis = assemble_analysis(conid, daily, weekly, intraday, ath_status=ath, posture=posture_val,

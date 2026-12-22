@@ -72,6 +72,51 @@ it("polls unchanged visible contracts once per interval and expires quotes while
   expect(api.prices).toHaveBeenCalledTimes(2);
 });
 
+it("keeps a fresh quote through an empty poll without moving its deadline", async () => {
+  const sample = prices(1);
+  vi.mocked(api.prices).mockResolvedValueOnce(sample).mockResolvedValue({ ...sample, items: [] });
+  const { result } = mount();
+  await advance(0);
+  await advance(4000);
+  expect(result.current.selectedRow?.price?.last).toBe(11);
+  await advance(1001);
+  expect(result.current.selectedRow?.price).toMatchObject({ state: "stale", last: null });
+});
+
+it("honors an explicit stale quote immediately even if the last observation has time left", async () => {
+  const sample = prices(1);
+  vi.mocked(api.prices).mockResolvedValueOnce(sample).mockResolvedValue({
+    ...sample, items: [{ ...sample.items[0], state: "stale", last: null }],
+  });
+  const { result } = mount();
+  await advance(0);
+  await advance(2000);
+  expect(result.current.selectedRow?.price).toMatchObject({ state: "stale", last: null });
+});
+
+it("retains unexpired coverage across charts and rechecks expired evidence on return", async () => {
+  vi.mocked(api.evidence).mockImplementation(async () => ({
+    ...batch(1), errors: [], items: [{ conid: 1, valid_until: stamp(60_000), missing: [],
+      filter_state: "verified", analysis: { playbooks: [] } } as unknown as EvidenceBatch["items"][number]],
+  }));
+  const { result, rerender } = mount();
+  const showChart = (chartOpen: boolean) => rerender({ visible: true, chartOpen, source: undefined });
+  await advance(0);
+  showChart(true);
+  await advance(10_000);
+  showChart(false);
+  expect(result.current.coverage.checked).toBe(1);
+  expect(api.evidence).toHaveBeenCalledTimes(1);
+  showChart(true);
+  await advance(51_000);
+  expect(api.evidence).toHaveBeenCalledTimes(1);
+  showChart(false);
+  expect(result.current.coverage.checked).toBe(0);
+  await advance(0);
+  expect(result.current.coverage.checked).toBe(1);
+  expect(api.evidence).toHaveBeenCalledTimes(2);
+});
+
 it("activates leader-only rows when the same revision becomes available", async () => {
   const pool: CandidatePool = {
     items: [{ conid: 2, symbol: "NEW", name: null, lists: [], leader: true }],
@@ -100,6 +145,20 @@ it("does not retry rejected membership until the source changes", async () => {
   act(() => result.current.retry());
   await advance(0);
   expect(api.evidence).toHaveBeenCalledTimes(2);
+});
+
+it("retries rejected and mismatched evidence without publishing across connections", async () => {
+  vi.mocked(api.evidence).mockRejectedValueOnce({ status: 409 })
+    .mockResolvedValueOnce({ ...batch(1), connection_id: "other" })
+    .mockResolvedValue(batch(1));
+  const { result } = mount();
+  await advance(0);
+  await advance(5000);
+  expect(result.current.coverage.deferred).toBe(0);
+  expect(api.evidence).toHaveBeenCalledTimes(2);
+  await advance(10_000);
+  expect(result.current.coverage.deferred).toBe(1);
+  expect(api.evidence).toHaveBeenCalledTimes(3);
 });
 
 it("keeps valid evidence during transient failures and drops it on expiry", async () => {

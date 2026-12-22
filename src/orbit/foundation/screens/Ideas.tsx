@@ -42,11 +42,12 @@ function IdeasMarketLayout({ market, discovery, search, tab, setTab, children }:
   const closeDetails = useCallback(() => setDetailsOpen(false), []);
   const assessment = market.assessment.data;
   const showMarket = tab === "Setups" || tab === "Scanner";
+  const showFeed = showMarket && (market.connection === "connected" || market.connection === "disconnected");
   useEffect(() => { if (!showMarket) closeDetails(); }, [showMarket, closeDetails]);
   return <>
-    <header className="ideas-heading"><h1>Ideas</h1>{search}{showMarket && <DiscoveryControls discovery={discovery} variant="header" />}</header>
+    <header className="ideas-heading"><h1>Ideas</h1>{search}{showFeed && <DiscoveryControls discovery={discovery} variant="header" />}</header>
     {showMarket && <div className="ideas-market-context">
-    <DiscoveryControls discovery={discovery} variant="banner" />
+    {showFeed && <DiscoveryControls discovery={discovery} variant="banner" />}
     <MarketStrip {...market} sectorSummary={discovery.sectorSummary} detailsOpen={detailsOpen} detailsId={id} onToggleDetails={() => setDetailsOpen(!detailsOpen)} />
     </div>}
     <nav className="ideas-tabs" aria-label="Ideas views">{tabs.map((name) =>

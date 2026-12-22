@@ -1,8 +1,12 @@
-import { fmtMoney, fmtSignedMoney, type LiveSnapshot } from "./api";
+import { fmtMoney, type LiveSnapshot } from "./api";
+import { holdingMoney, holdingNumber } from "./holdingsDisplay";
 
-export function AccountStrip({ acct, covered = true, uncovered = false, protectionUpdating = false }: {
+export function AccountStrip({ acct, covered = true, uncovered = false, protectionUpdating = false, refreshing = false }: {
   acct: LiveSnapshot["account_summary"]; covered?: boolean; uncovered?: boolean; protectionUpdating?: boolean;
+  refreshing?: boolean;
 }) {
+  const today = holdingNumber(acct.day_pnl);
+  const tone = today == null || today === 0 ? undefined : today > 0 ? "live-up" : "live-down";
   const openRisk = covered ? acct.total_open_risk_at_stops ?? null : null;
   const openRiskPct = acct.total_open_risk_pct;
   return <section className="holdings-account-totals" aria-label="Account totals">
@@ -21,7 +25,7 @@ export function AccountStrip({ acct, covered = true, uncovered = false, protecti
     </div>
     <div>
       <span>Today</span>
-      <strong className={Number(acct.day_pnl ?? "0") >= 0 ? "live-up" : "live-down"}>{fmtSignedMoney(acct.day_pnl)}</strong>
+      <strong className={tone}>{today == null && refreshing ? "Updating…" : holdingMoney(today, true)}</strong>
     </div>
     </div>
   </section>;

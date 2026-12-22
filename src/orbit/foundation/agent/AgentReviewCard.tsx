@@ -1,4 +1,6 @@
 import type { AgentControl } from "@/types/agentControls";
+import { marketTimestamp } from "@/utils/marketTimestamp";
+import { isIntradayTimeframe } from "@/types/chartTimeframe";
 import type { ReactNode } from "react";
 import type { WorkspaceAction } from "@/types/agentActions";
 import { AgentNextAction } from "./components/AgentNextAction";
@@ -30,6 +32,8 @@ export function AgentReviewCard({ target, review, connected, provider, occupied,
   const { current, previous, explanation, pending } = review;
   const observed = current?.observed_at ?? target.observedAt;
   const validObservation = observed && Number.isFinite(Date.parse(observed));
+  const sessionDate = "selection" in target && target.selection.kind === "chart" &&
+    !!target.selection.timeframe && !isIntradayTimeframe(target.selection.timeframe);
   const exchanges = review.dialogue.exchanges;
   const latest = exchanges[exchanges.length - 1];
   const canExplain = current?.status === "ready" && !!current.review_id;
@@ -48,7 +52,7 @@ export function AgentReviewCard({ target, review, connected, provider, occupied,
       <Button type="button" onClick={onClear}>Clear context</Button>
     </header>
     {pending === "local" ? <p role="status">Checking the evidence…</p> : validObservation &&
-      <p className="dock-coaching-privacy">Observed <time dateTime={observed}>{new Date(observed).toLocaleString()}</time></p>}
+      <p className="dock-coaching-privacy">Observed <time dateTime={observed}>{marketTimestamp(Date.parse(observed), sessionDate)}</time></p>}
     {previous && !current && !pending && <p role="status">The selection changed. Checking the current evidence…</p>}
     {current?.status === "changed" && <p role="status">Evidence changed. Refresh the local review.</p>}
     {current?.status === "unavailable" && <p role="status">Local review is unavailable.</p>}

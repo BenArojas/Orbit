@@ -20,6 +20,7 @@ from models.agent_comparison import (
     SetupEvidenceSelection,
 )
 from models.agent_review import AgentAlertProposal, ReviewFinding, ReviewSnapshot, SetupSelection
+from services.agent_chart_review import chart_review
 from services.agent_comparison import (
     _assemble_ready_result,
     _extract_rs_state,
@@ -81,7 +82,7 @@ def _selection_refs(selection: SetupSelection) -> SetupEvidenceSelection:
 
 
 async def _resolve_records(
-    refs: SetupEvidenceSelection, *, adapter: Any, db: Any, rs: Any, assessment: Any,
+    refs: SetupEvidenceSelection, *, adapter: Any, db: Any, rs: Any, assessment: Any, inspect_filtered: bool,
 ) -> _SetupRecords | Unresolved:
     registry: ComparisonRegistry | None = getattr(getattr(adapter, "_discovery_evidence", None), "comparisons", None)
     if registry is None:
@@ -107,6 +108,7 @@ async def _resolve_records(
     resolved = registry.resolve(
         refs, guard, now, scanner=getattr(adapter, "_market_scanner", None),
         rs_conids=rs_members, watchlist_conids=watchlists, require_fresh_spread=False,
+        allow_filtered_review=inspect_filtered,
     )
     if not resolved.ok:
         return "unavailable"
@@ -243,7 +245,7 @@ def _fingerprint(selection: SetupSelection, records: _SetupRecords, findings: li
     return "setup:v1:" + hashlib.sha256(encoded).hexdigest()
 
 
-async def resolve_setup(
+async def _resolve_setup(
     selection: SetupSelection, *, adapter: Any, db: Any, rs: Any, assessment: Any,
 ) -> ReviewSnapshot:
     if selection.selected_ref is None or selection.connection_id is None:
@@ -252,7 +254,10 @@ async def resolve_setup(
         refs = _selection_refs(selection)
     except ValidationError:
         return _unresolved(selection, "unavailable")
-    records = await _resolve_records(refs, adapter=adapter, db=db, rs=rs, assessment=assessment)
+    records = await _resolve_records(
+        refs, adapter=adapter, db=db, rs=rs, assessment=assessment,
+        inspect_filtered=selection.playbook_id is None and not selection.peer_refs,
+    )
     if isinstance(records, str):
         return _unresolved(selection, records)
     row = records.resolved.rows[0]
@@ -271,3 +276,25 @@ async def resolve_setup(
         alert_proposal=_chart_alert(selection, evidence, records.now),
         fingerprint=_fingerprint(selection, records, findings),
     )
+
+
+async def resolve_setup(
+    selection: SetupSelection, *, adapter: Any, db: Any, rs: Any, assessment: Any,
+) -> ReviewSnapshot:
+    setup = await _resolve_setup(selection, adapter=adapter, db=db, rs=rs, assessment=assessment)
+    if selection.kind != "chart" or not selection.chart_ref:
+        return setup
+    chart = chart_review(selection, adapter)
+    if chart is None:
+        return _unresolved(selection, "changed")
+    if not selection.selected_ref:
+        return chart
+    if setup.status != "ready":
+        return chart.model_copy(update={"findings": [*chart.findings, *setup.findings]})
+    findings = [item for item in setup.findings if not item.code.startswith("setup_chart_observation")]
+    return setup.model_copy(update={
+        "findings": [*chart.findings, *findings],
+        "observed_at": chart.observed_at,
+        "valid_until": min(chart.valid_until, setup.valid_until),
+        "fingerprint": f"{setup.fingerprint}:{chart.fingerprint}",
+    })

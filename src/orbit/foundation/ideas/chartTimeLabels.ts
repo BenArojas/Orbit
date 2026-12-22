@@ -18,5 +18,5 @@ export function chartTimeLabels(intraday: boolean) {
     if (type !== TickMarkType.Time && type !== TickMarkType.TimeWithSeconds) return null;
     return clock.format(time * 1000);
   };
-  return { localization: { timeFormatter }, timeScale: { timeVisible: intraday, tickMarkFormatter } };
+  return { localization: { timeFormatter }, timeScale: { fixLeftEdge: intraday, timeVisible: intraday, tickMarkFormatter } };
 }

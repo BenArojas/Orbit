@@ -118,6 +118,8 @@ async def test_market_truth_posture_and_settings_revision_invalidates_evidence_c
 
     b1 = await svc.evaluate(req, data=data, rs=rs, assessment=assessment, db=db)
     calls_after_first = history_mock.call_count
+    history_mock.assert_awaited_once_with(101, "3y", "1d")
+    assert adapter._discovery_budget.metrics["history_starts"] == 1
     assert b1.items[0].sector_etf is None  # Unknown sector stays None (Unclassified)
     assert b1.items[0].filter_state == "missing"  # Missing warm quote never passes verified
 
@@ -125,6 +127,11 @@ async def test_market_truth_posture_and_settings_revision_invalidates_evidence_c
     b2 = await svc.evaluate(req, data=data, rs=rs, assessment=assessment, db=db)
     assert history_mock.call_count == calls_after_first
     assert b2.rules_revision == b1.rules_revision
+
+    now += timedelta(seconds=40)
+    refreshed = await svc.evaluate(req, data=data, rs=rs, assessment=assessment, db=db)
+    assert refreshed.items[0].valid_until == (now + timedelta(seconds=60)).isoformat()
+    assert history_mock.call_count == calls_after_first
 
     # Posture change -> re-evaluates under new cache key
     posture_state["val"] = "healthy"

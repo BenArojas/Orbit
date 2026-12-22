@@ -7,7 +7,6 @@
 .review-timeline li + li { margin-top: .55rem; }
 .review-timeline time { margin-inline-start: .4em; }
 .review-timeline p { margin: .2rem 0; }
-.review-workspace .agent-memory { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .review-heading, .review-sheet-header, .review-error {
   display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap;

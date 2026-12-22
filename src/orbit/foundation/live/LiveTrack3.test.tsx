@@ -54,6 +54,22 @@ describe("Track 3 Live trade management UI", () => {
     expect(screen.getByText("Risk at covered stops").nextElementSibling).toHaveTextContent("Unavailable");
   });
 
+  it("keeps missing daily P&L neutral and distinguishes a refresh from a completed snapshot", () => {
+    const acct = { account_value: "50000", invested: "20000", cash: "30000", buying_power: "60000",
+      day_pnl: null, total_open_risk_at_stops: "0.00", total_open_risk_pct: 0, freshness: "fresh" };
+    const view = render(<AccountStrip acct={acct} refreshing />);
+    const today = screen.getByText("Today").nextElementSibling;
+    expect(today).toHaveTextContent("Updating…");
+    expect(today).not.toHaveClass("live-up");
+    view.rerender(<AccountStrip acct={acct} />);
+    expect(today).toHaveTextContent("Unavailable");
+    expect(today).not.toHaveClass("live-down");
+    expect(today).not.toHaveClass("live-up");
+    view.rerender(<AccountStrip acct={{ ...acct, day_pnl: "15.00" }} refreshing />);
+    expect(today).toHaveTextContent("+$15.00");
+    expect(today).toHaveClass("live-up");
+  });
+
   it("renders quick stop presets and Adopt into Orbit on HoldingProtectRow", () => {
     const holding: LiveHolding = {
       conid: 265598,

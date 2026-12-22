@@ -9,6 +9,8 @@ export type SetupReviewSelection = {
   conid: number;
   timeframe?: ChartTimeframe;
   connection_id?: string | null;
+  chart_ref?: string;
+  include_extended?: boolean;
   selected_ref?: string | null;
   peer_refs?: string[];
   sector_ref?: string | null;

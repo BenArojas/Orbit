@@ -161,6 +161,7 @@ export interface DiscoveryDemand {
 }
 
 export interface EvidenceSchedule {
+  paced?: boolean;
   due: number;
   attempted: number;
 }

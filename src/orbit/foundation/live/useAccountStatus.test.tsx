@@ -12,6 +12,13 @@ import { liveApi, type LiveSnapshot } from "./api";
 vi.mock("@/services/accountStatus", () => ({ readAccountStatus: vi.fn() }));
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.clearAllMocks(); });
 
+it("does not declare account data unavailable during the initial broker check", () => {
+  render(<MemoryRouter><PaperWorkspaceNotice connection={undefined} statusUnavailable={false}
+    snapshot={undefined} /></MemoryRouter>);
+  expect(screen.getByText(/Checking IBKR connection/)).toBeVisible();
+  expect(screen.queryByText(/Account data unavailable/)).toBeNull();
+});
+
 function Status({ id }: { id?: string }) {
   const navigate = useNavigate();
   const connection = { connected: !!id, connection_id: id, account_mode: "paper" } as BrokerStatus;

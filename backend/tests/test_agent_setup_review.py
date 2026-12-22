@@ -189,3 +189,32 @@ async def test_chart_alert_uses_only_fresh_verified_level(last, direction):
     assert (await _resolve(market, selection.model_copy(update={"timeframe": "1w"}))).alert_proposal is None
     market.clock.elapsed = 6
     assert (await _resolve(market, selection)).alert_proposal is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("timeframe", ["1d", "1min"])
+async def test_direct_chart_review_binds_completed_bar_to_scope_and_interval(timeframe):
+    from services.agent_chart_review import register_chart
+    from services.agent_privacy import review_payload
+
+    market = _market("decisive_sector")
+    guard = extract_scope_guard(market.adapter)
+    stamp = datetime.now(timezone.utc) - timedelta(days=1)
+    bar = {"time": int(stamp.timestamp()), "open": 141.19, "close": 142.37}
+    chart = {"completed_bars_only": True, "timeframe": timeframe, "conid": 101, "candles": [bar]}
+    register_chart(market.adapter, guard, chart, False)
+    selection = SetupSelection(
+        kind="chart", connection_id=guard.connection_id, timeframe=timeframe, conid=101, chart_ref=chart["chart_ref"],
+    )
+    result = await _resolve(market, selection)
+    assert result.status == "ready" and result.alert_proposal is None
+    assert result.observed_at.timestamp() == bar["time"]
+    payload = review_payload("chart", result, "Explain")
+    assert "chart_close_above_open" in payload and "141.19" not in payload
+    for changed in ({"conid": 102}, {"timeframe": "1w"}, {"include_extended": True}, {"connection_id": "other"}):
+        assert (await _resolve(market, selection.model_copy(update=changed))).status == "changed"
+    bar["close"] = 140
+    register_chart(market.adapter, guard, chart, False)
+    assert (await _resolve(market, selection)).status == "changed"
+    market.mutate("account_changed")
+    assert (await _resolve(market, selection.model_copy(update={"chart_ref": chart["chart_ref"]}))).status == "changed"

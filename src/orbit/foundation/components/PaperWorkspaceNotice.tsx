@@ -54,12 +54,13 @@ export function PaperWorkspaceNotice({ connection, statusUnavailable, snapshot, 
   observedAt?: number;
 }) {
   const connected = connection?.connected === true;
+  const checking = !statusUnavailable && (!connection || connection.adapter_state === "connecting");
   useSnapshotExpiry(observedAt === undefined && connected ? snapshot?.checked_at : null);
   return <div className="foundation-notice foundation-paper-notice" data-mode="paper">
     <strong>Paper workspace</strong>
     <span className="foundation-broker-state" data-connected={connected}>{connectionLabel(connection, statusUnavailable)}</span>
-    <span>{connected && !snapshot && loading ? "Checking account data…"
-      : accountSnapshotLabel(connected && !failed, snapshot, snapshotIsLive, observedAt ?? Date.now())}</span>
+    {(!checking || snapshot) && <span>{connected && !snapshot && loading ? "Checking account data…"
+      : accountSnapshotLabel(connected && !failed, snapshot, snapshotIsLive, observedAt ?? Date.now())}</span>}
     {!connected && <Link to="/settings#paper-broker">Broker settings</Link>}
   </div>;
 }

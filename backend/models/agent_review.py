@@ -32,6 +32,8 @@ class SetupSelection(Selection):
     conid: int = Field(gt=0, strict=True)
     timeframe: Literal["1min", "5min", "15min", "30min", "1h", "4h", "1d", "1w", "1m"] | None = None
     connection_id: TargetId | None = None
+    chart_ref: OpaqueRef | None = None
+    include_extended: bool = False
     selected_ref: OpaqueRef | None = None
     peer_refs: list[OpaqueRef] = Field(default_factory=list, max_length=2)
     sector_ref: OpaqueRef | None = None

@@ -125,6 +125,6 @@ export default function Live() {
     <AgentCheckIns active={Boolean(active?.orbit_trades.length)} />
     {snapshot && <LiveTrades snapshot={snapshot} widenState={widenState} setWidenState={setWidenState} />}
     <PortfolioRiskCard enabled={Boolean(active)} scope={live.scope} showCached={live.cachedView} />
-    {snapshot && <HoldingsPanel snapshot={snapshot} scope={live.scope} />}
+    {snapshot && <HoldingsPanel snapshot={snapshot} scope={live.scope} refreshing={live.fetching} />}
   </div>;
 }
