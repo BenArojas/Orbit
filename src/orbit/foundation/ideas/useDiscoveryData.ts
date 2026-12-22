@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { deferredEvidence } from "./domain/discoveryRows";
+import { nextEvidenceRead, recordEvidenceRead } from "./domain/evidenceSchedule";
 import { marketScannerApi } from "@/services/marketScannerApi";
 import type { DiscoveryDemand, DiscoveryEvidenceState, EvidenceSchedule } from "@/types/ideasDiscovery";
 import type { EvidenceBatch, PriceObservation } from "@/types/marketScanner";
@@ -74,15 +74,6 @@ export function useDiscoveryPrices(connectionId: string | null, enabled: boolean
   }, [enabled, connectionId, targets]);
 }
 
-function nextBatch(ids: number[], schedule: Map<number, EvidenceSchedule>, visible: number[], now: number) {
-  const ready = ids.filter(id => (schedule.get(id)?.due ?? 0) <= now);
-  ready.sort((a, b) => (schedule.get(a)?.attempted ?? 0) - (schedule.get(b)?.attempted ?? 0));
-  const paced = ready.find(id => schedule.get(id)?.paced);
-  const priority = visible.filter(id => ready.includes(id)).slice(0, paced === undefined ? 2 : 1);
-  if (paced !== undefined) priority.unshift(paced);
-  return [...new Set([...priority, ...ready])].slice(0, 3);
-}
-
 function toRowStamp(batch: EvidenceBatch, item: EvidenceBatch["items"][number]): RowStamp {
   return {
     conid: item.conid,
@@ -122,23 +113,6 @@ function publish(prev: DiscoveryEvidenceState, batch: EvidenceBatch, ids: number
   return { evidence, errors, metadataByConid, checked: batch.checked_at };
 }
 
-function recordDue(schedule: Map<number, EvidenceSchedule>, batch: EvidenceBatch, ids: number[]) {
-  const now = Date.now();
-  for (const id of ids) {
-    const error = batch.errors.find(row => row.conid === id);
-    const item = batch.items.find(row => row.conid === id);
-    const ttl = item?.missing.includes("quote") ? 8_000 : 20_000;
-    if (error?.code === "not_in_universe") {
-      schedule.set(id, { attempted: now, due: Infinity });
-      continue;
-    }
-    const expires = Date.parse(item?.valid_until ?? "");
-    const refresh = Number.isFinite(expires) ? Math.max(1000, Math.min(ttl, expires - now - 5000)) : ttl;
-    const delay = error ? Math.max(1000, error.retry_after_ms ?? 20_000) : refresh;
-    schedule.set(id, { attempted: now, due: now + delay, paced: deferredEvidence(error?.code ?? null) });
-  }
-}
-
 function prune(prev: DiscoveryEvidenceState, active: Set<number>, now: number) {
   const evidence = new Map([...prev.evidence].filter(([id, item]) =>
     active.has(id) && (!item.valid_until || Date.parse(item.valid_until) > now)));
@@ -169,15 +143,59 @@ async function readBatch(connectionId: string, snapshotId: string | null, conids
   }
 }
 
+function startEvidenceReads(connectionId: string, ids: number[], schedule: Map<number, EvidenceSchedule>,
+  scope: React.MutableRefObject<DiscoveryDemand>, targets: React.MutableRefObject<number[]>,
+  setState: React.Dispatch<React.SetStateAction<DiscoveryEvidenceState>>) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let retryDelay = 5000;
+  const work = async () => {
+    timer = undefined;
+    const { background, snapshotId } = scope.current;
+    const next = nextEvidenceRead(ids, schedule, targets.current, background, Date.now());
+    if (!next.ids.length) {
+      if (Number.isFinite(next.wait)) timer = setTimeout(work, next.wait);
+      return;
+    }
+    const batch = await readBatch(connectionId, snapshotId, next.ids, controller.signal);
+    if (controller.signal.aborted) return;
+    if (!batch) {
+      timer = setTimeout(work, retryDelay);
+      retryDelay = Math.min(20_000, retryDelay * 2);
+      return;
+    }
+    retryDelay = 5000;
+    recordEvidenceRead(schedule, batch, next.ids, Date.now());
+    setState(prev => publish(prev, batch, next.ids));
+    timer = setTimeout(work, scope.current.background ? 400 : 200);
+  };
+  void work();
+  return {
+    stop: () => { controller.abort(); clearTimeout(timer); },
+    wake: () => {
+      if (timer === undefined || retryDelay > 5000) return;
+      clearTimeout(timer);
+      void work();
+    },
+  };
+}
+
 export function useDiscoveryEvidence(demand: DiscoveryDemand, targets: React.MutableRefObject<number[]>) {
-  const { enabled, connectionId, revision, snapshotId } = demand;
+  const { enabled, connectionId, revision } = demand;
   const [state, setState] = useState(emptyState);
   const scheduled = useRef(new Map<number, EvidenceSchedule>());
-  const roster = demand.candidates.map(c => c.conid).join(",");
-  useEffect(() => {
+  const scope = useRef(demand);
+  const worker = useRef<ReturnType<typeof startEvidenceReads> | null>(null);
+  const roster = demand.candidates.map(c => c.conid).sort((a, b) => a - b).join(",");
+  useLayoutEffect(() => {
     scheduled.current.clear();
     if (connectionId) setState(emptyState());
   }, [revision, connectionId]);
+  useLayoutEffect(() => {
+    const returning = scope.current.background && !demand.background;
+    scope.current = demand;
+    if (returning) worker.current?.wake();
+  }, [demand]);
   useLayoutEffect(() => {
     const active = new Set(roster ? roster.split(",").map(Number) : []);
     for (const id of scheduled.current.keys()) if (!active.has(id)) scheduled.current.delete(id);
@@ -187,35 +205,11 @@ export function useDiscoveryEvidence(demand: DiscoveryDemand, targets: React.Mut
     const interval = setInterval(expire, 1000);
     return () => clearInterval(interval);
   }, [roster, enabled, connectionId]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled || !connectionId || !roster) return;
-    const ids = roster.split(",").map(Number);
-    const schedule = scheduled.current;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    let retryDelay = 5000;
-    const work = async () => {
-      const selected = nextBatch(ids, schedule, targets.current, Date.now());
-      if (!selected.length) {
-        const due = Math.min(...ids.map(id => schedule.get(id)?.due ?? Date.now()));
-        if (!Number.isFinite(due)) return;
-        timer = setTimeout(work, Math.max(100, due - Date.now()));
-        return;
-      }
-      const batch = await readBatch(connectionId, snapshotId, selected, controller.signal);
-      if (controller.signal.aborted) return;
-      if (!batch) {
-        timer = setTimeout(work, retryDelay);
-        retryDelay = Math.min(20_000, retryDelay * 2);
-        return;
-      }
-      retryDelay = 5000;
-      recordDue(schedule, batch, selected);
-      setState(prev => publish(prev, batch, selected));
-      timer = setTimeout(work, 200);
-    };
-    void work();
-    return () => { controller.abort(); clearTimeout(timer); };
-  }, [enabled, connectionId, roster, revision, snapshotId, targets]);
+    const reads = startEvidenceReads(connectionId, roster.split(",").map(Number), scheduled.current, scope, targets, setState);
+    worker.current = reads;
+    return () => { reads.stop(); worker.current = null; };
+  }, [enabled, connectionId, roster, revision, targets]);
   return state;
 }

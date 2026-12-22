@@ -11,7 +11,7 @@ import type {
   RowStamp,
 } from "@/types/setupComparison";
 import { playbookNames, type PlaybookId } from "../api";
-import { BOARD_INTERVAL_MS, compareMatchedRows, liveQuoteExpiry, referenceLevelInfo } from "./discoveryRows";
+import { BOARD_INTERVAL_MS, compareMatchedRows, liveQuoteExpiry, referenceLevelInfo, setupPlaybook } from "./discoveryRows";
 
 function parseTimeMs(iso: string | null | undefined): number | null {
   if (!iso) return null;
@@ -383,6 +383,9 @@ function limitedCase(
 
 function nonMatchedReason(row: DiscoveryRow, noLongerMatches: boolean): { headline: string; limitation: string } {
   const sym = row.candidate.symbol;
+  if (row.brokerFiltered) {
+    return { headline: `${sym} is outside your scanner filters.`, limitation: "Comparison requires a verified match." };
+  }
   if (noLongerMatches) {
     return {
       headline: `${sym} no longer matches the current filter.`,
@@ -498,7 +501,7 @@ export function buildComparison(input: ComparisonInput, nowMs: number): Comparis
     const msg = nonMatchedReason(selectedRow, input.selection.noLongerMatches);
     return limitedCase(input, selectedRow.primaryPlaybook, msg.headline, [msg.limitation], selectedRow);
   }
-  const playbookId = input.selection.chosenPlaybook ?? selectedRow.primaryPlaybook;
+  const playbookId = setupPlaybook(selectedRow, input.selection);
   if (!playbookId || !input.activePlaybooks.includes(playbookId) || !rowMatchesPlaybook(selectedRow, playbookId)) {
     return limitedCase(
       input, playbookId, `${selectedRow.candidate.symbol} has no active matched playbook selected.`,

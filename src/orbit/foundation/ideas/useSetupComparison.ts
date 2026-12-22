@@ -4,6 +4,7 @@ import type { SetupReviewSelection } from "@/types/agentReview";
 import type { DiscoveryRow } from "@/types/ideasDiscovery";
 import type { ComparisonCase, ComparisonInput, ComparisonState } from "@/types/setupComparison";
 import { buildComparison } from "./domain/setupComparison";
+import { setupPlaybook } from "./domain/discoveryRows";
 
 function historicalCase(frozen: ComparisonCase): ComparisonCase {
   const facts = frozen.facts.map(fact => ({
@@ -51,11 +52,11 @@ function toComparisonInput(discovery: DiscoveryState): ComparisonInput {
 }
 
 export function setupReviewSelection(discovery: DiscoveryState, row: DiscoveryRow, comparison?: ComparisonState): SetupReviewSelection {
-  const { connectionId, filters, metadataByConid, selection, selectedRow } = discovery;
-  const selected = selectedRow?.candidate.conid === row.candidate.conid;
-  const playbook = (selected ? selection.chosenPlaybook : null) ?? row.primaryPlaybook ?? row.nearMiss?.evaluation.id;
+  const { connectionId, filters, metadataByConid, selection } = discovery;
+  const playbook = setupPlaybook(row, selection);
   const current = connectionId && metadataByConid.get(row.candidate.conid)?.connectionId === connectionId;
-  const compare = current && comparison?.expanded && comparison.status === "current"
+  const compare = current && playbook && comparison?.expanded && comparison.status === "current"
+    && comparison.activeCase.selected?.conid === row.candidate.conid
     && comparison.activeCase.playbookId === playbook;
   const peers = compare ? comparison.activeCase.peers.flatMap(({ conid }) => {
     const peer = discovery.rankedVisibleRows.find((candidate) => candidate.candidate.conid === conid);

@@ -18,6 +18,9 @@ from services.tws_field_values import _EXPECTED_MDT_ERRORS, _MDT_MAP, _quote_val
 log = logging.getLogger("services.tws_quote_pool")
 # Live & delayed IBKR tick types that refresh bid/ask book freshness (bid/ask price & size).
 _BOOK_TICK_TYPES = frozenset({0, 1, 2, 3, 66, 67, 69, 70})
+_LAST_PRICE_TICK_TYPES = frozenset({4, 48, 68, 77})
+_SAMPLE_OWNER = "discovery:sample"
+_MAX_VISIBLE_DISCOVERY_LINES = 5
 
 
 @dataclass(frozen=True)
@@ -39,6 +42,10 @@ class _PoolEntry:
     snapshot_ready: asyncio.Event = field(default_factory=asyncio.Event)
     observed_ns: int = 0
     observed_utc: datetime | None = None
+    trade_ns: int = 0
+    trade_utc: datetime | None = None
+    trade_price: float | None = None
+    trade_ready: asyncio.Event = field(default_factory=asyncio.Event)
     book_observed_ns: int = 0
     book_observed_utc: datetime | None = None
     last_book: tuple = (None, None, None, None)
@@ -59,6 +66,23 @@ def _has_price(ticker: object) -> bool:
 
 def _book_tuple(ticker: object) -> tuple:
     return tuple(_quote_val(getattr(ticker, f, None)) for f in ("bid", "ask", "bidSize", "askSize"))
+
+
+def _observe_trade(entry: _PoolEntry, now_ns: int, now_utc: datetime) -> None:
+    ticker = entry.ticker
+    price = _quote_val(getattr(ticker, "last", None))
+    if price is None or price <= 0:
+        entry.trade_price = None
+        entry.trade_utc = None
+        entry.trade_ns = 0
+        entry.trade_ready.clear()
+        return
+    ticks = getattr(ticker, "ticks", None)
+    refreshed = any(getattr(t, "tickType", None) in _LAST_PRICE_TICK_TYPES for t in ticks) if ticks else price != entry.trade_price
+    if refreshed:
+        entry.trade_ns, entry.trade_utc, entry.trade_price = now_ns, now_utc, price
+    if entry.trade_ns and all(_quote_val(getattr(ticker, key, None)) for key in ("high", "low")):
+        entry.trade_ready.set()
 
 
 def _book_refreshed(ticker: object, prev_book: tuple, curr_book: tuple, had_book: bool) -> bool:
@@ -133,18 +157,24 @@ class TwsQuotePool:
                 victim = next(iter(self._entries))
             self._drop_entry(victim)
 
-    def _cleanup_ib_wrapper(self, ticker: object, contract: Contract) -> None:
+    def _market_request_id(self, ticker: object) -> int | None:
         wrapper = getattr(self._a._ib, "wrapper", None)
-        if wrapper is None:
+        mapping = getattr(wrapper, "ticker2ReqId", {})
+        if isinstance(mapping, dict):
+            return next((rid for obj, rid in mapping.get("mktData", {}).items() if obj is ticker), None)
+        return None
+
+    def _cleanup_ib_wrapper(self, ticker: object, contract: Contract, request_id: int | None) -> None:
+        wrapper = getattr(self._a._ib, "wrapper", None)
+        reverse = getattr(wrapper, "reqId2Ticker", None)
+        if request_id is not None and isinstance(reverse, dict) and reverse.get(request_id) is ticker:
+            reverse.pop(request_id)
+        mapping = getattr(wrapper, "ticker2ReqId", {})
+        if isinstance(mapping, dict) and any(obj is ticker for entries in mapping.values() for obj in entries):
             return
-        try:
-            if hasattr(wrapper, "endSubscription"):
-                wrapper.endSubscription(ticker)
-        except Exception:
-            pass
         tickers = getattr(wrapper, "tickers", None)
-        if isinstance(tickers, dict):
-            tickers.pop(contract, None)
+        if isinstance(tickers, dict) and tickers.get(hash(contract)) is ticker:
+            tickers.pop(hash(contract))
 
     def _drop_entry(self, conid: int) -> None:
         entry = self._entries.pop(conid, None)
@@ -152,6 +182,7 @@ class TwsQuotePool:
             return
         if entry.lease:
             entry.lease.cancel()
+        entry.trade_ready.set()
         try:
             entry.ticker.updateEvent -= entry.update_handler
         except Exception:
@@ -161,12 +192,13 @@ class TwsQuotePool:
         except Exception:
             pass
         cancel_contract = getattr(entry.ticker, "contract", None) or entry.contract
+        request_id = self._market_request_id(entry.ticker)
         if self._a._ib.isConnected():
             try:
                 self._a._ib.cancelMktData(cancel_contract)
             except Exception:
                 pass
-        self._cleanup_ib_wrapper(entry.ticker, cancel_contract)
+        self._cleanup_ib_wrapper(entry.ticker, cancel_contract, request_id)
         for q in list(entry.subscribers):
             if q.full():
                 q.get_nowait()
@@ -180,6 +212,7 @@ class TwsQuotePool:
         now_utc = datetime.now(timezone.utc)
         entry.observed_ns = now_ns
         entry.observed_utc = now_utc
+        _observe_trade(entry, now_ns, now_utc)
         curr_book = _book_tuple(ticker)
         if _book_refreshed(ticker, entry.last_book, curr_book, entry.book_observed_ns > 0):
             entry.book_observed_ns = now_ns
@@ -228,6 +261,7 @@ class TwsQuotePool:
                 entry.captured_errors.append(code)
                 entry.first_tick.set()
                 entry.snapshot_ready.set()
+                entry.trade_ready.set()
 
         entry.update_handler = _on_update
         entry.error_handler = _on_error
@@ -270,6 +304,43 @@ class TwsQuotePool:
         self._entries.move_to_end(conid)
         return _build_snapshot(entry.ticker, entry.book_observed_utc, entry.captured_errors), entry.observed_utc, False
 
+    def get_discovery_trade(
+        self, conid: int, *, max_age_sec: float = 5.0,
+    ) -> tuple[QuoteSnapshot | None, datetime | None, bool]:
+        entry = self._entries.get(conid)
+        if not entry or not entry.trade_ns:
+            return None, None, False
+        now = monotonic_ns()
+        fresh_book = 0 <= now - entry.book_observed_ns < max_age_sec * 1e9
+        snapshot = _build_snapshot(entry.ticker, entry.book_observed_utc if fresh_book else None, entry.captured_errors)
+        stale = not 0 <= now - entry.trade_ns < max_age_sec * 1e9 or snapshot.last != entry.trade_price
+        if not stale:
+            self._entries.move_to_end(conid)
+        return snapshot, entry.trade_utc, stale
+
+    async def sample_discovery_trade(
+        self, conid: int, contract_info: dict, *, max_age_sec: float = 5.0,
+    ) -> tuple[QuoteSnapshot | None, datetime | None, bool]:
+        if conid not in self._entries:
+            self.try_discovery_quote(conid, contract_info, _SAMPLE_OWNER)
+        entry = self._entries.get(conid)
+        if not entry:
+            return None, None, False
+        if entry.created_by_discovery:
+            entry.discovery_owners.add(_SAMPLE_OWNER)
+        try:
+            if not entry.trade_ready.is_set():
+                try:
+                    await asyncio.wait_for(entry.trade_ready.wait(), timeout=0.75)
+                except asyncio.TimeoutError:
+                    pass
+            if self._entries.get(conid) is not entry:
+                return None, None, False
+            return self.get_discovery_trade(conid, max_age_sec=max_age_sec)
+        finally:
+            if self._entries.get(conid) is entry:
+                self._release_discovery_owner(entry, _SAMPLE_OWNER)
+
     def try_discovery_quote(
         self,
         conid: int,
@@ -286,6 +357,8 @@ class TwsQuotePool:
             return None
         existing = self._entries.get(conid)
         if existing is not None:
+            if existing.created_by_discovery:
+                existing.discovery_owners.add(owner)
             return self.get_warm(conid)
         discovery_count = sum(1 for e in self._entries.values() if e.created_by_discovery)
         spare = self._max_lines - len(self._entries)
@@ -303,20 +376,14 @@ class TwsQuotePool:
     def prioritize_visible_quotes(self, contracts: dict[int, dict], owner: str) -> None:
         if not self._a._ib.isConnected() or not self.is_active():
             return
-        visible = dict(list(contracts.items())[:6])
-        missing = [cid for cid in visible if cid not in self._entries]
-        count = sum(entry.created_by_discovery for entry in self._entries.values())
-        capacity = min(6 - count, self._max_lines - len(self._entries) - 10)
+        visible = dict(list(contracts.items())[:_MAX_VISIBLE_DISCOVERY_LINES])
         for cid, entry in list(self._entries.items()):
-            if capacity >= len(missing):
-                break
-            if cid in visible or entry.pins or entry.subscribers or not entry.created_by_discovery:
-                continue
-            if entry.discovery_owners == {owner}:
-                self._drop_entry(cid)
-                capacity += 1
+            if cid not in visible:
+                self._release_discovery_owner(entry, owner)
         for cid, meta in visible.items():
             if cid in self._entries:
+                if self._entries[cid].created_by_discovery:
+                    self._entries[cid].discovery_owners.add(owner)
                 self.renew_discovery(cid)
             else:
                 self.try_discovery_quote(cid, meta, owner)
@@ -338,27 +405,17 @@ class TwsQuotePool:
             return
         self._drop_entry(conid)
 
-    async def await_discovery_tick(self, conid: int) -> QuoteSnapshot | None:
-        entry = self._entries.get(conid)
-        if not entry or not entry.created_by_discovery:
-            return None
-        try:
-            await asyncio.wait_for(entry.first_tick.wait(), timeout=0.75)
-        except asyncio.TimeoutError:
-            return None
-        return self.get_warm(conid) if self._entries.get(conid) is entry else None
+    def _release_discovery_owner(self, entry: _PoolEntry, owner: str) -> None:
+        if owner not in entry.discovery_owners:
+            return
+        entry.discovery_owners.discard(owner)
+        if entry.created_by_discovery and not entry.discovery_owners and not entry.pins and not entry.subscribers:
+            self._drop_entry(entry.conid)
 
     def release_discovery(self, owner: str) -> None:
         """Release discovery ownership and drop only unshared discovery-created lines."""
-        for conid, entry in list(self._entries.items()):
-            entry.discovery_owners.discard(owner)
-            if (
-                entry.created_by_discovery
-                and not entry.discovery_owners
-                and not entry.pins
-                and not entry.subscribers
-            ):
-                self._drop_entry(conid)
+        for entry in list(self._entries.values()):
+            self._release_discovery_owner(entry, owner)
 
     async def get_quote(
         self,

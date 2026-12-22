@@ -197,13 +197,94 @@ async def test_visible_quotes_take_priority_without_eviction_of_pins_or_overflow
     lease = retained.lease
     visible = {cid: {"secType": "STK"} for cid in range(12, 18)}
     pool.prioritize_visible_quotes(visible, "scan")
-    assert set(pool._entries) == {1, *visible}
+    kept = set(range(12, 17))
+    assert set(pool._entries) == {1, *kept}
     assert pool._entries[12] is retained and lease.cancelled()
-    pool.try_discovery_quote(18, {"secType": "STK"}, "scan")
-    assert set(pool._entries) == {1, *visible}
+    # 6th discovery line stays free for offscreen trade sampling and releases afterward
+    snap, observed, stale = await pool.sample_discovery_trade(18, {"secType": "STK"})
+    assert snap is not None and snap.last == 105.0 and observed is not None and not stale
+    assert 18 not in pool._entries and set(pool._entries) == {1, *kept}
     pool._expire_discovery(12, retained)
     assert 12 not in pool._entries and 1 not in ib.canceled
     pool.reset()
+
+
+async def test_discovery_trade_freshness_separates_trade_from_stale_book():
+    from datetime import timedelta
+
+    ib = _FakeIB()
+    pool = TwsQuotePool(NS(_ib=ib, _require_data_connection=lambda: None), max_lines=5)
+    await pool.probe_entitlement()
+    await pool.get_quote(20)
+    entry = pool._entries[20]
+    entry.book_observed_utc = datetime.now(timezone.utc) - timedelta(seconds=30)
+    entry.book_observed_ns -= int(30e9)
+    entry.ticker.last = 107.25
+    entry.ticker.ticks = [NS(tickType=4)]
+    entry.ticker.updateEvent.emit(entry.ticker)
+
+    snap, observed, stale = pool.get_discovery_trade(20)
+    assert snap is not None and snap.last == 107.25 and observed is not None
+    assert stale is False and snap.entry_data_eligible is False
+
+    # Aging trade_ns past 5s without a trade tick marks trade stale even after a book tick
+    entry.trade_ns -= int(10e9)
+    entry.ticker.bid = 107.20
+    entry.ticker.ask = 107.30
+    entry.ticker.ticks = [NS(tickType=1), NS(tickType=2)]
+    entry.ticker.updateEvent.emit(entry.ticker)
+    _snap2, _obs2, stale2 = pool.get_discovery_trade(20)
+    assert stale2 is True
+    pool.reset()
+
+
+async def test_sample_discovery_trade_preserves_shared_visible_line():
+    ib = _FakeIB()
+    pool = TwsQuotePool(NS(_ib=ib, _require_data_connection=lambda: None), max_lines=17)
+    await pool.probe_entitlement()
+    pool.prioritize_visible_quotes({30: {"secType": "STK"}}, "discovery:evidence")
+    snap, _obs, stale = await pool.sample_discovery_trade(30, {"secType": "STK"})
+    assert snap is not None and snap.last == 105.0 and not stale
+    assert 30 in pool._entries and "discovery:evidence" in pool._entries[30].discovery_owners
+    assert "discovery:sample" not in pool._entries[30].discovery_owners
+    pool.reset()
+
+
+async def test_cleanup_ib_wrapper_removes_only_unreferenced_ticker_entries():
+    class _HashableTicker(NS):
+        __hash__ = object.__hash__
+        __eq__ = object.__eq__
+
+    ib = _FakeIB()
+    orig_req = ib.reqMktData
+
+    def _req(contract, snapshot=False):
+        t = orig_req(contract, snapshot=snapshot)
+        return _HashableTicker(**vars(t))
+
+    ib.reqMktData = _req
+    wrapper = NS(reqId2Ticker={}, ticker2ReqId={"mktData": {}, "depth": {}}, tickers={})
+    ib.wrapper = wrapper
+    pool = TwsQuotePool(NS(_ib=ib, _require_data_connection=lambda: None), max_lines=5)
+    await pool.probe_entitlement()
+    entry = pool._ensure_entry(40, {"secType": "STK"})
+    wrapper.reqId2Ticker[7] = entry.ticker
+    wrapper.ticker2ReqId["mktData"][entry.ticker] = 7
+    wrapper.tickers[hash(entry.contract)] = entry.ticker
+    ib.cancelMktData = lambda contract: (ib.canceled.append(contract.conId), wrapper.ticker2ReqId["mktData"].pop(entry.ticker, None))
+
+    pool._drop_entry(40)
+    assert 7 not in wrapper.reqId2Ticker and hash(entry.contract) not in wrapper.tickers
+
+    entry2 = pool._ensure_entry(41, {"secType": "STK"})
+    wrapper.reqId2Ticker[8] = entry2.ticker
+    wrapper.ticker2ReqId["mktData"][entry2.ticker] = 8
+    wrapper.ticker2ReqId["depth"][entry2.ticker] = 9
+    wrapper.tickers[hash(entry2.contract)] = entry2.ticker
+    ib.cancelMktData = lambda contract: (ib.canceled.append(contract.conId), wrapper.ticker2ReqId["mktData"].pop(entry2.ticker, None))
+
+    pool._drop_entry(41)
+    assert 8 not in wrapper.reqId2Ticker and wrapper.tickers[hash(entry2.contract)] is entry2.ticker
 
 
 async def test_discovery_lease_releases_unused_lines_without_canceling_replacements_or_pins():

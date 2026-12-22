@@ -11,6 +11,7 @@ const BUCKETS: { id: DiscoveryBucket; label: string }[] = [
 ];
 
 function rowPlaybookLabel(row: DiscoveryRow): { text: string; muted: boolean } {
+  if (row.brokerFiltered) return { text: "Filtered out", muted: true };
   if (row.status === "matched" && row.primaryPlaybook) {
     return { text: playbookNames[row.primaryPlaybook], muted: false };
   }
@@ -45,7 +46,9 @@ function emptyShortlistMessage(discovery: DiscoveryShortlistProps["discovery"], 
   if (!discovery.posture) return "Awaiting market evidence.";
   if (checking) return "Checking candidate evidence…";
   if (incomplete) {
-    const summary = "Scan incomplete. " + coverage.checked + " of " + coverage.inScope + " checked.";
+    const summary = coverage.checked === coverage.inScope
+      ? `Scan incomplete. ${coverage.missing} of ${coverage.checked} checked still need data.`
+      : `Scan incomplete. ${coverage.checked} of ${coverage.inScope} checked.`;
     return filters.bucket === "all" ? summary : summary + " Open All to inspect candidates.";
   }
   if (filters.bucket === "matches") return "No verified matches in this view. Switch to Near or All to inspect candidates.";
@@ -180,7 +183,7 @@ export function DiscoveryShortlist({ discovery, headingRef }: DiscoveryShortlist
           {checking ? "Checking candidates…" : <>
             {visibleRows.length ? `${rangeStart}–${rangeEnd} of ${visibleRows.length}` : "0 results"}
             {" · "}{coverage.checked} of {coverage.inScope} checked
-            {incomplete ? " · Partial coverage" : ""}
+            {coverage.missing > 0 ? ` · ${coverage.missing} incomplete` : incomplete ? " · Partial coverage" : ""}
           </>}
         </span>
         <div className="discovery-pager">

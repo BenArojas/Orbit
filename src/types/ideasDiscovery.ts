@@ -44,6 +44,7 @@ export interface DiscoveryRow {
   evidence: Evidence | null;
   price: PriceObservation | null;
   status: EvidenceStatus;
+  brokerFiltered?: boolean;
   primaryPlaybook: PlaybookId | null;
   matchedPlaybooks: SetupEvaluation[];
   nearMiss: NearMissResult | null;
@@ -155,6 +156,7 @@ export interface DiscoveryControlsProps {
 export interface DiscoveryDemand {
   connectionId: string | null;
   enabled: boolean;
+  background: boolean;
   snapshotId: string | null;
   revision: string;
   candidates: readonly DiscoveryCandidate[];
@@ -163,6 +165,7 @@ export interface DiscoveryDemand {
 export interface EvidenceSchedule {
   paced?: boolean;
   due: number;
+  backgroundDue: number;
   attempted: number;
 }
 

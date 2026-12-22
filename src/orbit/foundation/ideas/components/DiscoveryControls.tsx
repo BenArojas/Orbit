@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { scanCoverageMessage } from "../domain/scanCoverage";
 import { Button } from "@ui-sdk/react/button";
 import { SlidersHorizontal } from "lucide-react";
 import type { DiscoveryControlsProps, DiscoverySourceFilter } from "@/types/ideasDiscovery";
@@ -190,28 +191,8 @@ export function DiscoveryControls({ discovery, variant }: DiscoveryControlsProps
         </div>
       );
     }
-    const { failed, deferred, ineligible } = discovery.coverage;
-    if (failed || deferred || ineligible) {
-      return <div className="discovery-banner" role="status">
-        <p>{[
-          deferred && `${deferred} waiting for broker request capacity`,
-          failed && `${failed} failed ${failed === 1 ? "check" : "checks"} scheduled for retry`,
-          ineligible && `${ineligible} outside the current scan universe`,
-        ].filter(Boolean).join(" · ")}</p>
-      </div>;
-    }
-    if (discovery.sectorSummary.missingNames.length > 0 || discovery.coverage.missing > 0) {
-      const missingSector = discovery.sectorSummary.missingNames[0];
-      const msg = missingSector
-        ? `${missingSector} data incomplete. Unverified rows are outside Matches.`
-        : `Incomplete evidence for ${discovery.coverage.missing} ${discovery.coverage.missing === 1 ? "candidate" : "candidates"}.`;
-      return (
-        <div className="discovery-banner" role="status">
-          <p>{msg}</p>
-        </div>
-      );
-    }
-    return null;
+    const message = scanCoverageMessage(discovery);
+    return message ? <div className="discovery-banner" role="status"><p>{message}</p></div> : null;
   }
 
   const cov = discovery.coverage;

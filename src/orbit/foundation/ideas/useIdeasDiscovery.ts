@@ -26,10 +26,13 @@ import {
   filterVisibleRows,
   mergeCandidates,
   reconcileSelection,
+  selectCandidate,
   summarizeSectors,
 } from "./domain/discoveryRows";
 
 const BACKOFF_MS = [40_000, 80_000, 120_000] as const;
+const VISIBLE_QUOTES = 5;
+const SETUP_PAGE_SIZE = VISIBLE_QUOTES - 1;
 const EMPTY_SECTORS: readonly import("@/types/sectorRotation").SectorRotationRow[] = [];
 
 export const DEFAULT_DISCOVERY_HYGIENE: ScannerHygieneFilters = {
@@ -63,11 +66,11 @@ function useDocumentVisible(): boolean {
 
 function useCompactPageSize(): number {
   const [size, setSize] = useState(() =>
-    typeof window !== "undefined" && window.innerHeight <= 760 ? 3 : 5,
+    typeof window !== "undefined" && window.innerHeight <= 760 ? 3 : SETUP_PAGE_SIZE,
   );
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const onResize = () => setSize(window.innerHeight <= 760 ? 3 : 5);
+    const onResize = () => setSize(window.innerHeight <= 760 ? 3 : SETUP_PAGE_SIZE);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
@@ -238,7 +241,7 @@ export function useIdeasDiscovery({
   }, [activeRoute, connected, paused, filters.preset, filters.hygiene, connectionId, manualTick]);
 
   const candidates = useMemo(() => mergeCandidates(pool, board), [pool, board]);
-  const demand = activeRoute && connected && !paused && !chartOpen;
+  const demand = activeRoute && connected && !paused && (!board || board.connection_id === connectionId);
   const priority = useRef<number[]>([]);
   const revision = JSON.stringify([connectionId, filters.preset, filters.hygiene, posture,
     market.assessment.data?.evidence_session, settingsQuery.data, pool?.rs.source_revision, pool?.rs.status,
@@ -249,7 +252,7 @@ export function useIdeasDiscovery({
     metadataByConid,
     checked: lastCheckedAt,
   } = useDiscoveryEvidence({
-    connectionId, snapshotId: board?.snapshot_id ?? null, enabled: demand, revision, candidates,
+    connectionId, snapshotId: board?.snapshot_id ?? null, enabled: demand, background: chartOpen, revision, candidates,
   }, priority);
   const sectors = sectorsQuery.data ?? (EMPTY_SECTORS as import("@/types/sectorRotation").SectorRotationRow[]);
   const sectorSummary = useMemo(() => summarizeSectors(sectors), [sectors]);
@@ -275,9 +278,9 @@ export function useIdeasDiscovery({
     return rows.filter(row => row.candidate.fromBroker)
       .sort((a, b) => (a.candidate.providerRank ?? 999) - (b.candidate.providerRank ?? 999));
   }, [rankedAllRows, filters.source, candidates, evidenceByConid, errorsByConid, pricesByConid, sectors, activePlaybooks]);
-  const scannerPages = Math.max(1, Math.ceil(brokerRows.length / 6));
+  const scannerPages = Math.max(1, Math.ceil(brokerRows.length / VISIBLE_QUOTES));
   const brokerPage = Math.min(scannerPage, scannerPages - 1);
-  const scannerRows = brokerRows.slice(brokerPage * 6, (brokerPage + 1) * 6);
+  const scannerRows = brokerRows.slice(brokerPage * VISIBLE_QUOTES, (brokerPage + 1) * VISIBLE_QUOTES);
 
   const rankedVisibleRows = useMemo(
     () => filterVisibleRows(rankedAllRows, filters),
@@ -320,8 +323,8 @@ export function useIdeasDiscovery({
       if (retained && retained.candidate.conid === prev.selectedConid &&
           !rankedAllRows.some(row => row.candidate.conid === prev.selectedConid)) {
         if (prev.noLongerMatches && !prev.droppedRow?.price) return prev;
-        return { ...prev, noLongerMatches: true, droppedRow: {
-          ...retained, price: null, dayChangePct: null, status: "missing", matchedPlaybooks: [],
+        return { ...prev, chosenPlaybook: null, noLongerMatches: true, droppedRow: {
+          ...retained, price: null, dayChangePct: null, status: "missing", matchedPlaybooks: [], primaryPlaybook: null, nearMiss: null,
         } };
       }
       const next = reconcileSelection(prev, visibleRows, rankedAllRows);
@@ -354,7 +357,7 @@ export function useIdeasDiscovery({
   const selectedId = selectedRow?.candidate.conid;
   if (!scannerOpen && selectedId && !selection.noLongerMatches && !targetIds.includes(selectedId)) targetIds.unshift(selectedId);
   priority.current = targetIds;
-  useDiscoveryPrices(connectionId, demand, targetIds.slice(0, 6).sort((a, b) => a - b).join(","),
+  useDiscoveryPrices(connectionId, demand && !chartOpen, targetIds.slice(0, VISIBLE_QUOTES).sort((a, b) => a - b).join(","),
     pricesByConid, setPricesByConid);
 
   const coverage = useMemo(() => computeCoverage(candidates, rankedAllRows), [candidates, rankedAllRows]);
@@ -400,16 +403,8 @@ export function useIdeasDiscovery({
   }, []);
 
   const selectConid = useCallback((conid: number) => {
-    setSelection((prev) => {
-      const target = rankedAllRows.find((r) => r.candidate.conid === conid);
-      return {
-        selectedConid: conid,
-        chosenPlaybook: target?.primaryPlaybook ?? prev.chosenPlaybook,
-        droppedRow: null,
-        noLongerMatches: false,
-      };
-    });
-  }, [rankedAllRows]);
+    setSelection((prev) => selectCandidate(prev, conid));
+  }, []);
 
   const setChosenPlaybook = useCallback((id: PlaybookId) => {
     setSelection((prev) => ({ ...prev, chosenPlaybook: id }));

@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { DiscoveryRow, DiscoveryState } from "@/types/ideasDiscovery";
 import type { Evidence, PriceObservation } from "@/types/marketScanner";
 import { Setups } from "./Setups";
+import { setupReviewSelection } from "./useSetupComparison";
 import { LiveScanner } from "./LiveScanner";
 import { DiscoveryControls } from "./components/DiscoveryControls";
 
@@ -173,6 +174,43 @@ describe("Shortlist A UI (Setups + DiscoveryControls)", () => {
     expect(screen.queryByText(/No US stocks/)).toBeNull();
     view.rerender(<LiveScanner discovery={{ ...discovery, scanner }} open={vi.fn()} />);
     expect(screen.getByText(/No US stocks/)).toBeVisible();
+  });
+
+  it("keeps the filtered preview and Agent handoff free of stale playbook claims", () => {
+    const discovery = makeDiscovery();
+    const row = discovery.selectedRow!;
+    row.brokerFiltered = true;
+    row.candidate.fromLeaders = false;
+    row.status = "no_match";
+    row.primaryPlaybook = null;
+    row.matchedPlaybooks = [];
+    row.evidence!.filter_state = "filtered";
+    row.evidence!.evidence_ref = "filtered-row";
+    const request = setupReviewSelection(discovery, row);
+    expect(request.selected_ref).toBe("filtered-row");
+    expect(request.playbook_id).toBeUndefined();
+    expect(request.peer_refs).toEqual([]);
+    render(<Setups discovery={discovery} open={vi.fn()} />);
+    const preview = screen.getByRole("article", { name: "Selected setup NVDA" });
+    expect(within(preview).getByText(/outside your scanner filters/i)).toBeVisible();
+    expect(preview.querySelector(".discovery-playbook-badge")).toBeNull();
+    expect(screen.getByText("Filtered out")).toBeVisible();
+  });
+
+  it("distinguishes missing filter inputs from optional data and broker pacing", () => {
+    const discovery = makeDiscovery();
+    const row = discovery.allRows[0];
+    row.status = "missing";
+    row.evidence!.filter_state = "missing";
+    row.evidence!.filter_reasons = ["missing_price", "missing_range_pct"];
+    row.evidence!.missing = ["quote", "sector_mapping"];
+    discovery.coverage.missing = 1;
+    discovery.coverage.deferred = 1;
+    render(<DiscoveryControls discovery={discovery} variant="banner" />);
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("1 waiting for broker request capacity");
+    expect(status).toHaveTextContent("1 needs a quote");
+    expect(status).not.toHaveTextContent(/sector_mapping|missing_price|daily range/);
   });
 
   it("keeps a quote separate from an absent playbook reference", () => {

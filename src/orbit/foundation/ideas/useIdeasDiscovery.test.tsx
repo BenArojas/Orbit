@@ -94,7 +94,7 @@ it("honors an explicit stale quote immediately even if the last observation has 
   expect(result.current.selectedRow?.price).toMatchObject({ state: "stale", last: null });
 });
 
-it("retains unexpired coverage across charts and rechecks expired evidence on return", async () => {
+it("renews evidence during long chart visits without polling visible quotes", async () => {
   vi.mocked(api.evidence).mockImplementation(async () => ({
     ...batch(1), errors: [], items: [{ conid: 1, valid_until: stamp(60_000), missing: [],
       filter_state: "verified", analysis: { playbooks: [] } } as unknown as EvidenceBatch["items"][number]],
@@ -109,12 +109,50 @@ it("retains unexpired coverage across charts and rechecks expired evidence on re
   expect(api.evidence).toHaveBeenCalledTimes(1);
   showChart(true);
   await advance(51_000);
-  expect(api.evidence).toHaveBeenCalledTimes(1);
-  showChart(false);
-  expect(result.current.coverage.checked).toBe(0);
-  await advance(0);
-  expect(result.current.coverage.checked).toBe(1);
   expect(api.evidence).toHaveBeenCalledTimes(2);
+  expect(result.current.coverage.checked).toBe(1);
+  const priceReads = vi.mocked(api.prices).mock.calls.length;
+  await advance(60_000);
+  expect(api.prices).toHaveBeenCalledTimes(priceReads);
+  expect(api.evidence).toHaveBeenCalledTimes(4);
+  showChart(false);
+  expect(result.current.coverage.checked).toBe(1);
+  expect(api.evidence).toHaveBeenCalledTimes(4);
+});
+
+it("finishes a slow read across a board rotation and uses the next snapshot on refresh", async () => {
+  vi.mocked(api.board).mockResolvedValueOnce(board(1)).mockResolvedValue({ ...board(1), snapshot_id: "second" });
+  let finish!: (value: EvidenceBatch) => void;
+  vi.mocked(api.evidence).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const { result } = mount();
+  await advance(0);
+  await advance(20_001);
+  expect(result.current.board?.snapshot_id).toBe("second");
+  expect(api.evidence).toHaveBeenCalledTimes(1);
+  finish({ ...batch(1), errors: [], items: [{ conid: 1, missing: [], valid_until: stamp(60_000),
+    filter_state: "verified", analysis: { playbooks: [] } } as unknown as EvidenceBatch["items"][number]] });
+  await advance(0);
+  expect(result.current.metadataByConid.get(1)?.snapshotId).toBe("1");
+  await advance(20_001);
+  expect(vi.mocked(api.evidence).mock.calls[1][0].snapshot_id).toBe("second");
+});
+
+it("does not publish late chart reads after pause and stops background requests while hidden", async () => {
+  let finish!: (value: EvidenceBatch) => void;
+  vi.mocked(api.evidence).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const { result, rerender } = mount();
+  await advance(0);
+  rerender({ visible: true, chartOpen: true, source: undefined });
+  act(() => result.current.setPaused(true));
+  expect(vi.mocked(api.evidence).mock.calls[0][1]?.aborted).toBe(true);
+  finish(batch(1));
+  await advance(65_000);
+  expect(result.current.coverage.deferred).toBe(0);
+  expect(api.evidence).toHaveBeenCalledTimes(1);
+  rerender({ visible: false, chartOpen: true, source: undefined });
+  act(() => result.current.setPaused(false));
+  await advance(65_000);
+  expect(api.evidence).toHaveBeenCalledTimes(1);
 });
 
 it("activates leader-only rows when the same revision becomes available", async () => {
@@ -197,7 +235,7 @@ it("evaluates replacements in same-size scans and retries paced errors only when
   expect(vi.mocked(api.evidence).mock.calls.slice(-1)[0]?.[0].conids).toEqual([2]);
 });
 
-it("doesn't overlap slow price reads, and suspends enrichment while keeping chart scans",async()=>{
+it("doesn't overlap slow price reads and suspends visible quotes while keeping chart scans",async()=>{
   const {rerender}=mount();
   await advance(0);
   await advance(7000);
@@ -218,10 +256,10 @@ it("uses visible broker rows for prices even with a leaders-only shortlist", asy
   await advance(1);
   act(() => result.current.applyFilters({source: "leaders"}));
   expect(result.current.visibleRows).toHaveLength(0);
-  expect(result.current.scanner.rows).toHaveLength(6);
-  expect(vi.mocked(api.prices).mock.calls[0][0]).toEqual([1, 2, 3, 4, 5, 6]);
+  expect(result.current.scanner.rows).toHaveLength(5);
+  expect(vi.mocked(api.prices).mock.calls[0][0]).toEqual([1, 2, 3, 4, 5]);
   act(() => result.current.scanner.setPage(1));
-  expect(vi.mocked(api.prices).mock.calls.slice(-1)[0][0]).toEqual([7]);
+  expect(vi.mocked(api.prices).mock.calls.slice(-1)[0][0]).toEqual([6, 7]);
 });
 
 it("flags aged membership even if the next board request is still in flight", async () => {

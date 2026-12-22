@@ -10,6 +10,8 @@ import {
   mergeCandidates,
   reconcileSelection,
   referenceLevelInfo,
+  selectCandidate,
+  setupPlaybook,
   summarizeSectors,
 } from "./discoveryRows";
 
@@ -151,6 +153,28 @@ describe("discoveryRows pure domain logic", () => {
     expect(secSum.ahead).toBe(2);
     expect(secSum.available).toBe(2);
     expect(secSum.missingNames).toEqual(["Utilities"]);
+  });
+
+  it("scopes explicit playbooks to a contract and derives defaults anew as rows change", () => {
+    const previous = { selectedConid: 1, chosenPlaybook: "orb" as const, droppedRow: null, noLongerMatches: false };
+    const selected = selectCandidate(previous, 2);
+    expect(selected.chosenPlaybook).toBeNull();
+    expect(selectCandidate(previous, 1).chosenPlaybook).toBe("orb");
+    const cand = { conid: 2, symbol: "DFSC", name: null, fromBroker: true, fromLeaders: false,
+      fromWatchlists: false, lists: [], providerRank: 2, scanValue: null, rsPercentile: null };
+    const rows = (ev: Evidence) => buildDiscoveryRows({
+      candidates: [cand], evidenceByConid: new Map([[2, ev]]), errorsByConid: new Map(),
+      pricesByConid: new Map(), sectors, activePlaybooks: ["bo"], sourceFilter: "all",
+    });
+    const matched = rows(makeEvidence(2, "DFSC", "XLI", true));
+    const automatic = reconcileSelection(selected, matched, matched);
+    expect(setupPlaybook(matched[0], automatic)).toBe("bo");
+    const filtered = rows(makeEvidence(2, "DFSC", "XLI", null, { filterState: "filtered" }));
+    expect(filtered[0]).toMatchObject({ brokerFiltered: true, status: "no_match", primaryPlaybook: null });
+    expect(setupPlaybook(filtered[0], { ...automatic, chosenPlaybook: "bo" })).toBeNull();
+    const noMatch = rows(makeEvidence(2, "DFSC", "XLI", false));
+    expect(setupPlaybook(noMatch[0], reconcileSelection(automatic, noMatch, noMatch))).toBeNull();
+    expect(setupPlaybook(noMatch[0], { ...previous, chosenPlaybook: "bo" })).toBeNull();
   });
 
   it("preserves read-only dropped inspector when selected stock no longer matches", () => {

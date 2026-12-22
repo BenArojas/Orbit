@@ -8,6 +8,7 @@ import json
 import time
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
@@ -46,6 +47,7 @@ _EVIDENCE_REFRESH_MARGIN = timedelta(seconds=25)
 _QUOTE_FRESH_SEC = 5.0
 _CHART_BAR_LIMIT = 40
 _DISCOVERY_QUOTE_OWNER = "discovery:evidence"
+_VISIBLE_QUOTE_LIMIT = 5
 
 
 def _rules_revision(settings: PlaybookSettings) -> str:
@@ -59,6 +61,17 @@ def _history_period(now: datetime) -> tuple[str, int | None]:
     phase = "closed" if bounds and now >= bounds[1] else "prior"
     slot = int(now.timestamp() // 300) if bounds and bounds[0] <= now < bounds[1] else None
     return f"{local.date()}:{phase}", slot
+
+
+def _completed_dollar_volume(daily, now: datetime) -> Decimal | None:
+    if [bar["date"] for bar in daily[-20:]] != recent_completed_sessions(now, 20):
+        return None
+    return average_dollar_volume(daily, window=20)
+
+
+def _below_broker_floor(sources: SourceMembership, filters: ScannerHygieneFilters, volume: Decimal | None) -> bool:
+    return (sources.broker and not sources.watchlists and not sources.leaders
+            and volume is not None and float(volume) < filters.min_avg_dollar_volume)
 
 
 def _displayable(snap, stamp, now):
@@ -92,7 +105,8 @@ def _price_obs_from_pool(
 ) -> PriceObservation:
     if pool is None or not hasattr(pool, "get_warm_with_meta"):
         return PriceObservation(conid=conid, state="missing")
-    snap, observed_utc, is_stale = pool.get_warm_with_meta(conid, max_age_sec=_QUOTE_FRESH_SEC)
+    read = getattr(pool, "get_discovery_trade", pool.get_warm_with_meta)
+    snap, observed_utc, is_stale = read(conid, max_age_sec=_QUOTE_FRESH_SEC)
     if snap is None:
         return PriceObservation(conid=conid, state="missing")
     mdt = str(getattr(snap, "market_data_type", "unknown") or "unknown")
@@ -138,6 +152,7 @@ class DiscoveryEvidenceService:
         self._cache: OrderedDict[tuple[Any, ...], Evidence] = OrderedDict()
         self._histories: OrderedDict[tuple, tuple] = OrderedDict()
         self._verified_stocks: OrderedDict[tuple[str, int], tuple[float, dict]] = OrderedDict()
+        self._quote_turn = asyncio.Lock()
         self.comparisons = ComparisonRegistry(now_utc=self._now_utc, mono=self._mono)
 
     def reset(self) -> None:
@@ -268,22 +283,25 @@ class DiscoveryEvidenceService:
             self._histories.popitem(last=False)
         return bars, coverage, weekly
 
-    async def _quote_with_observed(self, conid, meta, connection_id, *, wait=True) -> tuple[Any | None, datetime | None]:
+    async def _quote_with_observed(
+        self, conid, meta, connection_id, *, sample: bool = True,
+    ) -> tuple[Any | None, datetime | None]:
         pool = getattr(self._a, "_quote_pool", None)
         if not pool:
             return None, None
-        quote = pool.get_warm(conid, max_age_sec=_QUOTE_FRESH_SEC)
-        if not quote and hasattr(pool, "try_discovery_quote"):
-            quote = pool.try_discovery_quote(conid, meta, _DISCOVERY_QUOTE_OWNER)
-            if wait and not quote and hasattr(pool, "await_discovery_tick"):
-                quote = await pool.await_discovery_tick(conid)
-        self._check_connection(connection_id)
-        now = self._now_utc()
-        if hasattr(pool, "get_warm_with_meta"):
+        if sample and hasattr(pool, "sample_discovery_trade"):
+            async with self._quote_turn:
+                self._check_connection(connection_id)
+                quote, observed, stale = await pool.sample_discovery_trade(conid, meta, max_age_sec=_QUOTE_FRESH_SEC)
+        elif hasattr(pool, "get_discovery_trade"):
+            quote, observed, stale = pool.get_discovery_trade(conid, max_age_sec=_QUOTE_FRESH_SEC)
+        elif hasattr(pool, "get_warm_with_meta"):
             quote, observed, stale = pool.get_warm_with_meta(conid, max_age_sec=_QUOTE_FRESH_SEC)
-            return (quote, observed) if not stale and _displayable(quote, observed, now) else (None, None)
-        observed = getattr(quote, "received_at", None)
-        return (quote, observed) if _displayable(quote, observed, now) else (None, None)
+        else:
+            quote = pool.get_warm(conid, max_age_sec=_QUOTE_FRESH_SEC)
+            observed, stale = getattr(quote, "received_at", None), False
+        self._check_connection(connection_id)
+        return (quote, observed) if not stale and _displayable(quote, observed, self._now_utc()) else (None, None)
 
     def _orb_spread_deadlines(
         self, quote: Any | None, observed: datetime | None, now: datetime
@@ -325,35 +343,34 @@ class DiscoveryEvidenceService:
 
     async def _evaluate_one(
         self, conid, fallback_symbol, *, connection_id, filters, settings, rules_rev,
-        leader_rev, rating, posture_val, data, now, session_date,
+        leader_rev, rating, posture_val, data, now, sources,
     ) -> tuple[Evidence, datetime | None, float | None]:
         self._check_connection(connection_id)
         period, slot = _history_period(now)
         symbol, meta = await self._verified_contract(data, conid, fallback_symbol, connection_id)
-        quote, observed = await self._quote_with_observed(conid, meta, connection_id)
+        daily, ath, weekly = await self._bars(data, conid, "1d", now, connection_id, period)
+        adv = _completed_dollar_volume(daily, now)
+        excluded = _below_broker_floor(sources, filters, adv)
+        intraday = []
+        if not excluded and slot is not None and posture_val in settings.model_dump()["orb"]["postures"]:
+            intraday, _, _ = await self._bars(data, conid, "5min", now, connection_id, (period, slot))
+        quote, observed = await self._quote_with_observed(conid, meta, connection_id, sample=not excluded)
         spread = (quote.ask - quote.bid if quote and quote.entry_data_eligible
                   and quote.ask is not None and quote.bid is not None else None)
         key = (connection_id, conid, period, slot, rules_rev, posture_val, leader_rev, rating,
-               meta.get("sector_etf"), symbol, spread)
+               meta.get("sector_etf"), symbol, excluded, spread)
         cached = self._cache.get(key)
         refresh_after = self._now_utc() + _EVIDENCE_REFRESH_MARGIN
         if cached and cached.valid_until and datetime.fromisoformat(cached.valid_until) > refresh_after:
             self._cache.move_to_end(key)
             orb_utc, orb_mono = self._orb_spread_deadlines(quote, observed, self._now_utc())
             return self._refresh_quote_overlay(cached, filters, quote), orb_utc, orb_mono
-        daily, ath, weekly = await self._bars(data, conid, "1d", now, connection_id, period)
-        intraday = []
-        if slot is not None and posture_val in settings.model_dump()["orb"]["postures"]:
-            intraday, _, _ = await self._bars(data, conid, "5min", now, connection_id, (period, slot))
-        quote, observed = await self._quote_with_observed(conid, meta, connection_id, wait=False)
-        spread = (quote.ask - quote.bid if quote and quote.entry_data_eligible
-                  and quote.ask is not None and quote.bid is not None else None)
         analysis = assemble_analysis(conid, daily, weekly, intraday, ath_status=ath, posture=posture_val,
                                      rating=rating, params=settings.model_dump(), spread=spread, catalyst=None)
         ev_now = self._now_utc()
         ev = self._build_evidence(conid=conid, symbol=symbol, meta=meta, rating=rating, analysis=analysis,
-                                 daily=daily, intraday=intraday, quote=quote, filters=filters, now=ev_now)
-        self._put_cache((*key[:-1], spread), ev)
+                                 daily=daily, intraday=intraday, adv_20d=adv, quote=quote, filters=filters, now=ev_now)
+        self._put_cache(key, ev)
         orb_utc, orb_mono = self._orb_spread_deadlines(quote, observed, ev_now)
         return ev, orb_utc, orb_mono
 
@@ -367,12 +384,11 @@ class DiscoveryEvidenceService:
         analysis: dict[str, Any],
         daily: list[dict[str, Any]],
         intraday: list[dict[str, Any]],
+        adv_20d: Decimal | None,
         quote: Any | None,
         filters: ScannerHygieneFilters,
         now: datetime,
     ) -> Evidence:
-        dates = [bar["date"] for bar in daily[-20:]]
-        adv_20d = average_dollar_volume(daily, window=20) if dates == recent_completed_sessions(now, 20) else None
         last_px = getattr(quote, "last", None) if quote is not None else None
         high_px = getattr(quote, "high", None) if quote is not None else None
         low_px = getattr(quote, "low", None) if quote is not None else None
@@ -426,7 +442,6 @@ class DiscoveryEvidenceService:
         rng_pct = session_range_pct(getattr(quote, "high", None), getattr(quote, "low", None), last_px)
         vol = getattr(quote, "volume", None)
         sess_dv = round(float(last_px) * float(vol), 2) if last_px and vol is not None else None
-        from decimal import Decimal
         adv_dec = Decimal(str(ev.avg_dollar_volume_20d)) if ev.avg_dollar_volume_20d is not None else None
         decision = filter_eligibility(
             FilterMetrics(last_price=last_px, avg_dollar_volume_20d=adv_dec, range_pct=rng_pct),
@@ -475,7 +490,7 @@ class DiscoveryEvidenceService:
 
         items, errors, row_provenance = await self._evaluate_rows(
             request, allowed, ratings, memberships, filter_scope, filters=filters, settings=settings,
-            rules_rev=rules_rev, leader_rev=leader_rev, posture_val=posture_val, data=data, now=now, session_date=session_date,
+            rules_rev=rules_rev, leader_rev=leader_rev, posture_val=posture_val, data=data, now=now,
         )
         if self._active_connection_id() != request.connection_id:
             raise HTTPException(status_code=409, detail={"code": "connection_changed"})
@@ -496,7 +511,8 @@ class DiscoveryEvidenceService:
                 continue
             try:
                 ev, orb_utc, orb_mono = await self._evaluate_one(
-                    conid, allowed[conid], connection_id=request.connection_id, rating=ratings.get(conid), **inputs,
+                    conid, allowed[conid], connection_id=request.connection_id, rating=ratings.get(conid),
+                    sources=memberships[conid], **inputs,
                 )
                 items.append(ev)
                 row_provenance[conid] = RowProvenance(
@@ -533,7 +549,7 @@ class DiscoveryEvidenceService:
         if connection_id == self._active_connection_id() and pool is not None:
             now = self._mono()
             visible = {}
-            for cid in conids[:6]:
+            for cid in conids[:_VISIBLE_QUOTE_LIMIT]:
                 record = self._verified_stocks.get((connection_id, cid))
                 if record and record[0] > now:
                     visible[cid] = record[1]

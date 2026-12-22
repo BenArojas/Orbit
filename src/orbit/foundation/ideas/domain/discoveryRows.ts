@@ -16,6 +16,7 @@ import type {
 import type { ComparisonReason } from "@/types/setupComparison";
 import type { CandidatePool, PlaybookId } from "../api";
 import { nearMissResults, setupPlaybookOrder } from "../setupResults";
+import { missingEvidenceMessage, scannerFilterLabel } from "./scanCoverage";
 
 export const BOARD_INTERVAL_MS = 20_000;
 
@@ -155,6 +156,7 @@ export function buildDiscoveryRows(input: {
     const brokerOnly = cand.fromBroker && !cand.fromLeaders && !cand.fromWatchlists;
     const requireBrokerVerified = brokerOnly || input.sourceFilter === "broker";
     const brokerFilterOk = !requireBrokerVerified || ev?.filter_state === "verified";
+    const brokerFiltered = !brokerFilterOk && ev?.filter_state === "filtered";
 
     let matchedPlaybooks: DiscoveryRow["matchedPlaybooks"] = [];
     let nearMiss: DiscoveryRow["nearMiss"] = null;
@@ -165,7 +167,9 @@ export function buildDiscoveryRows(input: {
       const rawMatches = input.activePlaybooks.flatMap((id) =>
         evals.filter((e) => e.id === id && e.match === true),
       );
-      if (rawMatches.length > 0 && brokerFilterOk) {
+      if (brokerFiltered) {
+        status = "no_match";
+      } else if (rawMatches.length > 0 && brokerFilterOk) {
         matchedPlaybooks = rawMatches;
         status = "matched";
       } else if (!brokerFilterOk && ev.filter_state === "missing") {
@@ -197,6 +201,7 @@ export function buildDiscoveryRows(input: {
       evidence: ev,
       price,
       status,
+      brokerFiltered,
       primaryPlaybook,
       matchedPlaybooks,
       nearMiss,
@@ -289,12 +294,12 @@ export function computeCoverage(
       else failed += 1;
       continue;
     }
-    if (row.status === "matched") matched += 1;
+    if (row.brokerFiltered) filtered += 1;
+    else if (row.status === "matched") matched += 1;
     else if (row.status === "near") near += 1;
     else if (row.status === "no_match") noMatch += 1;
     else if (row.status === "missing") missing += 1;
     else pending += 1;
-    if (row.evidence?.filter_state === "filtered") filtered += 1;
   }
   const brokerCount = candidates.filter((c) => c.fromBroker).length;
   const leaderCount = candidates.filter((c) => c.fromLeaders).length;
@@ -320,6 +325,22 @@ export function computeCoverage(
   };
 }
 
+export function selectCandidate(previous: SelectionState, conid: number): SelectionState {
+  return {
+    selectedConid: conid,
+    chosenPlaybook: previous.selectedConid === conid ? previous.chosenPlaybook : null,
+    droppedRow: null,
+    noLongerMatches: false,
+  };
+}
+
+export function setupPlaybook(row: DiscoveryRow, selection: SelectionState): PlaybookId | null {
+  if (!row.evidence || row.brokerFiltered || row.status === "missing" || row.status === "pending") return null;
+  const choice = selection.selectedConid === row.candidate.conid ? selection.chosenPlaybook : null;
+  if (choice && row.evidence.analysis.playbooks.some((playbook) => playbook.id === choice)) return choice;
+  return row.primaryPlaybook;
+}
+
 export function reconcileSelection(
   previous: SelectionState,
   visibleRows: readonly DiscoveryRow[],
@@ -330,7 +351,7 @@ export function reconcileSelection(
     if (stillVisible) {
       return {
         selectedConid: stillVisible.candidate.conid,
-        chosenPlaybook: previous.chosenPlaybook ?? stillVisible.primaryPlaybook,
+        chosenPlaybook: previous.chosenPlaybook,
         droppedRow: null,
         noLongerMatches: false,
       };
@@ -339,7 +360,7 @@ export function reconcileSelection(
     if (inAll) {
       return {
         selectedConid: inAll.candidate.conid,
-        chosenPlaybook: previous.chosenPlaybook ?? inAll.primaryPlaybook,
+        chosenPlaybook: previous.chosenPlaybook,
         droppedRow: inAll,
         noLongerMatches: true,
       };
@@ -351,7 +372,7 @@ export function reconcileSelection(
   const first = visibleRows[0] ?? null;
   return {
     selectedConid: first?.candidate.conid ?? null,
-    chosenPlaybook: first?.primaryPlaybook ?? null,
+    chosenPlaybook: null,
     droppedRow: null,
     noLongerMatches: false,
   };
@@ -399,6 +420,7 @@ export function evidenceSentence(row: DiscoveryRow, playbookId: PlaybookId | nul
   if (!row.evidence) {
     return row.errorCode ? evidenceIssue(row.errorCode) : "Waiting for completed-bar evidence.";
   }
+  if (row.brokerFiltered) return scannerFilterLabel(row.evidence) + ".";
   const ref = referenceLevelInfo(row, pid);
   if (row.status === "matched" && pid && ref && ref.close !== null) {
     const evaluation = row.evidence.analysis.playbooks.find((p) => p.id === pid);
@@ -412,11 +434,6 @@ export function evidenceSentence(row: DiscoveryRow, playbookId: PlaybookId | nul
   if (row.status === "near" && row.nearMiss) {
     return row.nearMiss.missingSummary;
   }
-  if (row.status === "missing") {
-    const reasons = [...row.evidence.missing, ...row.evidence.filter_reasons];
-    return reasons.length
-      ? `Incomplete evidence: ${reasons.slice(0, 3).join(", ")}.`
-      : "Incomplete completed-bar or filter evidence.";
-  }
+  if (row.status === "missing") return missingEvidenceMessage(row);
   return "Evaluated on completed bars; no active playbook matched.";
 }

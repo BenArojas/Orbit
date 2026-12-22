@@ -5,6 +5,7 @@ import type { ScannerHygieneFilters, ScannerPresetId } from "@/types/marketScann
 import { Picker } from "../components/Picker";
 import type { Candidate } from "./api";
 import { quoteDisplay } from "./domain/quoteDisplay";
+import { scannerFilterLabel } from "./domain/scanCoverage";
 
 const PRESET_LIST: { id: ScannerPresetId; label: string }[] = [
   { id: "top_gainers", label: "Top Gainers" },
@@ -51,7 +52,7 @@ function ScannerRowItem({
   const adv20 = row.evidence?.avg_dollar_volume_20d ?? null;
   const sessDv = row.evidence?.session_dollar_volume ?? null;
   const rangePct = row.evidence?.range_pct ?? null;
-  const filterTag = row.evidence?.filter_state ?? "pending";
+  const filterTag = scannerFilterLabel(row.evidence);
 
   return (
     <article className="setup-row" aria-label={row.candidate.symbol}>

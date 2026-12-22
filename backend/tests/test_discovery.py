@@ -210,6 +210,13 @@ async def test_evidence_verifies_connection_snapshot_membership_and_warm_prices(
     svc.visible_prices([101, 999], "conn-live")
     assert requests == [[101]]
 
+    # Visible quote priority is capped at 5 rows so slot 6 stays free for offscreen sampling
+    for cid in range(102, 108):
+        svc._verified_stocks[("conn-live", cid)] = (svc._mono() + 120, {"conid": cid, "secType": "STK"})
+    requests.clear()
+    svc.visible_prices([101, 102, 103, 104, 105, 106, 107], "conn-live")
+    assert requests == [[101, 102, 103, 104, 105]]
+
     warm_snap.market_data_type = "frozen"
     expired = await svc.evaluate(
         EvidenceRequest(connection_id="conn-live", snapshot_id=board.snapshot_id, conids=[101]),
@@ -218,6 +225,73 @@ async def test_evidence_verifies_connection_snapshot_membership_and_warm_prices(
     assert expired.items[0].filter_state == "missing"
     observation = svc.prices([101], "conn-live").items[0]
     assert observation.state == "stale" and observation.last is None
+
+
+@pytest.mark.asyncio
+async def test_below_broker_floor_skips_intraday_history_and_offscreen_quote_sampling():
+    now = datetime(2026, 12, 14, 15, 0, tzinfo=timezone.utc)  # 10:00 ET during ORB window
+    items = [_make_item(0, 101, "THIN", "Thin Co"), _make_item(1, 102, "LIQ", "Liquid Co")]
+    adapter, _ = _make_adapter(items, connection_id="conn-live")
+    adapter._market_scanner = TwsMarketScanner(adapter)
+    adapter._discovery_budget = DiscoveryBudget()
+
+    warm_snap = SimpleNamespace(
+        last=50.0, close=49.0, high=51.0, low=48.5, volume=500_000.0,
+        ask=50.05, bid=49.95, entry_data_eligible=True, market_data_type="live",
+    )
+    sampled: list[int] = []
+
+    async def _sample(cid, meta, max_age_sec=5.0):
+        sampled.append(cid)
+        return (warm_snap, now, False)
+
+    adapter._quote_pool = SimpleNamespace(
+        get_warm=lambda cid, max_age_sec=5.0: None,
+        get_warm_with_meta=lambda cid, max_age_sec=5.0: (None, None, False),
+        get_discovery_trade=lambda cid, max_age_sec=5.0: (None, None, False),
+        sample_discovery_trade=_sample,
+        release_discovery=lambda owner: None,
+    )
+    board = await adapter._market_scanner.board(BoardRequest(preset_id="top_gainers"))
+
+    def _bars(vol: float):
+        bars = _make_daily_bars(60, base_close=10.0, volume=vol)
+        for bar, date in zip(bars, recent_completed_sessions(now, 60)):
+            bar["t"] = int(datetime.fromisoformat(date).replace(tzinfo=timezone.utc).timestamp() * 1000)
+        return bars
+
+    history_calls: list[tuple[int, str]] = []
+
+    async def _history(conid, period, bar, **_kw):
+        history_calls.append((conid, bar))
+        if bar == "5min":
+            return {"data": [{"t": int(now.timestamp() * 1000) - 300_000, "o": 50.0, "h": 51.0, "l": 49.0, "c": 50.5, "v": 100_000}]}
+        return {"data": _bars(10_000.0 if conid == 101 else 5_000_000.0), "coverage": {"ath_status": "unknown"}}
+
+    data = SimpleNamespace(
+        history=_history,
+        contract_info=AsyncMock(side_effect=lambda cid: {
+            "conid": cid, "symbol": "THIN" if cid == 101 else "LIQ", "secType": "STK", "sector_etf": "XLK", "sector_etf_source": "ibkr",
+        }),
+    )
+    rs = SimpleNamespace(get_snapshot=lambda: SimpleNamespace(status="available", as_of="2026-12-12", items=[]))
+    assessment = SimpleNamespace(get_assessment=AsyncMock(return_value=SimpleNamespace(posture="healthy")))
+    db = SimpleNamespace(
+        get_setting=AsyncMock(return_value=PlaybookSettings().model_dump_json()),
+        local_watchlists=AsyncMock(return_value=[]),
+        local_watchlist_rows=AsyncMock(return_value=[]),
+    )
+
+    svc = DiscoveryEvidenceService(adapter, now_utc=lambda: now)
+    batch = await svc.evaluate(
+        EvidenceRequest(connection_id="conn-live", snapshot_id=board.snapshot_id, conids=[101, 102]),
+        data=data, rs=rs, assessment=assessment, db=db,
+    )
+    by_id = {item.conid: item for item in batch.items}
+    assert by_id[101].filter_state == "filtered" and "adv_below_min" in by_id[101].filter_reasons
+    assert by_id[102].filter_state == "verified"
+    assert (101, "5min") not in history_calls and (102, "5min") in history_calls
+    assert sampled == [102]
 
 
 @pytest.mark.asyncio

@@ -7,7 +7,7 @@ import type { WorkspaceReview } from "@/types/agentReview";
 import { useWorkspaceReview } from "../../agent/useAgentReviewWorkspace";
 import type { SetupScanRow } from "@/types/ideaSetup";
 import { playbookNames, type Candidate } from "../api";
-import { liveQuoteExpiry, evidenceIssue, evidenceSentence, referenceLevelInfo } from "../domain/discoveryRows";
+import { liveQuoteExpiry, evidenceIssue, evidenceSentence, referenceLevelInfo, setupPlaybook } from "../domain/discoveryRows";
 import { SetupDetailsPane } from "../SetupDetailsPane";
 import { quoteDisplay } from "../domain/quoteDisplay";
 
@@ -210,7 +210,8 @@ export function SetupPreview({ discovery, open, onAskAboutSetup, comparison, rev
     );
   }
 
-  const activePb = selection.chosenPlaybook ?? selectedRow.primaryPlaybook;
+  const activePb = setupPlaybook(selectedRow, selection);
+  const inspected = selection.selectedConid === selectedRow.candidate.conid ? selection.chosenPlaybook : null;
   const ref = referenceLevelInfo(selectedRow, activePb);
   const { last: livePrice, label } = quoteDisplay(selectedRow.price, connected);
   const sentence = evidenceSentence(selectedRow, activePb);
@@ -285,12 +286,13 @@ export function SetupPreview({ discovery, open, onAskAboutSetup, comparison, rev
       {whyOpen && (
         <div className="discovery-why-panel" tabIndex={-1} data-review-field="rules">
           <SetupDetailsPane
+            key={selectedRow.candidate.conid}
             row={toSetupScanRow(selectedRow)}
             active={activePlaybooks}
             posture={posture}
             open={open}
             onAskAboutSetup={onAskAboutSetup}
-            selectedPlaybook={activePb}
+            selectedPlaybook={inspected ?? activePb}
             onPlaybookChange={discovery.setChosenPlaybook}
             onReview={agentReview.open}
           />
