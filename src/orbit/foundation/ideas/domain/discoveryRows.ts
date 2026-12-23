@@ -193,6 +193,7 @@ export function buildDiscoveryRows(input: {
     }
 
     const sectorEtf = ev?.sector_etf ?? null;
+    const isEtf = ev?.sector_mapping_status === "etf" || ev?.sector_source === "etf";
     const strength = sectorEtf ? (sectorStrength.get(sectorEtf) ?? null) : null;
     const primaryPlaybook = matchedPlaybooks[0]?.id ?? nearMiss?.evaluation.id ?? null;
 
@@ -207,6 +208,7 @@ export function buildDiscoveryRows(input: {
       matchedPlaybooks,
       nearMiss,
       sectorEtf,
+      isEtf,
       sectorStrength5d: strength,
       dayChangePct: computeDayChange(price),
       errorCode: err,
@@ -264,7 +266,9 @@ export function filterVisibleRows(
     if (filters.bucket === "near" && row.status !== "near") return false;
     if (filters.sector) {
       if (filters.sector === "UNCLASSIFIED") {
-        if (row.sectorEtf !== null) return false;
+        if (row.sectorEtf !== null || row.isEtf) return false;
+      } else if (filters.sector === "ETF") {
+        if (!row.isEtf) return false;
       } else if (row.sectorEtf !== filters.sector) {
         return false;
       }

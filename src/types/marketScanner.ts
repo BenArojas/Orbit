@@ -108,6 +108,7 @@ export interface Evidence {
   symbol: string;
   sector_etf: string | null;
   sector_source: string | null;
+  sector_mapping_status?: "mapped" | "override" | "etf" | "unknown" | null;
   rs_percentile: number | null;
   analysis: import("@/orbit/foundation/ideas/api").Analysis;
   daily_as_of: string | null;

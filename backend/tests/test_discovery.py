@@ -324,6 +324,61 @@ async def test_discovery_trade_accepts_45s_active_print_while_orb_spread_keeps_5
 
 
 @pytest.mark.asyncio
+async def test_evidence_classifies_etfs_without_missing_sector_and_uses_rs_catalog_fallback():
+    now = datetime(2026, 12, 14, 15, 0, tzinfo=timezone.utc)
+    days = recent_completed_sessions(now, 25)
+    daily = [
+        {"t": int(datetime.fromisoformat(d).replace(tzinfo=timezone.utc).timestamp() * 1000),
+         "o": 49.0, "h": 51.0, "l": 48.0, "c": 50.0, "v": 2_000_000.0}
+        for d in days
+    ]
+    snap = SimpleNamespace(
+        last=50.5, close=50.0, high=51.0, low=49.0, volume=500_000.0,
+        ask=50.55, bid=50.45, entry_data_eligible=True, market_data_type="live",
+    )
+    pool = SimpleNamespace(
+        sample_discovery_trade=AsyncMock(return_value=(snap, now - timedelta(seconds=2), False)),
+    )
+    adapter = SimpleNamespace(
+        _connection_id="conn-meta",
+        is_connected=lambda: True,
+        _quote_pool=pool,
+        _market_scanner=SimpleNamespace(get_snapshot=lambda cid, sid: None),
+    )
+    meta_by_conid = {
+        301: {"conid": 301, "symbol": "SOXS", "secType": "STK", "sector_etf": None, "sector_etf_source": "etf", "sector_mapping_status": "etf"},
+        302: {"conid": 302, "symbol": "ACME", "secType": "STK", "sector_etf": None, "sector_etf_source": None, "sector_mapping_status": "unknown"},
+    }
+    data = SimpleNamespace(
+        history=AsyncMock(return_value={"data": daily, "coverage": {"ath_status": "unknown"}}),
+        contract_info=AsyncMock(side_effect=lambda cid: meta_by_conid[cid]),
+    )
+    rs = SimpleNamespace(
+        get_snapshot=lambda: SimpleNamespace(status="stale", items=[]),
+        sector_for_symbol=lambda sym: "Healthcare" if sym == "ACME" else None,
+    )
+    db = SimpleNamespace(
+        get_setting=AsyncMock(return_value=PlaybookSettings().model_dump_json()),
+        local_watchlists=AsyncMock(return_value=[{"id": "wl-1"}]),
+        local_watchlist_rows=AsyncMock(return_value=[{"conid": 301, "symbol": "SOXS"}, {"conid": 302, "symbol": "ACME"}]),
+    )
+    assessment = SimpleNamespace(get_assessment=AsyncMock(return_value=SimpleNamespace(posture="healthy")))
+    svc = DiscoveryEvidenceService(adapter, now_utc=lambda: now)
+    batch = await svc.evaluate(
+        EvidenceRequest(connection_id="conn-meta", snapshot_id=None, conids=[301, 302]),
+        data=data, rs=rs, assessment=assessment, db=db,
+    )
+    by_sym = {item.symbol: item for item in batch.items}
+    assert by_sym["SOXS"].sector_etf is None
+    assert by_sym["SOXS"].sector_mapping_status == "etf"
+    assert "sector_mapping" not in by_sym["SOXS"].missing
+    assert by_sym["ACME"].sector_etf == "XLV"
+    assert by_sym["ACME"].sector_source == "rs_catalog"
+    assert by_sym["ACME"].sector_mapping_status == "mapped"
+    assert "sector_mapping" not in by_sym["ACME"].missing
+
+
+@pytest.mark.asyncio
 async def test_strip_reuses_completed_sessions_and_never_substitutes_yesterday_for_live_prices(monkeypatch):
     from constants import SECTOR_BENCHMARK, SECTOR_ETFS
     from services import sectors

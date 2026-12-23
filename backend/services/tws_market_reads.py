@@ -8,6 +8,11 @@ import re
 from datetime import date as date_, datetime, timezone
 
 from ib_async import BarDataList, Contract, Stock
+from domain.sector_mapping import (
+    SECTOR_MAPPING_VERSION,
+    classify_contract_sector,
+    refresh_cached_sector_fields,
+)
 from exceptions import IBKRConnectionError, IBKRRequestError
 from models.tws_execution_assistant import OrderSnapshot, PositionSnapshot, QuoteSnapshot, ReconciliationSnapshot
 from services.market_data_quality import quote_quality
@@ -197,26 +202,7 @@ class TwsMarketReads:
 
     @staticmethod
     def _metadata_sector(industry, category, subcategory):
-        sector_text = f"{industry} {category} {subcategory}".lower()
-        sector_etf = None
-        for words, etf in (
-            (("semiconductor",), "SMH"),
-            (("technology", "software", "computer"), "XLK"),
-            (("financial", "bank", "insurance"), "XLF"),
-            (("health", "pharma", "biotech"), "XLV"),
-            (("energy", "oil", "gas"), "XLE"),
-            (("utilities",), "XLU"),
-            (("real estate", "reit"), "XLRE"),
-            (("communication", "telecom"), "XLC"),
-            (("consumer cyclical", "consumer discretionary"), "XLY"),
-            (("consumer defensive", "consumer staples"), "XLP"),
-            (("industrial",), "XLI"),
-            (("basic material", "materials"), "XLB"),
-        ):
-            if any(re.search(r"\b" + re.escape(word), sector_text) for word in words):
-                sector_etf = etf
-                break
-        return sector_etf
+        return classify_contract_sector(industry, category, subcategory).sector_etf
 
     async def _history_request(self, contract, duration, bar_size, *, use_rth: bool = True):
         async def _call():
@@ -481,19 +467,25 @@ class TwsMarketReads:
         industry = getattr(detail, "industry", "") or ""
         category = getattr(detail, "category", "") or ""
         subcategory = getattr(detail, "subcategory", "") or ""
-        sector_etf = TwsMarketReads._metadata_sector(industry, category, subcategory)
+        stock_type = getattr(detail, "stockType", "") or ""
+        long_name = getattr(detail, "longName", "") or ""
+        sector = classify_contract_sector(
+            industry, category, subcategory, stock_type=stock_type, long_name=long_name,
+        )
         return {
             "source": "tws", "conid": contract.conId,
             "symbol": contract.symbol, "ticker": contract.symbol,
-            "companyHeader": getattr(detail, "longName", "") or contract.symbol,
+            "companyHeader": long_name or contract.symbol,
             "secType": contract.secType, "assetClass": contract.secType,
+            "stock_type": stock_type or None,
             "currency": contract.currency,
             "listingExchange": contract.primaryExchange or contract.exchange,
             "exchange": contract.exchange,
             "industry": industry or None, "category": category or None,
-            "subcategory": subcategory or None, "sector_etf": sector_etf,
-            "sector_etf_source": "ibkr" if sector_etf else None,
-            "sector_mapping_status": "mapped" if sector_etf else "unknown",
+            "subcategory": subcategory or None, "sector_etf": sector.sector_etf,
+            "sector_etf_source": sector.source,
+            "sector_mapping_status": sector.status,
+            "sector_mapping_version": SECTOR_MAPPING_VERSION,
             "multiplier": contract.multiplier or None,
             "trading_class": getattr(contract, "tradingClass", None) or None,
             "strike": contract.strike if contract.secType in ("OPT", "FOP") else None,
@@ -511,6 +503,9 @@ class TwsMarketReads:
                     self._a._history_cache.set_earliest(
                         conid, datetime.fromtimestamp(earliest_ms / 1000, tz=timezone.utc)
                     )
+                stored, upgraded = refresh_cached_sector_fields(stored)
+                if upgraded and hasattr(storage, "upsert_contract_metadata"):
+                    await storage.upsert_contract_metadata(stored)
                 self._a._contract_metadata_cache[conid] = stored
                 return dict(stored)
 
@@ -586,6 +581,9 @@ class TwsMarketReads:
                     self._a._history_cache.set_earliest(
                         stored["conid"], datetime.fromtimestamp(earliest_ms / 1000, tz=timezone.utc)
                     )
+                stored, upgraded = refresh_cached_sector_fields(stored)
+                if upgraded and hasattr(storage, "upsert_contract_metadata"):
+                    await storage.upsert_contract_metadata(stored)
                 self._a._contract_metadata_cache[stored["conid"]] = stored
                 return dict(stored)
 

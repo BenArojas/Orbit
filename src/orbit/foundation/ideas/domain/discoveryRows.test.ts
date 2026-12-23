@@ -224,4 +224,27 @@ describe("discoveryRows pure domain logic", () => {
     expect(liveQuoteExpiry(shortRow, now + 4_000)).toBe(now + 5_000);
     expect(liveQuoteExpiry(shortRow, now + 5_000)).toBeNull();
   });
+
+  it("distinguishes ETFs from unclassified equities when filtering by sector", () => {
+    const etfCand = { conid: 10, symbol: "SOXS", name: "Direxion Bear", fromBroker: true, fromLeaders: false,
+      fromWatchlists: false, lists: [], providerRank: 1, scanValue: null, rsPercentile: null };
+    const unkCand = { conid: 11, symbol: "MYST", name: "Mystery Corp", fromBroker: true, fromLeaders: false,
+      fromWatchlists: false, lists: [], providerRank: 2, scanValue: null, rsPercentile: null };
+    const rows = buildDiscoveryRows({
+      candidates: [etfCand, unkCand],
+      evidenceByConid: new Map([
+        [10, { ...makeEvidence(10, "SOXS", null, true), sector_source: "etf", sector_mapping_status: "etf" }],
+        [11, { ...makeEvidence(11, "MYST", null, true), sector_source: null, sector_mapping_status: "unknown" }],
+      ]),
+      errorsByConid: new Map(),
+      pricesByConid: new Map(),
+      sectors,
+      activePlaybooks: ["bo"],
+      sourceFilter: "all",
+    });
+    expect(rows.find((r) => r.candidate.symbol === "SOXS")?.isEtf).toBe(true);
+    expect(rows.find((r) => r.candidate.symbol === "MYST")?.isEtf).toBe(false);
+    expect(filterVisibleRows(rows, { bucket: "all", sector: "ETF", playbook: "all" }).map((r) => r.candidate.symbol)).toEqual(["SOXS"]);
+    expect(filterVisibleRows(rows, { bucket: "all", sector: "UNCLASSIFIED", playbook: "all" }).map((r) => r.candidate.symbol)).toEqual(["MYST"]);
+  });
 });

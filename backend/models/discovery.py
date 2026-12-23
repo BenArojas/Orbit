@@ -58,6 +58,7 @@ class Evidence(BaseModel):
     symbol: str
     sector_etf: str | None = None
     sector_source: str | None = None
+    sector_mapping_status: str | None = None
     rs_percentile: float | None = None
     analysis: dict[str, Any]
     daily_as_of: str | None = None

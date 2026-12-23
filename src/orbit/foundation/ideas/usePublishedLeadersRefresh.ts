@@ -29,3 +29,31 @@ export function usePublishedLeadersRefresh() {
   const client = useQueryClient();
   return useMutation({ mutationFn: () => refreshPublishedLeaders(client, false) });
 }
+
+export function useComputeLocalRSLeaders() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const result = await parallaxApi.computeLocalRSLeaders();
+      await Promise.all([
+        client.invalidateQueries({ queryKey: candidatesKey }),
+        client.invalidateQueries({ queryKey: analysisKey }),
+      ]);
+      return result;
+    },
+  });
+}
+
+export function useImportRSLeaders() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ csvText, sourceLabel }: { csvText: string; sourceLabel?: string }) => {
+      const result = await parallaxApi.importRSLeaders(csvText, sourceLabel);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: candidatesKey }),
+        client.invalidateQueries({ queryKey: analysisKey }),
+      ]);
+      return result;
+    },
+  });
+}

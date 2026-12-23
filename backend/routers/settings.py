@@ -16,6 +16,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from domain.rs_source import validate_custom_rs_url
 from deps import get_db
 from services.db import DatabaseService
 
@@ -32,6 +33,7 @@ _ALLOWED_SETTINGS: frozenset[str] = frozenset({
     "notifications_enabled",  # Global toggle for desktop notifications
     "theme_mode",           # Phase 8.9+: 'dark' | 'light'
     "orbit.sector_etf_overrides",  # D57: owner sector-ETF overrides (JSON {symbol: ETF})
+    "orbit.rs_source_url",  # Optional custom HTTPS CSV URL for RS leaders
 })
 
 
@@ -67,6 +69,11 @@ async def put_setting(
             status_code=400,
             detail=f"Unknown setting '{key}'. Allowed: {sorted(_ALLOWED_SETTINGS)}",
         )
+    if key == "orbit.rs_source_url":
+        try:
+            validate_custom_rs_url(body.value)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
     await db.set_setting(key, body.value)
     log.info("Setting '%s' updated to '%s'", key, body.value)
     return {"key": key, "value": body.value}

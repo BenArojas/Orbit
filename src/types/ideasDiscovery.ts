@@ -49,6 +49,7 @@ export interface DiscoveryRow {
   matchedPlaybooks: SetupEvaluation[];
   nearMiss: NearMissResult | null;
   sectorEtf: string | null;
+  isEtf?: boolean;
   sectorStrength5d: number | null;
   dayChangePct: number | null;
   errorCode: string | null;

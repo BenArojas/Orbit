@@ -89,7 +89,7 @@ async def lifespan(app: FastAPI):
     # Must be a singleton so the conid cache persists across requests
     app.state.sectors = SectorService(data)
     app.state.market_assessment = MarketAssessmentService(data)
-    app.state.rs_leaders = RSLeadersService(data, InstrumentIdentityService(db))
+    app.state.rs_leaders = RSLeadersService(data, InstrumentIdentityService(db), db=db)
 
     # Background trigger scanner (Phase 6.1 / 6.2)
     # Evaluates active trigger rules every N minutes while the app is open.

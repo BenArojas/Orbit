@@ -1,9 +1,14 @@
+import { useRef, type ChangeEvent } from "react";
 import { useFoundationPreferences } from "../preferences";
 import { Button } from "@ui-sdk/react/button";
 import type { RSLeader } from "@/modules/parallax/api";
 import { marketTimestamp } from "@/utils/marketTimestamp";
 import { errorText, valueText, type Candidate, type CandidatePool } from "./api";
-import { usePublishedLeadersRefresh } from "./usePublishedLeadersRefresh";
+import {
+  useComputeLocalRSLeaders,
+  useImportRSLeaders,
+  usePublishedLeadersRefresh,
+} from "./usePublishedLeadersRefresh";
 
 type OpenCandidate = (name: Candidate, compare?: boolean) => void;
 
@@ -42,20 +47,39 @@ export function Leaders({ pool, open, onOpenWatchlists, brokerConnected }: {
 }) {
   const proDetails = useFoundationPreferences((state) => state.proDetails);
   const update = usePublishedLeadersRefresh();
+  const computeLocal = useComputeLocalRSLeaders();
+  const importCsv = useImportRSLeaders();
+  const fileRef = useRef<HTMLInputElement>(null);
   const { rs } = pool;
   const rows = [...rs.items].sort((a, b) => a.source_rank - b.source_rank);
   const candidates = new Map(pool.items.map((item) => [item.conid, item]));
   const stale = rs.status === "stale" || rs.freshness === "stale";
+  const sourceName = rs.source_name || "Fred6725";
+  const handleCsvPick = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    importCsv.mutate({ csvText: await file.text(), sourceLabel: file.name.slice(0, 60) });
+  };
   return <section className="foundation-card setup-scan leaders-panel" aria-labelledby="ideas-leaders">
     <div className="setup-scan-header leaders-heading">
-      <div><h2 id="ideas-leaders">Leaders</h2><p>Fred6725 · Published {sourceTime(rs.source_published_at, "date unavailable")}{stale && <span className="leaders-stale">Stale snapshot</span>}</p>
+      <div><h2 id="ideas-leaders">Leaders</h2><p>{sourceName} · Published {sourceTime(rs.source_published_at, "date unavailable")}{stale && <span className="leaders-stale">Stale snapshot</span>}</p>
         <p>Last checked · {sourceTime(rs.checked_at, "Not checked yet")}</p></div>
       <div className="ideas-row">
         <Button onClick={onOpenWatchlists}>Open watchlists</Button>
+        <Button onClick={() => computeLocal.mutate()} disabled={computeLocal.isPending}>
+          {computeLocal.isPending ? "Computing…" : "Compute local RS"}
+        </Button>
+        <Button onClick={() => fileRef.current?.click()} disabled={!brokerConnected || importCsv.isPending}>
+          {importCsv.isPending ? "Importing…" : "Import CSV"}
+        </Button>
+        <input ref={fileRef} type="file" accept=".csv,text/csv" hidden onChange={handleCsvPick} />
         <Button onClick={() => update.mutate()} disabled={!brokerConnected || update.isPending}>{update.isPending ? "Checking…" : "Check for new list"}</Button>
       </div>
     </div>
     <LeaderCheck rs={rs} update={update} />
+    {computeLocal.error && <p className="setup-scan-message" role="alert">{errorText(computeLocal.error)}</p>}
+    {importCsv.error && <p className="setup-scan-message" role="alert">{errorText(importCsv.error)}</p>}
     {rs.status === "verifying" && rows.length > 0 && <p className="setup-scan-message" role="status">Checking listings for a newer publication.</p>}
     {stale && <p className="setup-scan-message">
       {rs.freshness === "stale" && "This publication is over four days old. "}

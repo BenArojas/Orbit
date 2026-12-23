@@ -147,6 +147,45 @@ class DbHistoryStore:
     async def find_cached_us_stock(self, symbol: str) -> dict | None:
         return await self.find_cached_contract(symbol, "STK", "USD")
 
+    async def list_cached_us_stocks_with_bars(self, *, min_bars: int = 64) -> list[dict]:
+        """Return cached US stocks that have at least `min_bars` completed daily bars."""
+        def _read() -> list[dict]:
+            rows = self._fetchall(
+                """SELECT c.conid, c.symbol, c.metadata_json, COUNT(b.bar_date) AS bar_count
+                   FROM contract_metadata_cache c
+                   JOIN market_bars_daily b ON b.conid = c.conid
+                   WHERE c.sec_type = 'STK' AND c.currency = 'USD'
+                   GROUP BY c.conid
+                   HAVING bar_count >= ?
+                   ORDER BY c.symbol ASC""",
+                (min_bars,),
+            )
+            results: list[dict] = []
+            for row in rows:
+                meta = json.loads(row["metadata_json"])
+                bars = self._fetchall(
+                    """SELECT ts_ms, open, high, low, close, volume
+                       FROM market_bars_daily
+                       WHERE conid = ?
+                       ORDER BY bar_date ASC""",
+                    (row["conid"],),
+                )
+                results.append({
+                    "conid": int(row["conid"]),
+                    "symbol": str(row["symbol"]).upper(),
+                    "company_name": meta.get("companyHeader") or row["symbol"],
+                    "sector": meta.get("industry") or meta.get("sector_etf"),
+                    "sector_mapping_status": meta.get("sector_mapping_status"),
+                    "bars": [
+                        {"t": b["ts_ms"], "o": b["open"], "h": b["high"],
+                         "l": b["low"], "c": b["close"], "v": b["volume"]}
+                        for b in bars
+                    ],
+                })
+            return results
+
+        return await self._run_read(_read)
+
     async def upsert_contract_metadata(self, metadata: dict, *, earliest_at: int | None = None) -> None:
         conid = int(metadata["conid"])
         clean = {k: v for k, v in metadata.items() if not k.startswith("_")}

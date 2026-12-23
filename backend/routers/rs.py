@@ -3,7 +3,13 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from deps import get_instrument_identity, get_rs_leaders, require_product_data
-from models.rs import RSLeadersResponse, RSLeadersSourceResponse, RSRatingRequest, RSRatingsResponse
+from models.rs import (
+    RSImportRequest,
+    RSLeadersResponse,
+    RSLeadersSourceResponse,
+    RSRatingRequest,
+    RSRatingsResponse,
+)
 from request_cancellation import ClientDisconnected, run_cancelling_on_disconnect
 from services.tws_data import TwsDataService
 from services.instrument_identity import InstrumentIdentityService
@@ -65,6 +71,37 @@ async def refresh_leaders(
         )
     except ClientDisconnected:
         raise HTTPException(status_code=499, detail="client disconnected")
+
+
+@router.post("/leaders/import", response_model=RSLeadersResponse)
+async def import_leaders(
+    body: RSImportRequest,
+    request: Request,
+    _ibkr: TwsDataService = Depends(require_product_data),
+    service: RSLeadersService = Depends(get_rs_leaders),
+) -> RSLeadersResponse:
+    """Validate and resolve RS leaders from a user-imported CSV."""
+    try:
+        return await run_cancelling_on_disconnect(
+            request,
+            service.import_csv(body.csv_text, source_label=body.source_label),
+            label="rs/leaders/import",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except ClientDisconnected:
+        raise HTTPException(status_code=499, detail="client disconnected")
+
+
+@router.post("/leaders/compute", response_model=RSLeadersResponse)
+async def compute_local_leaders(
+    service: RSLeadersService = Depends(get_rs_leaders),
+) -> RSLeadersResponse:
+    """Compute weighted RS vs SPY across cached local US stock history."""
+    try:
+        return await service.compute_local()
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
 @router.post("/ratings", response_model=RSRatingsResponse)

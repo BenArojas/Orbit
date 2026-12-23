@@ -24,6 +24,8 @@ export interface RSLeadersResponse {
   coverage?: "top_30_only";
   coverage_limit?: number;
   status: "available" | "stale" | "unavailable" | "verifying";
+  source_name?: string;
+  source_kind?: "published" | "custom_url" | "manual_csv" | "computed";
   source_revision: string | null;
   source_published_at: string | null;
   fetched_at: string | null;
@@ -220,6 +222,12 @@ export type TriggerHit = {
 export const parallaxApi = {
     refreshRSLeaders: (signal?: AbortSignal, automatic = false) =>
         sidecarRequest<RSLeadersResponse>("POST", automatic ? "/rs/leaders/refresh?automatic=true" : "/rs/leaders/refresh", undefined, signal),
+
+    importRSLeaders: (csvText: string, sourceLabel = "Manual CSV", signal?: AbortSignal) =>
+        sidecarRequest<RSLeadersResponse>("POST", "/rs/leaders/import", { csv_text: csvText, source_label: sourceLabel }, signal),
+
+    computeLocalRSLeaders: (signal?: AbortSignal) =>
+        sidecarRequest<RSLeadersResponse>("POST", "/rs/leaders/compute", undefined, signal),
 
     marketAssessment: (signal?: AbortSignal) =>
         sidecarRequest<MarketAssessmentResponse>("GET", "/market/assessment", undefined, signal),

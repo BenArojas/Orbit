@@ -12,13 +12,24 @@ import math
 import os
 import re
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 import httpx
 
+from domain.rs_source import (
+    REQUIRED_COLUMNS,
+    compute_universe_rs,
+    content_revision,
+    parse_rs_csv as _parse_csv,
+    parse_utc_timestamp as _parse_time,
+    qualifies_leader_row as _qualifies,
+    validate_custom_rs_url,
+)
 from exceptions import IBKRAuthError, IBKRError
-from models.rs import RSItem, RSLeadersResponse, RSLeadersSourceResponse, RSRatingItem, RSRatingsResponse
+from models.rs import RSItem, RSLeadersResponse, RSLeadersSourceResponse, RSRatingItem, RSRatingsResponse, RSSourceKind
+from services.rs_cache import CachedRSState, SCHEMA_VERSION, load_rs_cache, persist_rs_cache
 from services.tws_data import TwsDataService
 from services.instrument_identity import InstrumentIdentityService
 
@@ -28,10 +39,6 @@ SOURCE = "Fred6725"
 OUTPUT_PATH = "output/rs_stocks.csv"
 COMMIT_URL = "https://api.github.com/repos/Fred6725/rs-log/commits"
 RAW_URL = "https://raw.githubusercontent.com/Fred6725/rs-log/{revision}/output/rs_stocks.csv"
-REQUIRED_COLUMNS = {
-    "Rank", "Ticker", "Sector", "Relative Strength", "Percentile", "Price", "AvgVol50",
-}
-SCHEMA_VERSION = 2
 STALE_AFTER = dt.timedelta(days=4)
 AUTO_PUBLISHED_AGE = dt.timedelta(days=1)
 AUTO_CHECK_INTERVAL = dt.timedelta(hours=6)
@@ -54,80 +61,6 @@ class _RefreshFlight:
 
 def _utc_now() -> dt.datetime:
     return dt.datetime.now(dt.UTC)
-
-
-def _parse_time(value: Any) -> dt.datetime:
-    if not isinstance(value, str):
-        raise ValueError("Fred source commit has no publication timestamp")
-    parsed = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-    if parsed.tzinfo is None:
-        raise ValueError("Fred source commit timestamp is missing its timezone")
-    return parsed.astimezone(dt.UTC)
-
-
-def _number(row: dict[str, str | None], column: str) -> float | None:
-    raw = (row.get(column) or "").strip()
-    if not raw:
-        return None
-    try:
-        result = float(raw)
-    except ValueError as exc:
-        raise ValueError(f"Fred CSV has an invalid {column} value") from exc
-    if not math.isfinite(result):
-        raise ValueError(f"Fred CSV has a non-finite {column} value")
-    return result
-
-
-def _parse_csv(payload: str) -> list[dict[str, Any]]:
-    reader = csv.DictReader(io.StringIO(payload))
-    if not reader.fieldnames or REQUIRED_COLUMNS - set(reader.fieldnames):
-        missing = sorted(REQUIRED_COLUMNS - set(reader.fieldnames or []))
-        raise ValueError(f"Fred CSV is missing required columns: {', '.join(missing)}")
-
-    records: list[dict[str, Any]] = []
-    symbols: set[str] = set()
-    for line, row in enumerate(reader, start=2):
-        if None in row:
-            raise ValueError(f"Fred CSV row {line} has extra fields")
-        ticker = (row.get("Ticker") or "").strip().upper()
-        try:
-            source_rank = int((row.get("Rank") or "").strip())
-        except ValueError as exc:
-            raise ValueError(f"Fred CSV row {line} has an invalid Rank") from exc
-        if not ticker or source_rank <= 0:
-            raise ValueError(f"Fred CSV row {line} has no valid ticker or rank")
-        if ticker in symbols:
-            raise ValueError(f"Fred CSV has duplicate ticker {ticker}")
-        symbols.add(ticker)
-
-        percentile_value = _number(row, "Percentile")
-        percentile = None
-        if percentile_value is not None:
-            if not percentile_value.is_integer() or not 0 <= percentile_value <= 99:
-                raise ValueError(f"Fred CSV row {line} has an invalid Percentile")
-            percentile = int(percentile_value)
-        records.append({
-            "source_rank": source_rank,
-            "symbol": ticker,
-            "sector": (row.get("Sector") or "").strip() or None,
-            "raw_strength": _number(row, "Relative Strength"),
-            "published_percentile": percentile,
-            "source_price": _number(row, "Price"),
-            "avg_volume_50": _number(row, "AvgVol50"),
-        })
-    if not records:
-        raise ValueError("Fred CSV contains no stock rows")
-    return records
-
-
-def _qualifies(row: dict[str, Any]) -> bool:
-    return (
-        row["source_price"] is not None
-        and row["source_price"] >= 10
-        and row["avg_volume_50"] is not None
-        and row["avg_volume_50"] >= 500_000
-        and row["raw_strength"] is not None
-    )
 
 
 def _security_types(row: dict[str, Any]) -> set[str]:
@@ -188,15 +121,20 @@ class RSLeadersService:
         ibkr: TwsDataService,
         identity: InstrumentIdentityService,
         *,
+        db: Any = None,
         cache_path: Path | None = None,
         now: Any = _utc_now,
     ) -> None:
         self.ibkr = ibkr
         self.identity = identity
+        self._db = db
         self.cache_path = cache_path or Path.home() / ".parallax" / "rs_snapshot_v2.json"
         self._now = now
         self._snapshot: RSLeadersResponse | None = None
         self._records: list[dict[str, Any]] = []
+        self._sector_by_symbol: dict[str, str] = {}
+        self._source_name: str = SOURCE
+        self._source_kind: RSSourceKind = "published"
         self._source_revision: str | None = None
         self._source_published_at: dt.datetime | None = None
         self._source_fetched_at: dt.datetime | None = None
@@ -204,6 +142,19 @@ class RSLeadersService:
         self._source_issue: str | None = None
         self._loaded = False
         self._flights: dict[str, _RefreshFlight] = {}
+
+    def _set_records(self, records: list[dict[str, Any]]) -> None:
+        self._records = records
+        self._sector_by_symbol = {
+            row["symbol"]: row["sector"]
+            for row in records
+            if row.get("symbol") and row.get("sector")
+        }
+
+    def sector_for_symbol(self, symbol: str) -> str | None:
+        """Return the cached RS catalog sector string for a symbol, if available."""
+        self._load_cache()
+        return self._sector_by_symbol.get(symbol.strip().upper())
 
     def get_snapshot(self) -> RSLeadersResponse:
         self._load_cache()
@@ -216,7 +167,8 @@ class RSLeadersService:
                     "issues": list(dict.fromkeys([*snapshot.issues, message])),
                 })
             return RSLeadersResponse(
-                status="verifying", source_revision=self._source_revision,
+                status="verifying", source_name=self._source_name, source_kind=self._source_kind,
+                source_revision=self._source_revision,
                 source_published_at=self._source_published_at,
                 fetched_at=self._source_fetched_at, checked_at=self._source_checked_at,
                 freshness=self._freshness(self._source_published_at, self._now().astimezone(dt.UTC)) if self._source_published_at else "unknown",
@@ -225,7 +177,8 @@ class RSLeadersService:
             )
         if self._snapshot is None:
             return RSLeadersResponse(
-                status="unavailable", freshness="unknown",
+                status="unavailable", source_name=self._source_name, source_kind=self._source_kind,
+                freshness="unknown",
                 checked_at=self._source_checked_at,
                 issues=[self._source_issue or "No saved Fred RS snapshot is available."],
             )
@@ -350,6 +303,8 @@ class RSLeadersService:
             ))
         return RSRatingsResponse(
             status=source_status,
+            source_name=self._source_name,
+            source_kind=self._source_kind,
             source_revision=self._source_revision or snapshot.source_revision,
             source_published_at=self._source_published_at or snapshot.source_published_at,
             evidence_session=None,
@@ -357,15 +312,91 @@ class RSLeadersService:
             items=items,
         )
 
+    async def import_csv(self, csv_text: str, *, source_label: str = "Manual CSV") -> RSLeadersResponse:
+        """Validate, store, and resolve leaders from a user-provided RS CSV."""
+        self._load_cache()
+        records = _parse_csv(csv_text)
+        now = self._now().astimezone(dt.UTC)
+        self._set_records(records)
+        self._source_name = source_label.strip() or "Manual CSV"
+        self._source_kind = "manual_csv"
+        self._source_revision = content_revision(csv_text)
+        self._source_published_at = now
+        self._source_fetched_at = now
+        self._source_checked_at = now
+        self._source_issue = None
+        self._persist_cache()
+        return await self.resolve_leaders()
+
+    def _build_local_snapshot(self, computed: list[dict[str, Any]], now: dt.datetime) -> RSLeadersResponse:
+        eligible = [row for row in computed if _qualifies(row)]
+        selected = [
+            RSItem(
+                conid=row["conid"], symbol=row["symbol"], company_name=row.get("company_name"),
+                sector=row.get("sector"), raw_strength=row["raw_strength"],
+                published_percentile=row["published_percentile"], source_price=row["source_price"],
+                avg_volume_50=row["avg_volume_50"], source_rank=row["source_rank"],
+            )
+            for row in eligible[:MAX_LEADERS]
+        ]
+        revision = content_revision(json.dumps([r["symbol"] for r in computed], separators=(",", ":")))
+        records = [
+            {k: row.get(k) for k in ("source_rank", "symbol", "sector", "raw_strength",
+                                     "published_percentile", "source_price", "avg_volume_50")}
+            for row in computed
+        ]
+        self._set_records(records)
+        self._source_name, self._source_kind = "Computed (Local History)", "computed"
+        self._source_revision = revision
+        self._source_published_at = self._source_fetched_at = self._source_checked_at = now
+        self._source_issue = None
+        return RSLeadersResponse(
+            status="available", source_name=self._source_name, source_kind=self._source_kind,
+            source_revision=revision, source_published_at=now, fetched_at=now, checked_at=now,
+            evidence_session=None, freshness="unknown", eligible_count=len(eligible),
+            items=selected, issues=[f"Computed locally vs SPY across {len(computed)} cached US stocks."],
+        )
+
+    async def compute_local(self) -> RSLeadersResponse:
+        """Compute weighted RS vs SPY from cached daily bars in local SQLite."""
+        self._load_cache()
+        if self._db is None or not hasattr(self._db, "list_cached_us_stocks_with_bars"):
+            raise ValueError("Local history storage is unavailable for computed RS.")
+        cached = await self._db.list_cached_us_stocks_with_bars(min_bars=64)
+        spy = next((row for row in cached if row["symbol"] == "SPY"), None)
+        if spy is None:
+            raise ValueError("SPY needs at least 64 cached daily bars before computing local RS.")
+        equities = [row for row in cached if row["symbol"] != "SPY" and row.get("sector_mapping_status") != "etf"]
+        computed = compute_universe_rs(equities, spy["bars"])
+        if not computed:
+            raise ValueError("No cached US equities have at least 64 daily bars for local RS.")
+        self._snapshot = self._build_local_snapshot(computed, self._now().astimezone(dt.UTC))
+        self._persist_cache()
+        return self._snapshot
+
+    async def _configured_source_url(self) -> str | None:
+        if self._db is None or not hasattr(self._db, "get_setting"):
+            return None
+        raw = await self._db.get_setting("orbit.rs_source_url")
+        return validate_custom_rs_url(raw)
+
     async def _refresh_source(self) -> RSLeadersSourceResponse:
         checked_at = self._now().astimezone(dt.UTC)
         try:
-            metadata, csv_text = await self._fetch_pinned_csv()
+            custom_url = await self._configured_source_url()
+            if custom_url:
+                metadata, csv_text = await self._fetch_custom_csv(custom_url)
+                source_name, source_kind = "Custom URL", "custom_url"
+            else:
+                metadata, csv_text = await self._fetch_pinned_csv()
+                source_name, source_kind = SOURCE, "published"
             revision, published_at = metadata
             records = _parse_csv(csv_text) if csv_text is not None else self._records
             if not records:
                 raise ValueError("Fred source CSV is unavailable for its published revision")
-            self._records = records
+            self._set_records(records)
+            self._source_name = source_name
+            self._source_kind = source_kind
             self._source_revision = revision
             self._source_published_at = published_at
             self._source_checked_at = checked_at
@@ -375,7 +406,12 @@ class RSLeadersService:
             if self._snapshot is not None:
                 cleaned_issues = [issue for issue in self._snapshot.issues if not issue.startswith("Fred source check failed")]
                 status = "stale" if self._freshness(published_at, self._now().astimezone(dt.UTC)) == "stale" else "available"
-                self._snapshot = self._snapshot.model_copy(update={"issues": cleaned_issues, "status": status})
+                self._snapshot = self._snapshot.model_copy(update={
+                    "issues": cleaned_issues,
+                    "status": status,
+                    "source_name": source_name,
+                    "source_kind": source_kind,
+                })
             self._persist_cache()
             issues = []
         except (httpx.HTTPError, ValueError, csv.Error, OSError, KeyError, TypeError) as exc:
@@ -385,9 +421,13 @@ class RSLeadersService:
             issues = [self._source_issue]
             self._persist_cache()
             if not self._records:
-                return RSLeadersSourceResponse(phase="unavailable", checked_at=checked_at, issues=issues)
+                return RSLeadersSourceResponse(
+                    phase="unavailable", source_name=self._source_name, source_kind=self._source_kind,
+                    checked_at=checked_at, issues=issues,
+                )
         return RSLeadersSourceResponse(
-            phase="verifying", source_revision=self._source_revision,
+            phase="verifying", source_name=self._source_name, source_kind=self._source_kind,
+            source_revision=self._source_revision,
             source_published_at=self._source_published_at,
             fetched_at=self._source_fetched_at,
             checked_at=checked_at,
@@ -543,6 +583,8 @@ class RSLeadersService:
         freshness = self._freshness(published_at, self._now().astimezone(dt.UTC)) if published_at else "unknown"
         self._snapshot = RSLeadersResponse(
             status="stale" if freshness == "stale" or self._source_issue else "available",
+            source_name=self._source_name,
+            source_kind=self._source_kind,
             source_revision=revision,
             source_published_at=published_at,
             fetched_at=fetched_at,
@@ -555,6 +597,25 @@ class RSLeadersService:
         )
         self._persist_cache()
         return self._snapshot
+
+    async def _fetch_custom_csv(self, url: str) -> tuple[tuple[str, dt.datetime], str | None]:
+        headers = {"User-Agent": "Orbit-Parallax"}
+        async with httpx.AsyncClient(timeout=SOURCE_TIMEOUT_SECONDS, headers=headers) as client:
+            response = await client.get(url)
+            response.raise_for_status()
+            text = response.text
+            revision = content_revision(text)
+            raw_mod = getattr(response, "headers", {}).get("last-modified")
+            published_at = self._now().astimezone(dt.UTC)
+            if isinstance(raw_mod, str) and raw_mod.strip():
+                try:
+                    parsed = parsedate_to_datetime(raw_mod)
+                    published_at = parsed.astimezone(dt.UTC) if parsed.tzinfo else parsed.replace(tzinfo=dt.UTC)
+                except (TypeError, ValueError):
+                    pass
+            if self._source_revision == revision:
+                return (revision, published_at), None
+            return (revision, published_at), text
 
     async def _fetch_pinned_csv(self) -> tuple[tuple[str, dt.datetime], str | None]:
         headers = {"Accept": "application/vnd.github+json", "User-Agent": "Orbit-Parallax"}
@@ -606,98 +667,31 @@ class RSLeadersService:
         if self._loaded:
             return
         self._loaded = True
-        try:
-            envelope = json.loads(self.cache_path.read_text(encoding="utf-8"))
-            if not isinstance(envelope, dict) or envelope.get("schema_version") != SCHEMA_VERSION:
-                return
-            snapshot_data = envelope.get("snapshot")
-            records = envelope.get("records")
-            if snapshot_data is not None and not isinstance(snapshot_data, dict) or not isinstance(records, list):
-                return
-            validated_records = [self._validate_cached_record(row) for row in records]
-            snapshot = RSLeadersResponse.model_validate(snapshot_data) if isinstance(snapshot_data, dict) else None
-            self._snapshot = self._with_current_freshness(snapshot) if snapshot else None
-            self._records = validated_records
-            fallback_revision = snapshot.source_revision if snapshot else None
-            cached_revision = envelope.get("source_revision")
-            self._source_revision = cached_revision if isinstance(cached_revision, str) and re.fullmatch(r"[0-9a-fA-F]{40}", cached_revision) else fallback_revision
-            self._source_published_at = self._cached_time(envelope.get("source_published_at")) or (snapshot.source_published_at if snapshot else None)
-            self._source_fetched_at = self._cached_time(envelope.get("source_fetched_at")) or (snapshot.fetched_at if snapshot else None)
-            self._source_checked_at = self._cached_time(envelope.get("source_checked_at")) or (snapshot.checked_at if snapshot else None)
-            source_issue = envelope.get("source_issue")
-            self._source_issue = source_issue if isinstance(source_issue, str) and source_issue else None
-        except FileNotFoundError:
+        loaded = load_rs_cache(self.cache_path, default_source_name=SOURCE)
+        if loaded is None:
             return
-        except (OSError, ValueError, TypeError, KeyError) as exc:
-            log.warning("Ignoring invalid saved Fred RS snapshot: %s", exc)
-
-    @staticmethod
-    def _cached_time(value: Any) -> dt.datetime | None:
-        if not isinstance(value, str):
-            return None
-        try:
-            return _parse_time(value)
-        except ValueError:
-            return None
-
-    @staticmethod
-    def _validate_cached_record(value: Any) -> dict[str, Any]:
-        if not isinstance(value, dict):
-            raise ValueError("saved RS row is invalid")
-        source_rank = value.get("source_rank")
-        symbol = value.get("symbol")
-        sector = value.get("sector")
-        if isinstance(source_rank, bool) or not isinstance(source_rank, int) or source_rank <= 0:
-            raise ValueError("saved RS rank is invalid")
-        if not isinstance(symbol, str) or not symbol.strip():
-            raise ValueError("saved RS symbol is invalid")
-        if sector is not None and not isinstance(sector, str):
-            raise ValueError("saved RS sector is invalid")
-
-        record = {"source_rank": source_rank, "symbol": symbol.strip().upper(), "sector": sector}
-        for field in ("raw_strength", "source_price", "avg_volume_50"):
-            number = value.get(field)
-            if number is not None and (
-                isinstance(number, bool)
-                or not isinstance(number, (int, float))
-                or not math.isfinite(number)
-            ):
-                raise ValueError(f"saved RS {field} is invalid")
-            record[field] = number
-
-        percentile = value.get("published_percentile")
-        if percentile is not None and (
-            isinstance(percentile, bool)
-            or not isinstance(percentile, int)
-            or not 0 <= percentile <= 99
-        ):
-            raise ValueError("saved RS percentile is invalid")
-        record["published_percentile"] = percentile
-        return record
+        self._snapshot = self._with_current_freshness(loaded.snapshot) if loaded.snapshot else None
+        self._set_records(loaded.records)
+        self._source_name = loaded.source_name
+        self._source_kind = loaded.source_kind
+        self._source_revision = loaded.source_revision
+        self._source_published_at = loaded.source_published_at
+        self._source_fetched_at = loaded.source_fetched_at
+        self._source_checked_at = loaded.source_checked_at
+        self._source_issue = loaded.source_issue
 
     def _persist_cache(self) -> None:
-        if self._snapshot is None and not self._records and self._source_checked_at is None:
-            return
-        try:
-            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
-            envelope = {
-                "schema_version": SCHEMA_VERSION,
-                "snapshot": self._snapshot.model_dump(mode="json") if self._snapshot else None,
-                "source_revision": self._source_revision,
-                "source_published_at": self._source_published_at.isoformat() if self._source_published_at else None,
-                "source_fetched_at": self._source_fetched_at.isoformat() if self._source_fetched_at else None,
-                "source_checked_at": self._source_checked_at.isoformat() if self._source_checked_at else None,
-                "source_issue": self._source_issue,
-                "records": self._records,
-            }
-            temp_path = self.cache_path.with_suffix(self.cache_path.suffix + ".tmp")
-            with temp_path.open("w", encoding="utf-8") as target:
-                json.dump(envelope, target, separators=(",", ":"), allow_nan=False)
-                target.flush()
-                os.fsync(target.fileno())
-            os.replace(temp_path, self.cache_path)
-        except OSError as exc:
-            log.warning("Could not persist Fred RS snapshot: %s", exc)
+        persist_rs_cache(self.cache_path, CachedRSState(
+            snapshot=self._snapshot,
+            records=self._records,
+            source_name=self._source_name,
+            source_kind=self._source_kind,
+            source_revision=self._source_revision,
+            source_published_at=self._source_published_at,
+            source_fetched_at=self._source_fetched_at,
+            source_checked_at=self._source_checked_at,
+            source_issue=self._source_issue,
+        ))
 
     def _finish_refresh(self, key: str, flight: _RefreshFlight, task: asyncio.Task[Any]) -> None:
         if self._flights.get(key) is flight:

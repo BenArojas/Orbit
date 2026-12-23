@@ -16,6 +16,7 @@ from fastapi import HTTPException
 
 from domain.bar_resampler import resample_daily_bars
 from domain.discovery import average_dollar_volume, filter_eligibility, session_range_pct
+from domain.sector_mapping import classify_contract_sector
 from models.discovery import (
     CompactBar,
     Evidence,
@@ -350,13 +351,31 @@ class DiscoveryEvidenceService:
                 self._verified_stocks.popitem(last=False)
         return symbol, meta
 
+    @staticmethod
+    def _enrich_sector_from_rs(meta: dict[str, Any], rs: Any, symbol: str) -> dict[str, Any]:
+        if meta.get("sector_etf") or meta.get("sector_mapping_status") == "etf":
+            return meta
+        lookup = getattr(rs, "sector_for_symbol", None)
+        rs_sector = lookup(symbol) if callable(lookup) else None
+        if not rs_sector:
+            return meta
+        fallback = classify_contract_sector(None, None, None, fallback_sector=rs_sector)
+        if not fallback.sector_etf:
+            return meta
+        enriched = dict(meta)
+        enriched["sector_etf"] = fallback.sector_etf
+        enriched["sector_etf_source"] = fallback.source
+        enriched["sector_mapping_status"] = fallback.status
+        return enriched
+
     async def _evaluate_one(
         self, conid, fallback_symbol, *, connection_id, filters, settings, rules_rev,
-        leader_rev, rating, posture_val, data, now, sources,
+        leader_rev, rating, posture_val, data, now, sources, rs=None,
     ) -> tuple[Evidence, datetime | None, float | None]:
         self._check_connection(connection_id)
         period, slot = _history_period(now)
         symbol, meta = await self._verified_contract(data, conid, fallback_symbol, connection_id)
+        meta = self._enrich_sector_from_rs(meta, rs, symbol)
         daily, ath, weekly = await self._bars(data, conid, "1d", now, connection_id, period)
         adv = _completed_dollar_volume(daily, now)
         excluded = _below_broker_floor(sources, filters, adv)
@@ -416,7 +435,7 @@ class DiscoveryEvidenceService:
             missing.append("avg_dollar_volume_20d")
         if last_px is None:
             missing.append("quote")
-        if not meta.get("sector_etf"):
+        if not meta.get("sector_etf") and meta.get("sector_mapping_status") != "etf":
             missing.append("sector_mapping")
 
         quality = "missing" if not daily else ("partial" if missing else "complete")
@@ -431,6 +450,7 @@ class DiscoveryEvidenceService:
             symbol=symbol,
             sector_etf=meta.get("sector_etf"),
             sector_source=meta.get("sector_etf_source"),
+            sector_mapping_status=meta.get("sector_mapping_status"),
             rs_percentile=rating,
             analysis=analysis,
             daily_as_of=daily_as_of,
@@ -499,7 +519,7 @@ class DiscoveryEvidenceService:
 
         items, errors, row_provenance = await self._evaluate_rows(
             request, allowed, ratings, memberships, filter_scope, filters=filters, settings=settings,
-            rules_rev=rules_rev, leader_rev=leader_rev, posture_val=posture_val, data=data, now=now,
+            rules_rev=rules_rev, leader_rev=leader_rev, posture_val=posture_val, data=data, now=now, rs=rs,
         )
         if self._active_connection_id() != request.connection_id:
             raise HTTPException(status_code=409, detail={"code": "connection_changed"})

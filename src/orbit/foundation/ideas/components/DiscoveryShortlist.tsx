@@ -163,7 +163,9 @@ export function DiscoveryShortlist({ discovery, headingRef }: DiscoveryShortlist
               >
                 <span className="discovery-row-stock">
                   <strong>{row.candidate.symbol}</strong>
-                  <span>{row.sectorEtf ?? "Unclassified"}</span>
+                  <span data-kind={row.isEtf ? "etf" : row.sectorEtf ? "sector" : "unclassified"}>
+                    {row.sectorEtf ?? (row.isEtf ? "ETF" : "Unclassified")}
+                  </span>
                 </span>
                 <span className="discovery-row-playbook" data-muted={pb.muted || undefined}>
                   {pb.text}

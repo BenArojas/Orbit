@@ -351,3 +351,71 @@ async def test_ratings_disconnect_cancels_identity_lookup():
 
     assert error.value.status_code == 499
     assert cancelled.is_set()
+
+
+@pytest.mark.asyncio
+async def test_import_csv_and_sector_lookup_and_custom_url(monkeypatch, tmp_path):
+    from domain.rs_source import validate_custom_rs_url
+
+    with pytest.raises(ValueError):
+        validate_custom_rs_url("http://example.com/rs.csv")
+    with pytest.raises(ValueError):
+        validate_custom_rs_url("https://127.0.0.1/rs.csv")
+    with pytest.raises(ValueError):
+        validate_custom_rs_url("https://localhost/rs.csv")
+    assert validate_custom_rs_url("https://cdn.example.com/rs_stocks.csv") == "https://cdn.example.com/rs_stocks.csv"
+
+    ibkr = FakeIBKR()
+    clock = dt.datetime(2026, 12, 22, 16, 0, tzinfo=dt.UTC)
+    cache = tmp_path / "import_snapshot.json"
+    service = RSLeadersService(ibkr, FakeIdentity(), cache_path=cache, now=lambda: clock)
+
+    imported = await service.import_csv(CSV, source_label="Uploaded RS")
+    assert imported.status == "available"
+    assert imported.source_name == "Uploaded RS"
+    assert imported.source_kind == "manual_csv"
+    assert [item.symbol for item in imported.items] == ["AAA", "AMB", "BBB"]
+    assert service.sector_for_symbol("aaa") == "Tech"
+    assert service.sector_for_symbol("bbb") == "Finance"
+
+    restored = RSLeadersService(FakeIBKR(), FakeIdentity(), cache_path=cache, now=lambda: clock)
+    assert restored.get_snapshot().source_name == "Uploaded RS"
+    assert restored.get_snapshot().source_kind == "manual_csv"
+    assert restored.sector_for_symbol("AMB") == "Health"
+
+
+@pytest.mark.asyncio
+async def test_compute_local_rs_ranks_cached_equities_vs_spy_and_excludes_etfs(tmp_path):
+    def _series(start: float, end: float, volume: float = 1_500_000.0) -> list[dict]:
+        steps = 70
+        return [
+            {"t": 1700000000000 + i * 86_400_000, "o": start, "h": end, "l": start,
+             "c": start + (end - start) * (i / (steps - 1)), "v": volume}
+            for i in range(steps)
+        ]
+
+    class FakeDb:
+        async def list_cached_us_stocks_with_bars(self, *, min_bars: int = 64):
+            return [
+                {"conid": 1, "symbol": "SPY", "company_name": "SPDR S&P 500", "sector": None,
+                 "sector_mapping_status": "etf", "bars": _series(500.0, 520.0)},
+                {"conid": 2, "symbol": "NVDA", "company_name": "NVIDIA", "sector": "Technology",
+                 "sector_mapping_status": "mapped", "bars": _series(100.0, 140.0)},
+                {"conid": 3, "symbol": "SOXS", "company_name": "Direxion Bear", "sector": None,
+                 "sector_mapping_status": "etf", "bars": _series(20.0, 40.0)},
+                {"conid": 4, "symbol": "MSFT", "company_name": "Microsoft", "sector": "Technology",
+                 "sector_mapping_status": "mapped", "bars": _series(400.0, 410.0)},
+            ]
+
+    clock = dt.datetime(2026, 12, 22, 16, 0, tzinfo=dt.UTC)
+    service = RSLeadersService(
+        FakeIBKR(), FakeIdentity(), db=FakeDb(), cache_path=tmp_path / "computed.json", now=lambda: clock,
+    )
+    computed = await service.compute_local()
+    assert computed.status == "available"
+    assert computed.source_kind == "computed"
+    assert computed.source_name == "Computed (Local History)"
+    assert [item.symbol for item in computed.items] == ["NVDA", "MSFT"]
+    assert computed.items[0].published_percentile == 99
+    assert computed.items[1].published_percentile == 0
+    assert all(item.symbol != "SOXS" for item in computed.items)

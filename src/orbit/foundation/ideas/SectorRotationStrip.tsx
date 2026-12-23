@@ -101,6 +101,7 @@ function CompactSectorStrip({
                 </option>
               );
             })}
+            <option value="ETF">ETFs / Funds</option>
             <option value="UNCLASSIFIED">Unclassified</option>
           </select>
         </label>

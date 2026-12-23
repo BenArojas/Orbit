@@ -25,6 +25,8 @@ DELETE /watchlist/{watchlist_id}/instruments/{conid}
 POST /rs/leaders/refresh/source
 POST /rs/leaders/refresh/resolve
 POST /rs/leaders/refresh
+POST /rs/leaders/import
+POST /rs/leaders/compute
 POST /rs/ratings
 POST /triggers/rules
 PATCH /triggers/rules/{rule_id}
