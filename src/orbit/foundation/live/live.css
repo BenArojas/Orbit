@@ -3,12 +3,12 @@
 .live-header-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 .live-workspace button:not(.risk-hold) { border:1px solid var(--edge); }
 .live-workspace .live-danger { border-color:var(--down); color:var(--down); }
-.live-workspace .live-warn-badge { background:color-mix(in srgb,var(--warn) 16%,var(--card)); color:var(--warn); border:1px solid color-mix(in srgb,var(--warn) 38%,var(--edge)); border-radius:6px; padding:3px 8px; font-size:11px; font-weight:600; display:inline-flex; align-items:center; gap:5px; }
-.live-workspace .live-opt-badge { background:color-mix(in srgb,var(--c30) 14%,var(--card)); color:var(--c30); border:1px solid color-mix(in srgb,var(--c30) 35%,var(--edge)); border-radius:6px; padding:2px 7px; font-size:11px; font-weight:600; }
+.live-workspace .live-warn-badge { background:var(--warn-bg); color:var(--warn); border:1px solid var(--warn-border); border-radius:6px; padding:3px 8px; font-size:11px; font-weight:600; display:inline-flex; align-items:center; gap:5px; }
+.live-workspace .live-opt-badge { background:var(--accent-bg); color:var(--c30); border:1px solid var(--accent-border); border-radius:6px; padding:2px 8px; font-size:11px; font-weight:600; }
 .live-workspace .live-up { color:var(--up); }
 .live-workspace .live-down { color:var(--down); }
-.live-workspace .live-mono { font-family:"Geist Mono Variable",monospace; font-variant-numeric:tabular-nums; }
-.live-disconnect-banner { border:1px solid var(--warn); background:color-mix(in srgb,var(--warn) 10%,var(--card)); color:var(--ink); border-radius:12px; padding:14px 18px; }
+.live-workspace .live-mono { font-family:var(--font-mono); font-variant-numeric:tabular-nums; }
+.live-disconnect-banner { border:1px solid var(--warn-border); background:var(--warn-bg); color:var(--ink); border-radius:12px; padding:14px 18px; }
 .live-trade-grid { display:grid; grid-template-columns:minmax(0,1.45fr) minmax(0,1fr); gap:16px; }
 .live-trade-top { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:flex-end; gap:14px; margin-bottom:14px; }
 .live-pnl-big { font-size:30px; font-weight:700; letter-spacing:-.04em; line-height:1.1; }
@@ -28,7 +28,7 @@
 .live-fork-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:10px; margin-top:12px; }
 .live-fork-btn { flex-direction:column; align-items:flex-start; text-align:left; padding:12px; min-height:92px; position:relative; overflow:hidden; background:var(--raise); color:var(--ink); }
 .live-fork-btn.live-fork-default { border-color:var(--c30); }
-.live-fork-bar { position:absolute; left:0; bottom:0; height:3px; background:var(--c30); transition:width 1s linear; }
+.live-fork-bar { position:absolute; inset:auto 0 0 0; height:3px; background:var(--c30); transform-origin:left center; transition:transform 1s linear; }
 .live-timeline { display:flex; flex-direction:column; gap:10px; max-height:320px; overflow:auto; }
 .live-timeline li { display:flex; gap:10px; font-size:12px; border-left:2px solid var(--edge); padding-left:10px; }
 .live-timeline time { color:var(--ink3); white-space:nowrap; font-size:11px; }
@@ -63,7 +63,7 @@
   .live-fork-bar { transition:none; }
 }
 
-.live-workspace { max-width:1380px; gap:14px; }
+.live-workspace { max-width:var(--workspace-max); gap:16px; }
 .live-workspace > .screen-heading { margin-bottom:4px; }
 .live-header-tools { display:grid; justify-items:end; gap:5px; }
 .live-header-tools > p { font-size:11px; }
@@ -126,10 +126,10 @@
 .live-holdings > .live-header { margin-bottom:16px; align-items:start; }
 .live-holdings .live-header h2 { margin-bottom:4px; font-size:22px; }
 .live-holdings .live-seg { background:transparent; padding:0; gap:6px; }
-.live-holdings .live-seg button { min-height:34px; padding-inline:12px; color:var(--ink); }
+.live-holdings .live-seg button { min-height:var(--control-sm); padding-inline:12px; color:var(--ink); }
 .live-holdings .live-seg button[aria-pressed="true"] {
-  background:color-mix(in srgb,var(--c30) 12%,var(--card));
-  border-color:color-mix(in srgb,var(--c30) 42%,var(--edge)); color:var(--c30); box-shadow:none;
+  background:var(--accent-bg);
+  border-color:var(--accent-border); color:var(--c30); box-shadow:none;
 }
 .holding-side {
   display:inline-block; border:1px solid var(--edge); border-radius:999px;

@@ -34,7 +34,7 @@ function ForkDefaultChoice({ trade, fork, choose, submitChoice, secondsLeft, tot
         <span><kbd>1</kbd> Default</span>
         <strong>Keep plan</strong>
         <span>Hold {fork.remaining_quantity} for ${fork.next_target}. Stop stays at ${trade.current_stop ?? "—"}.</span>
-        <span className="live-fork-bar" style={{ width: `${(secondsLeft / totalSec) * 100}%` }} />
+        <span className="live-fork-bar" style={{ transform: `scaleX(${Math.max(0, Math.min(1, secondsLeft / totalSec))})` }} />
       </ForkChoiceButton>;
 }
 

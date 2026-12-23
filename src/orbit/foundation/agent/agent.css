@@ -77,11 +77,11 @@
 .agent-thesis .agent-upload { border-color:var(--edge); padding:10px; }
 .agent-thesis .agent-upload p { margin:0; }
 .thesis-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; align-items:end; }
-.thesis-fields > label { display:grid; gap:5px; min-width:0; font-size:12px; font-weight:600; color:var(--ink2); }
-.thesis-fields input { min-height:38px; width:100%; font-size:13px; }
-.thesis-fields .workspace-picker { display:grid; gap:5px; width:100%; align-items:stretch; }
+.thesis-fields > label { display:grid; gap:6px; min-width:0; font-size:12px; font-weight:600; color:var(--ink2); }
+.thesis-fields input { min-height:var(--control-md); width:100%; font-size:13px; }
+.thesis-fields .workspace-picker { display:grid; gap:6px; width:100%; align-items:stretch; }
 .thesis-fields .workspace-picker > label { font-size:12px; font-weight:600; color:var(--ink2); }
-.thesis-fields .workspace-picker select { min-height:38px; width:100%; background:var(--card); font-size:13px; }
+.thesis-fields .workspace-picker select { min-height:var(--control-md); width:100%; background:var(--card); font-size:13px; }
 .thesis-submit { display:flex; flex-wrap:wrap; gap:7px; justify-content:flex-end; margin-top:4px; }
 @media(max-width:730px) { .thesis-grid, .thesis-fields { grid-template-columns:minmax(0,1fr); } }
 
@@ -131,18 +131,22 @@
 .dock-coaching-header strong { font-size:13px; color:var(--on30); }
 .dock-coaching-privacy, .dock-coaching-summary { margin:0; font-size:12px; color:var(--on30muted); line-height:1.4; }
 .dock-coaching-summary { padding:6px 9px; border-radius:6px; background:color-mix(in srgb,var(--s30) 60%,transparent); color:var(--on30); font-variant-numeric:tabular-nums; }
-.coaching-checks { margin:0; padding:0; list-style:none; display:grid; gap:6px; font-size:12px; }
-.coaching-checks li { padding:7px 9px; border-radius:7px; border-left:3px solid var(--c10); background:color-mix(in srgb,var(--s30) 50%,transparent); }
-.coaching-checks li[data-severity=warn] { border-left-color:var(--warn); }
-.coaching-checks li[data-severity=risk] { border-left-color:var(--down); }
+.coaching-checks { margin:0; padding:0; list-style:none; display:grid; gap:8px; font-size:12px; }
+.coaching-checks li { padding:8px 12px; border-radius:8px; border-left:3px solid var(--s30edge); background:color-mix(in srgb,var(--s30) 50%,transparent); }
+.coaching-checks li[data-severity=warn],
+.coaching-checks li[data-severity=warning] { border-left-color:var(--warn); }
+.coaching-checks li[data-severity=risk],
+.coaching-checks li[data-severity=error] { border-left-color:var(--down); }
+.coaching-checks li[data-severity=highlight],
+.coaching-checks li[data-severity=action] { border-left-color:var(--c10); }
 .coaching-checks strong { display:block; color:var(--on30); }
-.coaching-checks p { margin:2px 0 0; color:var(--on30muted); line-height:1.4; }
-.dock-coaching-body { margin:0; padding-top:4px; font-size:13px; line-height:1.5; color:var(--on30); border-top:1px solid var(--s30edge); }
+.coaching-checks p { margin:3px 0 0; color:var(--on30muted); line-height:1.45; }
+.dock-coaching-body { margin:0; padding-top:6px; font-size:13px; line-height:1.5; color:var(--on30); border-top:1px solid var(--s30edge); }
 
-.dock-coaching.dock-review { margin-block:2px 12px; padding:0; border:0; background:transparent; overflow-wrap:anywhere; }
-.dock-review-actions, .dock-review-explain { display: grid; gap: 6px; }
+.dock-coaching.dock-review { margin-block:4px 12px; padding:0; border:0; background:transparent; overflow-wrap:anywhere; }
+.dock-review-actions, .dock-review-explain { display: grid; gap: 8px; }
 .dock-review-actions button, .dock-review-explain button { justify-self: start; }
-.dock-review .coaching-checks button { margin-block-start: 6px; }
+.dock-review .coaching-checks button { margin-block-start: 8px; }
 
 .dock-review button.agent-next-action {
   display:inline-flex; align-items:center; gap:4px; justify-self:start;
@@ -151,6 +155,6 @@
 .dock-review button.agent-next-action:hover { text-decoration:underline; }
 
 .dock-review .dock-coaching-header strong { margin-right:auto; }
-.agent-dock .dock-review .dock-coaching-header button { background:transparent; padding:4px; border:0; min-height:30px; font-size:12px; }
+.agent-dock .dock-review .dock-coaching-header button { background:transparent; padding:4px 6px; border:0; min-height:var(--control-sm); font-size:12px; }
 .agent-dock .dock-review .dock-coaching-header button:last-child { flex-shrink:0; }
 .dock-review .agent-start { margin-top:4px; }
