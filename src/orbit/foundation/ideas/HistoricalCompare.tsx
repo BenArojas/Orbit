@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
 import { parallaxApi } from "@/modules/parallax/api";
@@ -8,7 +8,7 @@ import { CompareCanvasPlot } from "./CompareCanvasPlot";
 
 const PERIOD_ITEMS = (["1M", "3M", "6M", "1Y"] as const).map((p) => ({ value: p, label: p }));
 
-export default function HistoricalCompare({ name }: { name: Candidate }) {
+export default function HistoricalCompare({ name, onSectorChange }: { name: Candidate; onSectorChange?: (symbol: string | null) => void }) {
   const [period, setPeriod] = useState<Period>("3M");
   const [benchmark, setBenchmark] = useState("market");
   const [peerText, setPeerText] = useState("");
@@ -27,6 +27,7 @@ export default function HistoricalCompare({ name }: { name: Candidate }) {
     retry: false,
   });
   const data = query.data;
+  useEffect(() => { onSectorChange?.(data?.sector_symbol ?? null); }, [data?.sector_symbol, onSectorChange]);
   const comparisons: { id: string; label: string; color: string; comparison: Comparison }[] = data ? [
     { id: "market", label: "SPY", color: "var(--ink2)", comparison: data.market },
     { id: "sector", label: data.sector_symbol ?? "Sector unavailable", color: "var(--warn)", comparison: data.sector },
@@ -71,7 +72,7 @@ export default function HistoricalCompare({ name }: { name: Candidate }) {
     {data && <>
       <div className="compare-verdict" role="status">
         <div>
-          <strong>{available ? `${result.verdict === "in_line" ? "In line with" : result.verdict === "leading" ? "Leading" : "Lagging"} ${selected?.label}` : "Comparison unavailable"}</strong>
+          <strong data-verdict={available ? result.verdict : undefined}>{available ? `${result.verdict === "in_line" ? "In line with" : result.verdict === "leading" ? "Leading" : "Lagging"} ${selected?.label}` : "Comparison unavailable"}</strong>
           <p>{available ? `${result.point_difference >= 0 ? "+" : ""}${result.point_difference.toFixed(2)} pts over ${period} (${result.from} to ${result.to})` : result?.reason ?? selected?.comparison.reason ?? "Insufficient aligned history"}</p>
         </div>
         <span className="compare-flag">{selected?.comparison.flag === "rs_leads_price" ? "RS new high before price · early strength" : selected?.comparison.flag === "aligned_highs" ? "RS and price at aligned highs" : selected?.comparison.flag === "none" ? "No early-strength flag" : "Needs 252 aligned sessions for new-high check"}</span>

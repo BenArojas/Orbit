@@ -166,6 +166,43 @@ function FetchedSectorStrip(props: {
   return <FullSectorStrip data={query.data} {...props} />;
 }
 
+function SectorPill({
+  row,
+  val,
+  active,
+  interactive,
+  onClick,
+}: {
+  row: SectorRotationRow;
+  val: number | null;
+  active: boolean;
+  interactive: boolean;
+  onClick?: () => void;
+}) {
+  const tone = val === null ? "flat" : val > 0.25 ? "up" : val < -0.25 ? "down" : "flat";
+  const label = val === null ? "—" : `${val >= 0 ? "+" : ""}${val.toFixed(1)} pp`;
+  const title = `${row.name} (${row.symbol}) vs SPY`;
+  const content = (
+    <>
+      <span className="sector-pill-sym">{row.symbol}</span>
+      <small className="sector-pill-name">{row.name}</small>
+      <strong className="sector-pill-val">{label}</strong>
+    </>
+  );
+  if (interactive) {
+    return (
+      <button type="button" className="sector-pill" data-tone={tone} data-active={active || undefined} onClick={onClick} title={title}>
+        {content}
+      </button>
+    );
+  }
+  return (
+    <div className="sector-pill" data-tone={tone} data-active={active || undefined} title={title}>
+      {content}
+    </div>
+  );
+}
+
 function FullSectorStrip({
   data,
   highlightSector,
@@ -180,7 +217,7 @@ function FullSectorStrip({
   onSelect?: (symbol: string | null) => void;
 }) {
   const [windowKey, setWindowKey] = useState<SectorRotationWindow>("1m");
-
+  const interactive = Boolean(onSelect || onSelectSector);
   const sorted = [...data].sort((a, b) => (rsValue(b, windowKey) ?? -999) - (rsValue(a, windowKey) ?? -999));
 
   return (
@@ -197,26 +234,19 @@ function FullSectorStrip({
       </div>
       <div className="sector-strip-grid">
         {sorted.map((row) => {
-          const val = rsValue(row, windowKey);
-          const tone = val === null ? "flat" : val > 0.25 ? "up" : val < -0.25 ? "down" : "flat";
           const active = (selectedSymbol ?? highlightSector) === row.symbol;
           return (
-            <button
+            <SectorPill
               key={row.symbol}
-              type="button"
-              className="sector-pill"
-              data-tone={tone}
-              data-active={active || undefined}
+              row={row}
+              val={rsValue(row, windowKey)}
+              active={active}
+              interactive={interactive}
               onClick={() => {
                 onSelectSector?.(row);
                 onSelect?.(active ? null : row.symbol);
               }}
-              title={`${row.name} (${row.symbol}) vs SPY`}
-            >
-              <span>{row.symbol}</span>
-              <small>{row.name}</small>
-              <strong>{val === null ? "—" : `${val >= 0 ? "+" : ""}${val.toFixed(1)} pp`}</strong>
-            </button>
+            />
           );
         })}
       </div>

@@ -32,6 +32,7 @@ export interface StrengthReading {
   start: number;
   asOf: number;
   forming: boolean;
+  anchoredAtOpen: boolean;
 }
 
 export interface StrengthWindow {

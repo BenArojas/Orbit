@@ -20,12 +20,21 @@ export function compareStrength(stock: readonly StrengthBar[], benchmark: readon
   });
   const first = pairs[0];
   const latest = pairs[pairs.length - 1];
-  if (!first || !latest || (window ? first.bar.time !== window.open : pairs.length < 2)) return null;
-  const stockStart = window ? first.bar.open : first.bar.close;
-  const benchmarkStart = window ? first.reference.open : first.reference.close;
+  if (!first || !latest) return null;
+  const anchoredAtOpen = Boolean(window && first.bar.time === window.open);
+  if (!anchoredAtOpen && pairs.length < 2) return null;
+  const stockStart = anchoredAtOpen ? first.bar.open : first.bar.close;
+  const benchmarkStart = anchoredAtOpen ? first.reference.open : first.reference.close;
   if (stockStart <= 0 || benchmarkStart <= 0) return null;
   const stockChange = (latest.bar.close / stockStart - 1) * 100;
   const benchmarkChange = (latest.reference.close / benchmarkStart - 1) * 100;
-  return { stockChange, benchmarkChange, gap: stockChange - benchmarkChange, start: first.bar.time,
-    asOf: latest.bar.time, forming: !latest.bar.complete };
+  return {
+    stockChange,
+    benchmarkChange,
+    gap: stockChange - benchmarkChange,
+    start: first.bar.time,
+    asOf: latest.bar.time,
+    forming: !latest.bar.complete,
+    anchoredAtOpen,
+  };
 }

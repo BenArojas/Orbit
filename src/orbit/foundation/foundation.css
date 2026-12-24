@@ -49,7 +49,7 @@
 }
 .plan-agent-shell { height:100dvh; min-height:500px; display:flex; flex-direction:column; background:var(--c60); }
 .plan-agent-shell button, .foundation-palette button { cursor:pointer; min-height:var(--control-md); border-radius:8px; padding:6px 12px; font-weight:600; display:inline-flex; align-items:center; justify-content:center; gap:8px; transition:background var(--fast) var(--ease-out),color var(--fast) var(--ease-out),border-color var(--fast) var(--ease-out),transform var(--fast) var(--ease-out); }
-.plan-agent-shell button:not(:disabled):not(.discovery-row):not(.review-row):not(.setup-list-row):not([role="tab"]):active,
+.plan-agent-shell button:not(:disabled):not(.discovery-row):not(.review-row):not(.setup-list-row):not(.strength-card):not([role="tab"]):active,
 .foundation-palette button:not(:disabled):active { transform:scale(.97); }
 .plan-agent-shell button:disabled { cursor:default; opacity:.55; }
 .plan-agent-shell :focus-visible, .foundation-palette :focus-visible { outline:2px solid var(--c30); outline-offset:2px; }
