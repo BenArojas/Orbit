@@ -16,6 +16,7 @@ const setup: NativeControl[] = ["whySetup", "chartButton", "compareButton"];
 const alert: NativeControl[] = ["alertDirection", "alertPrice", "createAlert"];
 const stock: NativeControl[] = ["entryLimit", "protectiveStop", "riskBudget", "targets", "target1", "target2", "estimatedSize"];
 const option: NativeControl[] = ["optionPremium", "riskBudget"];
+const setupActions = ["showRules", "openChart", "compareSetups", "openWatchlists", "draftSetupPlan"] as const;
 
 function activeForm(visible: NativeControl[]) {
   if (visible.includes("alertPrice")) return alert;
@@ -33,7 +34,7 @@ export function agentControls(visible: NativeControl[], target?: RegisteredRevie
   if (step && !(step.action === "prepareAlert" && visible.includes("alertPrice"))) controls.push(step.action);
   if (target.selection.kind === "setup") {
     for (const action of target.commands?.available ?? []) {
-      if (["showRules", "openChart", "compareSetups", "openWatchlists"].includes(action) && action !== step?.action) {
+      if ((setupActions as readonly string[]).includes(action) && action !== step?.action) {
         controls.push(action);
       }
     }

@@ -1,16 +1,20 @@
-import type { AgentControl } from "@/types/agentControls";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { agentApi } from "@/services/agentApi";
-import { useReviewDialogue } from "./useReviewDialogue";
 import type { AgentStatus } from "@/types/agent";
+import type { AgentControl } from "@/types/agentControls";
 import type { RegisteredReview, ReviewSnapshot } from "@/types/agentReview";
+import { isLocalDraftReview } from "./domain/reviewSubject";
+import { useReviewDialogue } from "./useReviewDialogue";
 
 interface StoredReview { key: string; label: string; snapshot: ReviewSnapshot }
 interface RequestState {
   key: string;
   mode: "local" | "explanation";
+  background?: boolean;
   controller: AbortController;
 }
+
+const STRUCTURAL_GRACE_MS = 85_000;
 
 function localSnapshot(target: RegisteredReview, status: ReviewSnapshot["status"]): ReviewSnapshot {
   return {
@@ -50,45 +54,53 @@ function useReviewExpiry(key: string | undefined, deadline: number, occupied: bo
   return stale;
 }
 
-export function useAgentReview(target: RegisteredReview | undefined, broker: string | undefined, runtime: AgentStatus | undefined, occupied: boolean, open = false) {
+function canExplainSnapshot(
+  target: RegisteredReview | undefined,
+  visible: ReviewSnapshot | undefined,
+  runtime: AgentStatus | undefined,
+  stale: boolean,
+  open: boolean,
+  deadline: number,
+) {
+  const isSetup = Boolean(target && "selection" in target && (target.selection.kind === "setup" || target.selection.kind === "chart"));
+  const withinGrace = !stale || (Boolean(open && isSetup) && Number.isFinite(deadline) && Date.now() - deadline < STRUCTURAL_GRACE_MS);
+  return withinGrace && visible?.status === "ready" && !!visible.review_id && runtime?.credential === "configured";
+}
+
+export function useAgentReview(
+  target: RegisteredReview | undefined, broker: string | undefined,
+  runtime: AgentStatus | undefined, occupied: boolean, open = false,
+) {
   const key = useReviewKey(target, broker, runtime);
+  const localOnly = isLocalDraftReview(target);
   const ref = useRef<RequestState | null>(null);
   const refreshOnExpiry = useRef(false);
   const [stored, setStored] = useState<StoredReview>();
   const [pending, setPending] = useState<RequestState | null>(null);
-  useLayoutEffect(() => () => {
-    ref.current?.controller.abort();
-    ref.current = null;
-    refreshOnExpiry.current = false;
-  }, [key]);
-  const current = key && stored?.key === key ? stored.snapshot : undefined;
-  const dialogue = useReviewDialogue(key, current?.review_id);
-  const deadline = current?.valid_until ? Date.parse(current.valid_until) : NaN;
+  useLayoutEffect(() => () => { ref.current?.controller.abort(); ref.current = null; refreshOnExpiry.current = false; }, [key]);
+  const matched = localOnly && target ? localSnapshot(target, "ready") : (key && stored?.key === key ? stored.snapshot : undefined);
+  const dialogue = useReviewDialogue(key);
+  const deadline = matched?.valid_until ? Date.parse(matched.valid_until) : NaN;
   const shared = { key, ref, setPending, occupied };
-  const load = () => loadLocal(target, shared, setStored, dialogue.clear);
-  const run = () => {
-    const request = load();
-    if (request) refreshOnExpiry.current = true;
-    return request;
-  };
+  const load = (clearDialogue: boolean, autoRearm: boolean) =>
+    loadLocal(target, shared, setStored, clearDialogue ? dialogue.clear : undefined, autoRearm, refreshOnExpiry);
+  const run = () => { const req = load(true, false); if (req) refreshOnExpiry.current = true; return req; };
   const stale = useReviewExpiry(key, deadline, occupied, () => {
-    ref.current?.controller.abort();
-    ref.current = null;
-    setPending(null);
-    if (refreshOnExpiry.current) {
-      refreshOnExpiry.current = false;
-      void load();
-    }
+    if (ref.current?.mode === "local") { ref.current.controller.abort(); ref.current = null; setPending(null); }
+    if (refreshOnExpiry.current && ref.current?.mode !== "explanation") { refreshOnExpiry.current = false; void load(false, open); }
   });
-  useLocalReview(open && !occupied && !current && !stale && pending?.key !== key ? key : undefined, run);
-  const canExplain = !stale && current?.status === "ready" && !!current.review_id && runtime?.credential === "configured";
-  const explain = (message?: string, includeHistory = true, controls?: AgentControl[]) => canExplain && !(deadline <= Date.now())
-    ? explainReview(target, current, runtime, shared, setStored, dialogue.ask, includeHistory, message, controls) : undefined;
+  useLocalReview(!localOnly && open && !occupied && !matched && !stale && pending?.key !== key ? key : undefined, run);
+  const keepStale = Boolean(open && matched?.status === "ready");
+  const visible = stale && !keepStale ? undefined : matched;
+  const canExplain = canExplainSnapshot(target, visible, runtime, stale, open, deadline);
+  const explain = (msg?: string, incHist = true, ctrls?: AgentControl[]) =>
+    canExplain ? explainReview(target, visible, runtime, shared, setStored, dialogue.ask, incHist, msg, ctrls) : undefined;
+  const curPending = pending !== null && pending.key === key && pending === ref.current;
   return {
-    run, explain, canExplain, current: stale ? undefined : current,
-    previous: stored && (stored.key !== key || stale) ? stored.label : undefined,
-    dialogue, explanation: stale ? undefined : dialogue.exchanges[dialogue.exchanges.length - 1]?.reply,
-    pending: pending?.key === key && pending === ref.current ? pending?.mode : undefined,
+    run, explain, canExplain, current: visible, refreshing: Boolean(curPending && pending.background),
+    previous: !localOnly && stored && (stored.key !== key || (stale && !keepStale)) ? stored.label : undefined,
+    dialogue, explanation: stale && !keepStale ? undefined : dialogue.exchanges[dialogue.exchanges.length - 1]?.reply,
+    pending: curPending && !pending.background ? pending.mode : undefined,
   };
 }
 
@@ -110,11 +122,12 @@ type ReviewRequest = {
   occupied: boolean;
 };
 
-function foreground(request: ReviewRequest, mode: RequestState["mode"], work: (
-  signal: AbortSignal, key: string,
-) => Promise<void>) {
+function foreground(
+  request: ReviewRequest, mode: RequestState["mode"], background: boolean,
+  work: (signal: AbortSignal, key: string) => Promise<void>,
+) {
   if (!request.key || request.occupied || request.ref.current) return;
-  const entry = { key: request.key, mode, controller: new AbortController() };
+  const entry: RequestState = { key: request.key, mode, background, controller: new AbortController() };
   request.ref.current = entry;
   request.setPending(entry);
   return work(entry.controller.signal, entry.key).finally(() => {
@@ -125,34 +138,39 @@ function foreground(request: ReviewRequest, mode: RequestState["mode"], work: (
   });
 }
 
-function loadLocal(target: RegisteredReview | undefined, request: ReviewRequest, store: Store<StoredReview>, clear: () => void) {
+function loadLocal(
+  target: RegisteredReview | undefined, request: ReviewRequest, store: Store<StoredReview>,
+  clear: (() => void) | undefined, autoRearm: boolean, refreshOnExpiry: React.RefObject<boolean>,
+) {
   if (!target) return;
-  return foreground(request, "local", async (signal, key) => {
-    clear();
+  return foreground(request, "local", !clear, async (signal, key) => {
+    clear?.();
     if (!("selection" in target)) {
       store({ key, label: target.label, snapshot: localSnapshot(target, "ready") });
       return;
     }
     let snapshot: ReviewSnapshot | undefined;
-    try {
-      snapshot = (await agentApi.review(target.selection, signal)).review;
-    } catch {
-      snapshot = undefined;
+    try { snapshot = (await agentApi.review(target.selection, signal)).review; } catch { snapshot = undefined; }
+    if (!signal.aborted) {
+      const next = snapshot ?? localSnapshot(target, "unavailable");
+      if (autoRearm && next.status === "ready") refreshOnExpiry.current = true;
+      store({ key, label: target.label, snapshot: next });
     }
-    if (!signal.aborted) store({ key, label: target.label, snapshot: snapshot ?? localSnapshot(target, "unavailable") });
   });
 }
 
-function explainReview(target: RegisteredReview | undefined, current: ReviewSnapshot | undefined, runtime: AgentStatus | undefined,
-  request: ReviewRequest, store: Store<StoredReview>, ask: ReturnType<typeof useReviewDialogue>["ask"], includeHistory: boolean, message?: string, controls?: AgentControl[]) {
+function explainReview(
+  target: RegisteredReview | undefined, current: ReviewSnapshot | undefined, runtime: AgentStatus | undefined,
+  request: ReviewRequest, store: Store<StoredReview>, ask: ReturnType<typeof useReviewDialogue>["ask"],
+  includeHistory: boolean, message?: string, controls?: AgentControl[],
+) {
   if (!target || !("selection" in target) || !current?.review_id || !runtime) return;
   const { selection } = target;
   const reviewId = current.review_id;
   const starter = current.findings.some((finding) => finding.code === "setup_comparison_objection")
     ? "Why is this setup weaker, and what evidence supports or contradicts that reading?"
     : "Explain what matters in this review, the evidence for it, and what to check next.";
-  const question = message?.trim() || starter;
-  return foreground(request, "explanation", (signal, key) => ask(question, {
+  return foreground(request, "explanation", false, (signal, key) => ask(message?.trim() || starter, {
     signal, selection, reviewId, controls, connection: runtime.settings.connection,
     changed: snapshot => store({ key, label: target.label, snapshot }),
   }, includeHistory));

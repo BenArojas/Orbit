@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { agentApi } from "@/services/agentApi";
 import type { ProviderSelection, Screenshot, ThesisInput } from "@/types/agent";
+import type { ThesisParseRequest } from "@/types/agentThesis";
 import { PLANS_KEY } from "../plans/planKeys";
 
 export function thesisFields(notes: string) {
@@ -29,8 +30,11 @@ export function useThesis() {
     mutationFn: async ({ symbol, file, connection }: { symbol: string; file: File; connection: ProviderSelection }) =>
       agentApi.inspect(symbol, await readScreenshot(file), connection),
   });
+  const parse = useMutation({ mutationFn: (body: ThesisParseRequest) => agentApi.parseThesis(body) });
   const propose = useMutation({ mutationFn: (input: ThesisInput) => agentApi.propose(input) });
-  const accept = useMutation({ mutationFn: (id: string) => agentApi.accept(id),
-    onSuccess: () => client.invalidateQueries({ queryKey: PLANS_KEY }) });
-  return { inspect, propose, accept };
+  const accept = useMutation({
+    mutationFn: (id: string) => agentApi.accept(id),
+    onSuccess: () => client.invalidateQueries({ queryKey: PLANS_KEY }),
+  });
+  return { inspect, parse, propose, accept };
 }

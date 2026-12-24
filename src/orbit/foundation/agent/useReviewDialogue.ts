@@ -5,9 +5,9 @@ import type { OrbitMessage } from "@/types/orbitChat";
 import type { ReviewRequestBody } from "@/types/reviewDialogue";
 import { dockExchanges } from "./domain/orbitMessages";
 
-export function useReviewDialogue(scope?: string, reviewId?: string | null) {
+export function useReviewDialogue(scope?: string) {
   const [revision, restart] = useState(0);
-  const chat = useMemo(() => new Chat<OrbitMessage>({ transport: reviewChatTransport }), [scope, reviewId, revision]);
+  const chat = useMemo(() => new Chat<OrbitMessage>({ transport: reviewChatTransport }), [scope, revision]);
   const { messages } = useChat({ chat });
   useLayoutEffect(() => () => { void chat.stop(); }, [chat]);
   const exchanges = useMemo(() => dockExchanges(messages), [messages]);

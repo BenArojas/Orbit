@@ -4,6 +4,7 @@ import math
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from zoneinfo import ZoneInfo
 
 from domain.agent_challenge import build_options
@@ -16,7 +17,7 @@ from models.agent_comparison import (
     SetupPlaybookObservation,
     SetupRuleObservation,
 )
-from models.agent_review import ReviewFinding
+from models.agent_review import AgentDraftProposal, ReviewFinding
 from models.discovery import PriceObservation
 
 REVIEW_CODES = frozenset({
@@ -110,45 +111,48 @@ def _rule_finding(evidence: SetupReviewEvidence) -> ReviewFinding:
     playbook = evidence.setup_rules
     if playbook is None:
         return ReviewFinding(
-            code="setup_rules_missing", title="Playbook evidence unavailable",
-            detail="Select a playbook with a current Ideas evaluation.",
-            recheck="Refresh the selected setup and reopen the review.",
+            code="setup_rules_missing", title="No playbook selected",
+            detail="Choose a playbook in the setup panel to inspect its rule breakdown.",
+            recheck="Pick a playbook to check which rules pass or fall short.",
         )
-    rules = playbook.rules
-    if evidence.spread_expired:
-        rules = tuple(rule.model_copy(update={"state": "missing"}) if rule.rule == "spread_cents" else rule for rule in rules)
-    groups = {
-        state: [_RULE_LABELS[rule.rule] for rule in rules if rule.state == state]
-        for state in ("failed", "missing", "passed")
-    }
-    summaries = [f"{state.capitalize()}: {', '.join(labels)}" for state, labels in groups.items() if labels]
+    rules = tuple(
+        r.model_copy(update={"state": "missing"}) if (evidence.spread_expired and r.rule == "spread_cents") else r
+        for r in playbook.rules
+    )
+    groups = {s: [_RULE_LABELS[r.rule] for r in rules if r.state == s] for s in ("failed", "missing", "passed")}
+    summaries = [f"{s.capitalize()}: {', '.join(lbls)}" for s, lbls in groups.items() if lbls]
+    facts = [f"rule_{r.rule}_{r.state}" for r in rules]
     if groups["failed"]:
+        unmet = ", ".join(groups["failed"])
         return ReviewFinding(
-            code="setup_rules_failed", title="Why the setup is weaker",
-            detail="The selected playbook has at least one unmet rule.",
-            evidence=summaries, recheck="Recheck the unmet rules on the next verified evaluation.", severity="warning",
-            facts=[f"rule_{rule.rule}_{rule.state}" for rule in rules],
+            code="setup_rules_failed", title=f"{len(groups['passed'])} of {len(rules)} playbook rules pass",
+            detail=f"Held back by: {unmet}.", evidence=summaries,
+            recheck=f"Watch whether {unmet.lower()} improves on completed bars.", severity="warning", facts=facts,
+        )
+    if groups["missing"]:
+        missing_names = ", ".join(groups["missing"])
+        return ReviewFinding(
+            code="setup_rules_missing", title="Playbook data is still incomplete",
+            detail=f"Waiting on: {missing_names}.", evidence=summaries,
+            recheck=f"Verify {missing_names.lower()} before relying on this setup.", facts=facts,
         )
     return ReviewFinding(
-        code="setup_rules_missing" if groups["missing"] else "setup_rules_passed",
-        title="Playbook coverage is incomplete" if groups["missing"] else "Playbook rules matched",
-        detail="Rule results come from the current verified setup evaluation.",
-        evidence=summaries, recheck="Recheck the playbook after the next evidence refresh.",
-        facts=[f"rule_{rule.rule}_{rule.state}" for rule in rules],
+        code="setup_rules_passed", title=f"All {len(rules)} playbook rules pass",
+        detail="Confirmed on completed bars.", evidence=summaries, recheck="", facts=facts,
     )
 
 
 def _market_finding(evidence: SetupReviewEvidence) -> ReviewFinding:
     row = evidence.row
     sector = (
-        f"{row.sector_etf} weekly excess {evidence.sector:+.1f} percentage points"
-        if evidence.sector is not None else "Sector observation unavailable"
+        f"{row.sector_etf} 5-day excess {evidence.sector:+.1f}% vs SPY"
+        if evidence.sector is not None else "Sector strength unavailable"
     )
-    rs = f"Published RS percentile {evidence.rs:g}" if evidence.rs is not None else "Published RS rating unavailable"
+    rs = f"Published RS {evidence.rs:g}" if evidence.rs is not None else "Published RS unavailable"
     return ReviewFinding(
-        code="setup_market_context", title="Completed market evidence",
-        detail=f"{row.posture.capitalize()} market stance for {row.assessment_session}.",
-        evidence=[sector, rs], recheck="Recheck after the next completed market session and published RS update.",
+        code="setup_market_context", title="Market & sector backdrop",
+        detail=f"{row.posture.capitalize()} market stance ({row.assessment_session}).",
+        evidence=[sector, rs], recheck="",
         facts=[
             f"stance_{row.posture}",
             "sector_available" if evidence.sector is not None else "sector_missing",
@@ -160,14 +164,14 @@ def _market_finding(evidence: SetupReviewEvidence) -> ReviewFinding:
 def _chart_finding(evidence: SetupReviewEvidence) -> ReviewFinding:
     if evidence.observation is None:
         return ReviewFinding(
-            code="setup_chart_observation_missing", title="Chart observation unavailable",
-            detail="The verified setup evidence does not contain a completed bar for this timeframe.",
-            recheck="Check the completed bar for the active chart interval.",
+            code="setup_chart_observation_missing", title="No completed candle for this interval",
+            detail="Switch timeframes or wait for the current bar to close.",
+            recheck="Open the chart to inspect completed bars.",
         )
     return ReviewFinding(
-        code="setup_chart_observation", title="Latest verified chart observation",
-        detail=f"{evidence.timeframe} bar completed {evidence.observation.astimezone(ZoneInfo('America/New_York')):%Y-%m-%d %H:%M ET}.",
-        recheck="Check the next completed bar on this timeframe.",
+        code="setup_chart_observation", title="Completed bar verified",
+        detail=f"{evidence.timeframe} candle closed {evidence.observation.astimezone(ZoneInfo('America/New_York')):%Y-%m-%d %H:%M ET}.",
+        recheck="",
     )
 
 
@@ -176,23 +180,22 @@ def _price_finding(evidence: SetupReviewEvidence) -> ReviewFinding:
     quote = evidence.quote
     if evidence.spread_expired:
         return ReviewFinding(
-            code="setup_orb_spread_expired", title="Opening-range quote expired",
-            detail="Completed chart and market evidence are still available. The spread and price distance require a fresh book.",
-            recheck="Wait for a verified bid and ask and refresh the setup.",
+            code="setup_orb_spread_expired", title="Live bid/ask quote needed",
+            detail="Completed bar and market rules are ready, but opening-range spread needs a fresh quote.",
+            recheck="Wait for an active bid and ask quote.",
         )
     if quote is None or quote.last is None or structural is None or structural.level is None:
         return ReviewFinding(
-            code="setup_price_distance_missing", title="Live price distance unavailable",
-            detail="A fresh live price and a verified playbook level are both required.",
-            recheck="Recheck the quote and playbook level after the next evaluation.",
+            code="setup_price_distance_missing", title="Live distance to trigger unavailable",
+            detail="Needs both an active quote and a playbook reference price.",
+            recheck="",
         )
     distance = (quote.last / structural.level - 1) * 100
     direction = "above" if distance > 0 else ("below" if distance < 0 else "at")
     return ReviewFinding(
-        code="setup_price_distance", title="Live distance to the playbook level",
-        detail=f"Latest price {quote.last:g}, playbook level {structural.level:g}, distance {distance:+.2f}%.",
-        evidence=[f"Quote observed {quote.received_at}"],
-        recheck="Recheck against a fresh live quote.", facts=[f"price_{direction}_level"],
+        code="setup_price_distance", title="Distance to reference level",
+        detail=f"Last ${quote.last:g} vs ${structural.level:g} pivot ({distance:+.2f}%).",
+        evidence=[], recheck="", facts=[f"price_{direction}_level"],
     )
 
 
@@ -224,18 +227,18 @@ def _comparison_finding(ready: ComparisonReadyResult) -> ReviewFinding:
     options = build_options(ready)
     if not options:
         return ReviewFinding(
-            code="setup_comparison_no_objection", title="No verified peer objection",
-            detail="The comparable factors do not show a peer advantage.",
-            recheck="Recheck when the verified comparison refreshes.",
+            code="setup_comparison_no_objection", title="Leads compared peers",
+            detail="No compared peer beats this setup on sector strength or published RS.",
+            recheck="",
         )
     names = {candidate.alias: candidate.symbol for candidate in ready.snapshot.candidates}
     counts = Counter(option.peer_alias for option in options)
     if len(counts) > 1 and all(option.counterpoint_fact_id for option in options):
         return ReviewFinding(
-            code="setup_comparison_balanced", title="The comparison is balanced",
-            detail="Each peer advantage has a verified counterpoint for the selected setup.",
+            code="setup_comparison_balanced", title="Trade-off across compared peers",
+            detail="Each peer advantage is offset by a counterpoint in favor of the selected setup.",
             evidence=sorted(_objection_line(option, names[option.peer_alias]) for option in options),
-            recheck="Recheck both factors after the next completed sector session and published RS update.",
+            recheck="",
             facts=_objection_facts(options),
         )
     selected = max(options, key=lambda option: (
@@ -246,7 +249,7 @@ def _comparison_finding(ready: ComparisonReadyResult) -> ReviewFinding:
         else "Recheck the next published RS update."
     )
     return ReviewFinding(
-        code="setup_comparison_objection", title="What weakens the selected setup",
+        code="setup_comparison_objection", title="Peer comparison trade-off",
         detail=_objection_line(selected, names[selected.peer_alias]), recheck=recheck,
         facts=_objection_facts((selected,)),
     )
@@ -258,15 +261,15 @@ def evaluate_setup(evidence: SetupReviewEvidence) -> list[ReviewFinding]:
         findings.append(_comparison_finding(evidence.comparison))
     elif evidence.comparison_requested:
         findings.append(ReviewFinding(
-            code="setup_comparison_unavailable", title="Comparison evidence unavailable",
-            detail="The selected setups lack a current, verified comparison for this playbook.",
-            recheck="Refresh the selected playbook and peers.",
+            code="setup_comparison_unavailable", title="Peer comparison unavailable",
+            detail="Compared peers do not share a current verified evaluation for this playbook.",
+            recheck="Refresh comparison in Setups.",
         ))
     if evidence.row.filter_state == "filtered" and evidence.playbook is None:
         findings.append(ReviewFinding(
-            code="setup_scanner_filtered", title="Outside your scanner filters",
-            detail="The broker returned this symbol, but it did not pass the active scanner filters.",
-            facts=["scanner_filtered"], recheck="Check price, average dollar volume and daily range in Scanner.",
+            code="setup_scanner_filtered", title="Outside active scanner filters",
+            detail="This stock did not meet your price, dollar-volume, or daily-swing filter.",
+            facts=["scanner_filtered"], recheck="Check price, volume, and swing settings in Scanner.",
         ))
     else:
         findings.append(_rule_finding(evidence))
@@ -276,3 +279,37 @@ def evaluate_setup(evidence: SetupReviewEvidence) -> list[ReviewFinding]:
     if evidence.playbook is not None:
         findings.append(_price_finding(evidence))
     return findings
+
+
+def _snap_cent(val: Decimal, mode=ROUND_CEILING) -> Decimal:
+    return (val / Decimal("0.01")).to_integral_value(rounding=mode) * Decimal("0.01")
+
+
+def derive_draft_proposal(evidence: SetupReviewEvidence) -> AgentDraftProposal | None:
+    rules = evidence.setup_rules
+    anchor = rules.level if rules and rules.level is not None else (
+        evidence.quote.last if evidence.quote and evidence.quote.last else None
+    )
+    if anchor is None or not math.isfinite(anchor) or anchor <= 0:
+        return None
+    horizon = "intraday" if evidence.playbook == "orb" else "swing"
+    base = Decimal(str(round(anchor, 4)))
+    trigger = _snap_cent(base + Decimal("0.01"), ROUND_CEILING)
+    entry = _snap_cent(trigger + Decimal("0.01"), ROUND_CEILING)
+    stop_pct = Decimal("0.015") if horizon == "intraday" else Decimal("0.035")
+    stop = _snap_cent(entry * (Decimal("1") - stop_pct), ROUND_FLOOR)
+    if stop <= 0 or stop >= trigger:
+        return None
+    risk = entry - stop
+    t1 = _snap_cent(entry + risk, ROUND_CEILING)
+    t2 = _snap_cent(entry + Decimal("2") * risk, ROUND_CEILING)
+    return AgentDraftProposal(
+        conid=evidence.row.conid,
+        symbol=evidence.row.symbol,
+        playbook=evidence.playbook,
+        horizon=horizon,
+        trigger=f"{trigger:.2f}",
+        entry=f"{entry:.2f}",
+        stop=f"{stop:.2f}",
+        targets=[f"{t1:.2f}", f"{t2:.2f}"],
+    )

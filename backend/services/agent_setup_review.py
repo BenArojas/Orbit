@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from pydantic import ValidationError
 
 from domain.agent_comparison import ComparisonDomainError, ResolutionScopeInput, _sector_map
-from domain.agent_setup_review import SetupReviewEvidence, evaluate_setup
+from domain.agent_setup_review import SetupReviewEvidence, derive_draft_proposal, evaluate_setup
 from models.agent_comparison import (
     ComparisonReadyResult,
     RegistryScopeGuard,
@@ -49,22 +49,22 @@ class _SetupRecords:
 def _unresolved(selection: SetupSelection, status: Unresolved) -> ReviewSnapshot:
     code, title, detail = {
         "insufficient": (
-            "setup_evidence_missing", "Verified setup evidence is missing",
-            "The active selection has no current verified setup or chart evidence.",
+            "setup_evidence_missing", "Waiting on market data",
+            "Completed-bar data for this ticker has not loaded yet.",
         ),
         "changed": (
-            "setup_evidence_changed", "Setup evidence changed",
-            "The active connection, selected contract, or evidence revision no longer matches.",
+            "setup_evidence_changed", "Setup data updated",
+            "The selected ticker, account connection, or playbook settings changed.",
         ),
         "unavailable": (
-            "setup_evidence_unavailable", "Verified setup evidence is unavailable",
-            "The saved setup references no longer resolve against the active evidence.",
+            "setup_evidence_unavailable", "Setup data needs a refresh",
+            "This ticker's scan snapshot expired or left the active filter.",
         ),
     }[status]
     return ReviewSnapshot(
         status=status, label="Chart review" if selection.kind == "chart" else "Setup review",
         findings=[ReviewFinding(
-            code=code, title=title, detail=detail, recheck="Refresh the active setup and request a new review.",
+            code=code, title=title, detail=detail, recheck="Click Refresh to re-evaluate current market data.",
         )],
     )
 
@@ -81,8 +81,21 @@ def _selection_refs(selection: SetupSelection) -> SetupEvidenceSelection:
     )
 
 
+def _resolve_registry_evidence(registry, refs, conid, guard, now, adapter, rs_members, watchlists, inspect_filtered):
+    scanner = getattr(adapter, "_market_scanner", None)
+    if refs.peer_refs:
+        return registry.resolve(
+            refs, guard, now, scanner=scanner, rs_conids=rs_members,
+            watchlist_conids=watchlists, require_fresh_spread=False, allow_filtered_review=inspect_filtered,
+        )
+    return registry.resolve_single_setup(
+        refs, conid, guard, now, scanner=scanner, rs_conids=rs_members,
+        watchlist_conids=watchlists, allow_filtered_review=inspect_filtered,
+    )
+
+
 async def _resolve_records(
-    refs: SetupEvidenceSelection, *, adapter: Any, db: Any, rs: Any, assessment: Any, inspect_filtered: bool,
+    refs: SetupEvidenceSelection, conid: int, *, adapter: Any, db: Any, rs: Any, assessment: Any, inspect_filtered: bool,
 ) -> _SetupRecords | Unresolved:
     registry: ComparisonRegistry | None = getattr(getattr(adapter, "_discovery_evidence", None), "comparisons", None)
     if registry is None:
@@ -93,7 +106,8 @@ async def _resolve_records(
         return "changed"
     generation = registry.generation
     try:
-        watchlists = await _load_watchlist_conids(db) if _needs_watchlist_check(refs, registry) else set()
+        need_wl = _needs_watchlist_check(refs, registry) or (not refs.peer_refs and refs.source in ("watchlists", "all"))
+        watchlists = await _load_watchlist_conids(db) if need_wl else set()
         settings = await _load_playbook_settings(db)
         rs_available, leader_revision, rs_values, rs_members = _extract_rs_state(rs)
         posture = _peek_assessment_state(assessment)
@@ -105,11 +119,7 @@ async def _resolve_records(
     if posture is None:
         return "insufficient"
     now = registry._now_utc().astimezone(timezone.utc)
-    resolved = registry.resolve(
-        refs, guard, now, scanner=getattr(adapter, "_market_scanner", None),
-        rs_conids=rs_members, watchlist_conids=watchlists, require_fresh_spread=False,
-        allow_filtered_review=inspect_filtered,
-    )
+    resolved = _resolve_registry_evidence(registry, refs, conid, guard, now, adapter, rs_members, watchlists, inspect_filtered)
     if not resolved.ok:
         return "unavailable"
     scope = ResolutionScopeInput(
@@ -255,7 +265,7 @@ async def _resolve_setup(
     except ValidationError:
         return _unresolved(selection, "unavailable")
     records = await _resolve_records(
-        refs, adapter=adapter, db=db, rs=rs, assessment=assessment,
+        refs, selection.conid, adapter=adapter, db=db, rs=rs, assessment=assessment,
         inspect_filtered=selection.playbook_id is None and not selection.peer_refs,
     )
     if isinstance(records, str):
@@ -274,6 +284,7 @@ async def _resolve_setup(
         status="ready", label=f"{row.symbol} {'chart' if selection.kind == 'chart' else 'setup'}",
         findings=findings, observed_at=evidence.observation, valid_until=_expiry(evidence, records),
         alert_proposal=_chart_alert(selection, evidence, records.now),
+        draft_proposal=derive_draft_proposal(evidence),
         fingerprint=_fingerprint(selection, records, findings),
     )
 

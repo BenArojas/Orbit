@@ -1,5 +1,5 @@
 import { Link, useLocation } from "react-router-dom";
-import { ArrowDownRight } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import type { RegisteredReview } from "@/types/agentReview";
 import { agentStarters } from "../domain/agentStarters";
 
@@ -17,9 +17,11 @@ export function AgentStart({ target, symbol, connected, pending, unavailable, on
   const { title, questions } = agentStarters(pathname, symbol, kind);
   return <div className="agent-start" role="group" aria-label="Suggested questions">
     <h3>{title}</h3>
-    <p>Choose a question to edit or write your own.</p>
-    {questions.map(question => <button type="button" key={question} onClick={() => onChoose(question)}>
-      {question}<ArrowDownRight size={15} aria-hidden="true" />
-    </button>)}
+    <p>Choose a prompt to edit or write your own.</p>
+    <div className="agent-prompt-pills">
+      {questions.map(question => <button type="button" key={question} className="agent-prompt-pill" onClick={() => onChoose(question)}>
+        {question}<ArrowUpRight size={14} aria-hidden="true" />
+      </button>)}
+    </div>
   </div>;
 }

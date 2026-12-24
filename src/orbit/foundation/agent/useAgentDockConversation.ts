@@ -1,20 +1,19 @@
-import type { AgentControl } from "@/types/agentControls";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Chat, useChat } from "@ai-sdk/react";
+import { useChat } from "@ai-sdk/react";
 import type { AgentWorkspace, ProviderSelection } from "@/types/agent";
-import type { OrbitChatRequest, OrbitMessage } from "@/types/orbitChat";
-import { orbitChatTransport } from "@/services/orbitChatTransport";
+import type { AgentControl } from "@/types/agentControls";
+import type { OrbitChatRequest } from "@/types/orbitChat";
+import { getOrCreateSessionChat, resetSessionChat } from "./domain/conversationStore";
 import { dockExchanges } from "./domain/orbitMessages";
 
 export function useAgentDockConversation(scope: string, ticker?: string | null) {
   const [message, setMessage] = useState("");
-  const [revision, restart] = useState(0);
-  const chat = useMemo(() => new Chat<OrbitMessage>({ transport: orbitChatTransport }), [scope, ticker, revision]);
+  const [revision, setRevision] = useState(0);
+  const chat = useMemo(() => getOrCreateSessionChat(scope, ticker), [scope, ticker, revision]);
   const { messages, status } = useChat({ chat });
   const pending = useRef<typeof chat | null>(null);
   const thread = useMemo(() => dockExchanges(messages), [messages]);
   useLayoutEffect(() => { setMessage(""); }, [scope]);
-  useLayoutEffect(() => () => { void chat.stop(); }, [chat]);
 
   function send(connection: ProviderSelection, workspace?: AgentWorkspace, includeHistory = false, controls?: AgentControl[]) {
     const question = message.trim();
@@ -28,5 +27,18 @@ export function useAgentDockConversation(scope: string, ticker?: string | null) 
     });
   }
 
-  return { message, setMessage, thread, messages, send, clear: () => restart(n => n + 1), sending: status === "submitted" || status === "streaming" };
+  function clear() {
+    resetSessionChat(scope, ticker);
+    setRevision(n => n + 1);
+  }
+
+  return {
+    message,
+    setMessage,
+    thread,
+    messages,
+    send,
+    clear,
+    sending: status === "submitted" || status === "streaming",
+  };
 }

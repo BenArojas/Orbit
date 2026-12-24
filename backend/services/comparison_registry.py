@@ -2,33 +2,38 @@
 from __future__ import annotations
 
 import hashlib
-import json
-import math
 import secrets
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
-from typing import Any, Callable, get_args
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 from domain.agent_setup_review import project_setup_playbooks
+from domain.comparison_records import (
+    PLAYBOOK_RULES,
+    VALID_POSTURES,
+    canonical_digest,
+    compute_row_content_digest,
+    extract_verified_playbooks,
+    finite_float,
+    normalize_filter_scope,
+    parse_iso_date,
+    parse_utc,
+)
 from models.agent_comparison import (
-    AllowedRuleName,
     BoardScopeRecord,
     ComparisonSelection,
     FilterScopeSnapshot,
-    PlaybookId,
     Posture,
     RegistryScopeGuard,
     ResolvedEvidence,
     RowEvidenceRecord,
     SectorObservationRecord,
     SectorStripRecord,
-    SetupPlaybookObservation,
+    SetupEvidenceSelection,
     SourceMembership,
-    VerifiedPlaybookRecord,
-    VerifiedRuleObservation,
 )
 from models.discovery import Evidence, EvidenceBatch
 from models.market_scanner import BoardSnapshot, ScannerHygieneFilters
@@ -44,19 +49,17 @@ MAX_ABSENCE_TRACKING = 512
 SECTOR_TTL_SEC = 120.0
 BOARD_TTL_SEC = 40.0
 
-_VALID_PLAYBOOKS = frozenset(get_args(PlaybookId))
-_VALID_POSTURES = frozenset(get_args(Posture))
-_ALLOWED_RULES = frozenset(get_args(AllowedRuleName))
-_PLAYBOOK_RULES = {
-    "lpb": {"published_rs", "above_sma_50", "above_sma_200", "sma_50_above_200",
-            "weekly_ema_zone_percent", "close_above_prior_high"},
-    "bo": {"above_sma_50", "base_days", "base_range_percent", "close_above_base_high",
-           "break_volume_ratio", "stop_distance_percent"},
-    "bor": {"above_sma_50", "verified_recent_breakout", "retest_distance_percent", "daily_close_holds_level"},
-    "ath": {"published_rs", "verified_ath_history", "new_high_within_weeks",
-            "retest_distance_percent", "daily_close_holds_old_ath"},
-    "orb": {"news_or_earnings_gap", "opening_high_set", "close_above_opening_high", "above_session_vwap", "spread_cents"},
-}
+__all__ = [
+    "BOARD_TTL_SEC",
+    "ComparisonRegistry",
+    "RowBatchProvenance",
+    "RowProvenance",
+    "SECTOR_TTL_SEC",
+    "Ticket",
+    "extract_scope_guard",
+    "extract_verified_playbooks",
+    "normalize_filter_scope",
+]
 
 
 @dataclass(frozen=True)
@@ -88,23 +91,9 @@ class RowBatchProvenance:
     rows_by_conid: dict[int, RowProvenance] = field(default_factory=dict)
 
 
-def normalize_filter_scope(filters: ScannerHygieneFilters) -> FilterScopeSnapshot:
-    return FilterScopeSnapshot(
-        min_price=float(filters.min_price),
-        min_avg_dollar_volume=float(filters.min_avg_dollar_volume),
-        min_daily_swing_pct=float(filters.min_daily_swing_pct),
-        max_daily_swing_pct=(
-            float(filters.max_daily_swing_pct) if filters.max_daily_swing_pct is not None else None
-        ),
-        limit=int(filters.limit),
-    )
-
-
 def extract_scope_guard(adapter: Any) -> RegistryScopeGuard | None:
     """Derive in-memory connection + hashed local account scope without retaining raw account IDs."""
-    if adapter is None or not callable(getattr(adapter, "is_connected", None)):
-        return None
-    if not adapter.is_connected():
+    if adapter is None or not callable(getattr(adapter, "is_connected", None)) or not adapter.is_connected():
         return None
     cid = getattr(adapter, "_connection_id", None)
     if not isinstance(cid, str) or not cid.strip():
@@ -132,109 +121,6 @@ def _local_single_account(adapter: Any) -> str | None:
             first = accounts[0]
             return first.strip() if isinstance(first, str) and first.strip() else None
     return None
-
-
-def _finite_float(value: Any) -> float | None:
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        num = float(value)
-    except (TypeError, ValueError):
-        return None
-    return num if math.isfinite(num) else None
-
-
-def _parse_iso_date(raw: Any) -> date | None:
-    if not isinstance(raw, str) or len(raw) != 10:
-        return None
-    try:
-        return date.fromisoformat(raw)
-    except ValueError:
-        return None
-
-
-def _parse_utc(raw: Any) -> datetime | None:
-    if not isinstance(raw, str) or not raw:
-        return None
-    try:
-        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        return None
-    return parsed.astimezone(timezone.utc)
-
-
-def extract_verified_playbooks(analysis: Any, posture: Posture | None = None) -> tuple[VerifiedPlaybookRecord, ...]:
-    """Project confirmed matching playbooks using a strict rule allowlist."""
-    if not isinstance(analysis, dict):
-        return ()
-    raw_playbooks = analysis.get("playbooks")
-    if not isinstance(raw_playbooks, list):
-        return ()
-    verified: list[VerifiedPlaybookRecord] = []
-    for pb in raw_playbooks:
-        rec = _verify_one_playbook(pb, posture)
-        if rec is not None:
-            verified.append(rec)
-    if len({p.playbook_id for p in verified}) != len(verified):
-        return ()
-    verified.sort(key=lambda item: item.playbook_id)
-    return tuple(verified)
-
-
-def _observation(rule: dict, posture: Posture | None) -> VerifiedRuleObservation | None:
-    name, value, required = rule["rule"], rule.get("value"), rule.get("required")
-    if name == "market_posture":
-        if value not in _VALID_POSTURES or (posture and value != posture):
-            return None
-        return VerifiedRuleObservation(rule=name) if isinstance(required, list) and value in required else None
-    if name in ("news_or_earnings_gap", "verified_ath_history"):
-        if required is not True or value is None or (name == "verified_ath_history" and value is not True):
-            return None
-        return VerifiedRuleObservation(rule=name)
-    threshold = _finite_float(required)
-    if threshold is None:
-        return None
-    if name == "new_high_within_weeks":
-        observed = _parse_iso_date(value)
-        return VerifiedRuleObservation(rule=name, threshold=threshold, observation_date=observed) if observed else None
-    numeric = _finite_float(value)
-    if numeric is None:
-        return None
-    return VerifiedRuleObservation(rule=name, numeric_value=numeric, threshold=threshold)
-
-
-def _verify_one_playbook(pb: Any, posture: Posture | None) -> VerifiedPlaybookRecord | None:
-    if not isinstance(pb, dict):
-        return None
-    pb_id = pb.get("id")
-    if pb_id not in _VALID_PLAYBOOKS or pb.get("match") is not True:
-        return None
-    rules = pb.get("rules")
-    if not isinstance(rules, list) or not rules:
-        return None
-    projected: list[VerifiedRuleObservation] = []
-    for rule in rules:
-        if not isinstance(rule, dict):
-            return None
-        name = rule.get("rule")
-        if name not in _ALLOWED_RULES or rule.get("pass") is not True or rule.get("coverage") != "known":
-            return None
-        observation = _observation(rule, posture)
-        if observation is None:
-            return None
-        projected.append(observation)
-    expected = _PLAYBOOK_RULES[pb_id] | {"market_posture"}
-    if len(projected) != len(expected) or {r.rule for r in projected} != expected:
-        return None
-    projected.sort(key=lambda r: r.rule)
-    return VerifiedPlaybookRecord(playbook_id=pb_id, rules=tuple(projected))
-
-
-def _canonical_digest(payload: dict[str, Any]) -> str:
-    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
 
 
 class ComparisonRegistry:
@@ -305,26 +191,17 @@ class ComparisonRegistry:
             return Ticket(valid=False, generation=self._generation, sequence=0, issued_mono=self._mono())
         self._active_scope = scope
         self._seq += 1
-        return Ticket(
-            valid=True,
-            generation=self._generation,
-            sequence=self._seq,
-            issued_mono=self._mono(),
-            scope=scope,
-        )
+        return Ticket(valid=True, generation=self._generation, sequence=self._seq, issued_mono=self._mono(), scope=scope)
 
     def _ticket_is_current(self, ticket: Ticket) -> bool:
         return (
-            ticket.valid
-            and ticket.scope is not None
+            ticket.valid and ticket.scope is not None
             and ticket.generation == self._generation
             and ticket.sequence > self._min_valid_seq
             and self._active_scope == ticket.scope
         )
 
-    def record_board(
-        self, ticket: Ticket, board: BoardSnapshot, filters: ScannerHygieneFilters,
-    ) -> None:
+    def record_board(self, ticket: Ticket, board: BoardSnapshot, filters: ScannerHygieneFilters) -> None:
         """Record the latest served fresh/partial board for a preset and normalized filter scope."""
         if not self._ticket_is_current(ticket) or board.state not in ("fresh", "partial") or not board.snapshot_id:
             return
@@ -358,11 +235,7 @@ class ComparisonRegistry:
         self._prune_boards()
 
     def _record_board_removals(
-        self,
-        key: tuple[str, FilterScopeSnapshot],
-        prev_conids: tuple[int, ...],
-        new_conids: tuple[int, ...],
-        seq: int,
+        self, key: tuple[str, FilterScopeSnapshot], prev_conids: tuple[int, ...], new_conids: tuple[int, ...], seq: int,
     ) -> None:
         present = set(new_conids)
         for conid in prev_conids:
@@ -385,28 +258,20 @@ class ComparisonRegistry:
             _, rec = self._boards.popitem(last=False)
             self._boards_by_id.pop(rec.snapshot_id, None)
 
-    def record_rows(
-        self,
-        ticket: Ticket,
-        batch: EvidenceBatch,
-        provenance: RowBatchProvenance,
-    ) -> EvidenceBatch:
+    def record_rows(self, ticket: Ticket, batch: EvidenceBatch, provenance: RowBatchProvenance) -> EvidenceBatch:
         """Record final evaluated rows and errors, returning a copy with optional evidence_refs."""
         if not self._ticket_is_current(ticket):
             return self._strip_row_refs(batch)
         assert ticket.scope is not None
         if batch.connection_id != ticket.scope.connection_id:
             return self._strip_row_refs(batch)
-
         for err in batch.errors:
             self._supersede_conid(err.conid, ticket.sequence)
-
-        new_items: list[Evidence] = []
-        now_utc = self._now_utc()
-        now_mono = self._mono()
-        for item in batch.items:
-            ref = self._record_one_row(ticket, batch, item, provenance, now_utc, now_mono)
-            new_items.append(item.model_copy(update={"evidence_ref": ref}))
+        now_utc, now_mono = self._now_utc(), self._mono()
+        new_items = [
+            item.model_copy(update={"evidence_ref": self._record_one_row(ticket, batch, item, provenance, now_utc, now_mono)})
+            for item in batch.items
+        ]
         return batch.model_copy(update={"items": new_items})
 
     def _strip_row_refs(self, batch: EvidenceBatch) -> EvidenceBatch:
@@ -423,98 +288,65 @@ class ComparisonRegistry:
             self._rows.pop(old_ref, None)
 
     def _record_one_row(
-        self,
-        ticket: Ticket,
-        batch: EvidenceBatch,
-        item: Evidence,
-        provenance: RowBatchProvenance,
-        now_utc: datetime,
-        now_mono: float,
+        self, ticket: Ticket, batch: EvidenceBatch, item: Evidence, provenance: RowBatchProvenance,
+        now_utc: datetime, now_mono: float,
     ) -> str | None:
         if ticket.sequence < self._row_latest_seq.get(item.conid, 0):
             return None
         row_prov = provenance.rows_by_conid.get(item.conid)
-        if row_prov is None:
-            self._supersede_conid(item.conid, ticket.sequence)
-            return None
-        rec = self._build_row_record(ticket, batch, item, provenance.assessment_session, row_prov, now_utc, now_mono)
+        rec = (
+            self._build_row_record(ticket, batch, item, provenance.assessment_session, row_prov, now_utc, now_mono)
+            if row_prov is not None else None
+        )
         if rec is None:
             self._supersede_conid(item.conid, ticket.sequence)
             return None
-
         self._put_bounded_seq(self._row_latest_seq, item.conid, ticket.sequence, MAX_SEQ_TRACKING)
         existing_ref = self._active_row_ref.get(item.conid)
         if existing_ref is not None:
             existing = self._rows.get(existing_ref)
             if (
-                existing is not None
-                and existing.content_digest == rec.content_digest
-                and existing.valid_until_utc > now_utc
-                and existing.valid_until_mono > now_mono
+                existing is not None and existing.content_digest == rec.content_digest
+                and existing.valid_until_utc > now_utc and existing.valid_until_mono > now_mono
             ):
                 self._rows.move_to_end(existing_ref)
                 return existing.evidence_ref
             self._rows.pop(existing_ref, None)
-
         self._evict_rows_if_needed(now_utc, now_mono)
         self._rows[rec.evidence_ref] = rec
         self._active_row_ref[item.conid] = rec.evidence_ref
         return rec.evidence_ref
-
-    def _row_content_digest(
-        self, batch: EvidenceBatch, item: Evidence, assessment_session: str | None,
-        row_prov: RowProvenance, posture: Posture | None, playbooks: tuple[VerifiedPlaybookRecord, ...],
-        valid_until: datetime, setup_playbooks: tuple[SetupPlaybookObservation, ...],
-    ) -> str:
-        return _canonical_digest({
-            "conid": item.conid, "symbol": item.symbol.upper(),
-            "sector_etf": item.sector_etf, "sector_source": item.sector_source,
-            "rs_percentile": _finite_float(item.rs_percentile), "filter_state": item.filter_state,
-            "filter_scope": row_prov.filter_scope.model_dump(mode="json") if row_prov.filter_scope else None,
-            "snapshot_id": batch.snapshot_id, "sources": row_prov.sources.model_dump(mode="json"),
-            "scan_session": batch.session_date, "daily_as_of": item.daily_as_of,
-            "intraday_as_of": item.intraday_as_of, "posture": posture,
-            "assessment_session": assessment_session, "rules_revision": batch.rules_revision,
-            "leader_revision": batch.leader_revision,
-            "verified_playbooks": [p.model_dump(mode="json") for p in playbooks],
-            "setup_playbooks": [p.model_dump(mode="json") for p in setup_playbooks],
-            "valid_until": valid_until.isoformat(),
-            "orb_spread_valid_until": (
-                row_prov.orb_spread_valid_until_utc.isoformat() if row_prov.orb_spread_valid_until_utc else None
-            ),
-        })
 
     def _build_row_record(
         self, ticket: Ticket, batch: EvidenceBatch, item: Evidence, assessment_session: str | None,
         row_prov: RowProvenance, now_utc: datetime, now_mono: float,
     ) -> RowEvidenceRecord | None:
         today_et = now_utc.astimezone(_ET_ZONE).date()
-        scan_d = _parse_iso_date(batch.session_date)
-        valid_until = _parse_utc(item.valid_until)
-        checked = _parse_utc(batch.checked_at)
+        scan_d, valid_until, checked = parse_iso_date(batch.session_date), parse_utc(item.valid_until), parse_utc(batch.checked_at)
         if checked is None or checked > now_utc or scan_d != today_et or valid_until is None or valid_until <= now_utc:
             return None
-        daily_d = _parse_iso_date(item.daily_as_of) if item.daily_as_of is not None else None
+        daily_d = parse_iso_date(item.daily_as_of) if item.daily_as_of is not None else None
         if daily_d is None or daily_d > scan_d:
             return None
-        if item.rs_percentile is not None and _finite_float(item.rs_percentile) is None:
+        if item.rs_percentile is not None and finite_float(item.rs_percentile) is None:
             return None
-        posture: Posture | None = batch.posture if batch.posture in _VALID_POSTURES else None
         if item.analysis.get("conid") != item.conid:
             return None
+        posture: Posture | None = batch.posture if batch.posture in VALID_POSTURES else None
         playbooks = extract_verified_playbooks(item.analysis, posture)
-        setup_playbooks = project_setup_playbooks(item.analysis, _PLAYBOOK_RULES)
+        setup_playbooks = project_setup_playbooks(item.analysis, PLAYBOOK_RULES)
         board = self._boards_by_id.get(batch.snapshot_id or "")
         preset = board.preset_id if board and board.filter_scope == row_prov.filter_scope else None
         remaining = max(0.0, (valid_until - now_utc).total_seconds())
-        digest = self._row_content_digest(
-            batch, item, assessment_session, row_prov, posture, playbooks, valid_until, setup_playbooks,
+        digest = compute_row_content_digest(
+            batch, item, assessment_session, row_prov.filter_scope, row_prov.sources,
+            posture, playbooks, setup_playbooks, row_prov.orb_spread_valid_until_utc,
         )
         return RowEvidenceRecord(
             evidence_ref=f"ev_{secrets.token_urlsafe(24)}", connection_id=batch.connection_id,
             generation=self._generation, conid=item.conid, symbol=item.symbol.upper(),
             sector_etf=item.sector_etf, sector_source=item.sector_source,
-            rs_percentile=_finite_float(item.rs_percentile), filter_state=item.filter_state,
+            rs_percentile=finite_float(item.rs_percentile), filter_state=item.filter_state,
             filter_scope=row_prov.filter_scope, snapshot_id=batch.snapshot_id, broker_preset=preset,
             sources=row_prov.sources, scan_session=batch.session_date,
             daily_as_of=item.daily_as_of, intraday_as_of=item.intraday_as_of,
@@ -606,10 +438,8 @@ class ComparisonRegistry:
             if not sym or sym in seen_symbols:
                 return None
             seen_symbols.add(sym)
-            cov = row.get("coverage")
-            if cov == "available":
-                val = _finite_float(row.get("rs_1w"))
-                sdate = _parse_iso_date(row.get("session_date"))
+            if row.get("coverage") == "available":
+                val, sdate = finite_float(row.get("rs_1w")), parse_iso_date(row.get("session_date"))
                 if val is None or sdate is None or sdate > today_et:
                     return None
                 iso = sdate.isoformat()
@@ -621,7 +451,7 @@ class ComparisonRegistry:
             return None
         session_date = next(iter(session_dates))
         obs.sort(key=lambda item: item.symbol)
-        digest = _canonical_digest({
+        digest = canonical_digest({
             "session_date": session_date,
             "observations": [o.model_dump(mode="json") for o in obs],
         })
@@ -630,10 +460,7 @@ class ComparisonRegistry:
     def _evict_sectors_if_needed(self, now_utc: datetime, now_mono: float) -> None:
         if len(self._sectors) < MAX_SECTOR_VERSIONS:
             return
-        expired = [
-            ref for ref, rec in self._sectors.items()
-            if rec.valid_until_utc <= now_utc or rec.valid_until_mono <= now_mono
-        ]
+        expired = [ref for ref, rec in self._sectors.items() if rec.valid_until_utc <= now_utc or rec.valid_until_mono <= now_mono]
         for ref in expired:
             self._sectors.pop(ref, None)
             if self._active_sector_ref == ref:
@@ -689,6 +516,60 @@ class ComparisonRegistry:
             valid_until_utc=min(deadlines),
         )
 
+    def _lookup_single_row(
+        self, selection: SetupEvidenceSelection, conid: int, now_utc: datetime, now_mono: float,
+    ) -> RowEvidenceRecord | None:
+        rows = self._lookup_rows(selection, now_utc, now_mono, require_fresh_spread=False)
+        if rows is not None:
+            return rows[0]
+        if selection.selected_ref in self._rows:
+            return None
+        active_ref = self._active_row_ref.get(conid)
+        rec = self._rows.get(active_ref) if active_ref else None
+        if (
+            rec is not None and rec.conid == conid and rec.generation == self._generation
+            and rec.connection_id == selection.connection_id
+            and rec.valid_until_utc > now_utc and rec.valid_until_mono > now_mono
+        ):
+            return rec
+        return None
+
+    def resolve_single_setup(
+        self, selection: SetupEvidenceSelection, conid: int, scope: RegistryScopeGuard | None,
+        now: datetime | None = None, *, scanner: Any = None,
+        rs_conids: set[int] | None = None, watchlist_conids: set[int] | None = None,
+        allow_filtered_review: bool = False,
+    ) -> ResolvedEvidence:
+        """Resilient single-setup lookup: soft-degrades expired sector/board refs when non-broker sources qualify."""
+        if scope is None or self._active_scope != scope or scope.connection_id != selection.connection_id:
+            return ResolvedEvidence(ok=False, reason="evidence_unavailable")
+        now_utc, now_mono = now or self._now_utc(), self._mono()
+        row = self._lookup_single_row(selection, conid, now_utc, now_mono)
+        if row is None:
+            return ResolvedEvidence(ok=False, reason="evidence_unavailable")
+        sector_strip = (
+            self._lookup_sector(selection.sector_ref, now_utc, now_mono)
+            or self._lookup_sector(self._active_sector_ref, now_utc, now_mono)
+        )
+        board_check = self._resolve_board_context(selection, scanner, now_mono)
+        if board_check is False and selection.source == "broker":
+            return ResolvedEvidence(ok=False, reason="evidence_unavailable")
+        active_board = board_check if isinstance(board_check, BoardScopeRecord) else None
+        allow_unquoted = allow_filtered_review or selection.source != "broker"
+        membership = self._membership(row, active_board, rs_conids, watchlist_conids, allow_unquoted, allow_missing=selection.source != "broker")
+        if not self._qualifies(membership, selection.source):
+            return ResolvedEvidence(ok=False, reason="evidence_unavailable")
+        updated = row.model_copy(update={"sources": membership})
+        deadlines = [updated.valid_until_utc]
+        if active_board is not None and membership.broker and not (membership.leaders or membership.watchlists):
+            deadlines.append(now_utc + timedelta(seconds=max(0.0, BOARD_TTL_SEC - (now_mono - active_board.fetched_mono))))
+        return ResolvedEvidence(
+            ok=True, rows=(updated,), sector_strip=sector_strip,
+            effective_filter_scope=active_board.filter_scope if active_board is not None else None,
+            broker_preset=active_board.preset_id if active_board else None,
+            valid_until_utc=min(deadlines),
+        )
+
     def _lookup_rows(
         self, selection: ComparisonSelection, now_utc: datetime, now_mono: float, *, require_fresh_spread: bool,
     ) -> tuple[RowEvidenceRecord, ...] | None:
@@ -697,39 +578,31 @@ class ComparisonRegistry:
         for ref in refs:
             rec = self._rows.get(ref)
             if (
-                rec is None
-                or rec.generation != self._generation
+                rec is None or rec.generation != self._generation
                 or rec.connection_id != selection.connection_id
                 or self._active_row_ref.get(rec.conid) != ref
                 or (require_fresh_spread and selection.playbook_id == "orb" and (
                     rec.orb_spread_valid_until_mono is None or rec.orb_spread_valid_until_mono <= now_mono
                 ))
-                or rec.valid_until_utc <= now_utc
-                or rec.valid_until_mono <= now_mono
+                or rec.valid_until_utc <= now_utc or rec.valid_until_mono <= now_mono
             ):
                 return None
             out.append(rec)
         return tuple(out)
 
-    def _lookup_sector(
-        self, sector_ref: str | None, now_utc: datetime, now_mono: float
-    ) -> SectorStripRecord | None:
+    def _lookup_sector(self, sector_ref: str | None, now_utc: datetime, now_mono: float) -> SectorStripRecord | None:
         if sector_ref is None:
             return None
         rec = self._sectors.get(sector_ref)
         if (
-            rec is None
-            or rec.generation != self._generation
+            rec is None or rec.generation != self._generation
             or self._active_sector_ref != sector_ref
-            or rec.valid_until_utc <= now_utc
-            or rec.valid_until_mono <= now_mono
+            or rec.valid_until_utc <= now_utc or rec.valid_until_mono <= now_mono
         ):
             return None
         return rec
 
-    def _resolve_board_context(
-        self, selection: ComparisonSelection, scanner: Any, now_mono: float
-    ) -> BoardScopeRecord | None | bool:
+    def _resolve_board_context(self, selection: ComparisonSelection, scanner: Any, now_mono: float) -> BoardScopeRecord | None | bool:
         if selection.snapshot_id is None:
             return None
         if scanner is not None:
@@ -745,13 +618,11 @@ class ComparisonRegistry:
         if rec is None or now_mono - rec.fetched_mono >= BOARD_TTL_SEC:
             return False
         latest = self._boards.get((rec.preset_id, rec.filter_scope))
-        if latest is None or latest.snapshot_id != rec.snapshot_id:
-            return False
-        return rec
+        return rec if latest is not None and latest.snapshot_id == rec.snapshot_id else False
 
-    def _membership(self, row, board, rs_conids, watchlist_conids, inspect_filtered=False) -> SourceMembership:
+    def _membership(self, row, board, rs_conids, watchlist_conids, inspect_filtered=False, allow_missing=False) -> SourceMembership:
         return SourceMembership(
-            broker=self._row_qualifies_broker(row, board, inspect_filtered),
+            broker=self._row_qualifies_broker(row, board, inspect_filtered, allow_missing=allow_missing),
             leaders=row.sources.leaders and rs_conids is not None and row.conid in rs_conids,
             watchlists=row.sources.watchlists and watchlist_conids is not None and row.conid in watchlist_conids,
         )
@@ -762,17 +633,20 @@ class ComparisonRegistry:
             return membership.broker or membership.leaders or membership.watchlists
         return getattr(membership, source, False) is True
 
-    def _row_qualifies_broker(self, row: RowEvidenceRecord, board: BoardScopeRecord | None,
-                              inspect_filtered: bool = False) -> bool:
-        allowed = ("verified", "filtered") if inspect_filtered else ("verified",)
+    def _row_qualifies_broker(
+        self, row: RowEvidenceRecord, board: BoardScopeRecord | None,
+        inspect_filtered: bool = False, *, allow_missing: bool = False,
+    ) -> bool:
+        allowed: tuple[str, ...] = ("verified",)
+        if inspect_filtered:
+            allowed = (*allowed, "filtered")
+        if allow_missing:
+            allowed = (*allowed, "missing")
         if board is None or not row.sources.broker or row.filter_state not in allowed:
             return False
         if row.filter_scope != board.filter_scope or row.broker_preset != board.preset_id:
             return False
-        symbols = dict(board.served_symbols)
-        if symbols.get(row.conid) != row.symbol:
+        if dict(board.served_symbols).get(row.conid) != row.symbol:
             return False
         absence_seq = self._board_absence_seq.get((board.preset_id, board.filter_scope, row.conid))
-        if row.sequence <= self._min_valid_seq or (absence_seq is not None and row.sequence < absence_seq):
-            return False
-        return True
+        return not (row.sequence <= self._min_valid_seq or (absence_seq is not None and row.sequence < absence_seq))

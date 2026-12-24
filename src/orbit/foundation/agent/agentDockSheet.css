@@ -1,0 +1,417 @@
+/* Option C: Floating Co-Pilot Sheet styles */
+
+.agent-dock-resize-handle {
+  position: absolute;
+  inset-block: 18px;
+  inset-inline-start: 0;
+  width: 10px;
+  cursor: col-resize;
+  z-index: 6;
+  border-radius: 999px;
+  background: transparent;
+  transition: background-color 140ms var(--ease-out);
+  touch-action: none;
+}
+
+.agent-dock-resize-handle::after {
+  content: "";
+  position: absolute;
+  inset-block: 35%;
+  inset-inline-start: 4px;
+  width: 2px;
+  border-radius: 999px;
+  background: transparent;
+  transition: background-color 140ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agent-dock-resize-handle:hover::after {
+    background: color-mix(in srgb, var(--c30) 55%, var(--edge));
+  }
+}
+
+.agent-dock-resize-handle[data-dragging="true"]::after,
+.agent-dock-resize-handle:focus-visible::after {
+  background: var(--c30);
+}
+
+.agent-dock-resize-handle:focus-visible {
+  outline: 2px solid var(--c30);
+  outline-offset: 2px;
+}
+
+.dock-heading-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.agent-dock-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin: 10px 14px 4px;
+  padding: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--raise);
+}
+
+.agent-dock .agent-dock-tabs button[role="tab"] {
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink2);
+  font-size: 13px;
+  font-weight: 600;
+  gap: 6px;
+  white-space: nowrap;
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+
+.agent-dock .agent-dock-tabs button[role="tab"][aria-selected="true"] {
+  background: var(--card);
+  color: var(--ink);
+  border-color: var(--edge);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agent-dock .agent-dock-tabs button[role="tab"]:hover:not([aria-selected="true"]) {
+    color: var(--ink);
+    background: color-mix(in srgb, var(--card) 55%, transparent);
+  }
+}
+
+.agent-tab-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding-inline: 5px;
+  border-radius: 999px;
+  background: var(--accent-bg);
+  color: var(--c30);
+  border: 1px solid var(--accent-border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-tab-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--c30);
+  flex-shrink: 0;
+}
+
+.agent-tab-dot[data-pulse="true"] {
+  animation: agent-dot-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes agent-dot-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.8); }
+}
+
+.dock-tabpanel-stack {
+  display: grid;
+  gap: 12px;
+}
+
+.dock-thread-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+/* Bento Metric Grid */
+.agent-bento-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.agent-bento-tile {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--raise);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-bento-tile[data-tone="accent"] {
+  background: var(--accent-bg);
+  border-color: var(--accent-border);
+}
+
+.agent-bento-tile[data-tone="up"] {
+  background: var(--up-bg);
+  border-color: var(--up-border);
+}
+
+.agent-bento-tile[data-tone="warn"] {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+}
+
+.agent-bento-tile[data-tone="down"] {
+  background: var(--down-bg);
+  border-color: var(--down-border);
+}
+
+.agent-bento-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink2);
+}
+
+.agent-bento-value {
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--ink);
+}
+
+.agent-bento-value[data-mono="true"] {
+  font-family: var(--font-mono);
+  font-size: 15.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-bento-tile[data-tone="up"] .agent-bento-value { color: var(--up); }
+.agent-bento-tile[data-tone="warn"] .agent-bento-value { color: var(--warn); }
+.agent-bento-tile[data-tone="down"] .agent-bento-value { color: var(--down); }
+
+.agent-bento-sublabel {
+  font-size: 12px;
+  color: var(--ink2);
+  line-height: 1.35;
+}
+
+/* Compact active review banner inside Co-Pilot tab */
+.dock-compact-review {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--raise) 55%, var(--card));
+}
+
+.dock-compact-review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dock-compact-review-head strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dock-compact-review-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.agent-dock .dock-compact-review-actions button {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: var(--card);
+  color: var(--ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agent-dock .dock-compact-review-actions button:hover {
+    border-color: var(--c30);
+    color: var(--c30);
+  }
+}
+
+/* Tab Empty States */
+.dock-tab-empty {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--raise) 50%, var(--card));
+}
+
+.dock-tab-empty h3 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--ink);
+  letter-spacing: -0.02em;
+}
+
+.dock-tab-empty p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink2);
+}
+
+.dock-tab-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.agent-dock .dock-tab-empty-actions button {
+  min-height: var(--control-lg);
+  padding: 8px 14px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  border: 1px solid var(--edge);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.agent-dock .dock-tab-empty-actions button:first-child {
+  background: var(--c30);
+  border-color: var(--c30);
+  color: #fff;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agent-dock .dock-tab-empty-actions button:first-child:hover:not(:disabled) {
+    background: var(--c30-hover);
+    border-color: var(--c30-hover);
+  }
+  .agent-dock .dock-tab-empty-actions button:not(:first-child):hover:not(:disabled) {
+    border-color: var(--c30);
+    color: var(--c30);
+  }
+}
+
+/* Wrapping Prompt Pills */
+.agent-prompt-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.agent-dock .agent-prompt-pills .agent-prompt-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  min-height: 36px;
+  padding: 7px 13px;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: var(--raise);
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: left;
+  white-space: normal;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 140ms var(--ease-out);
+}
+
+.agent-dock .agent-prompt-pills .agent-prompt-pill svg {
+  flex-shrink: 0;
+  color: var(--ink3);
+  transition: color 140ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agent-dock .agent-prompt-pills .agent-prompt-pill:hover {
+    background: var(--accent-bg);
+    border-color: var(--accent-border);
+    color: var(--c30);
+  }
+  .agent-dock .agent-prompt-pills .agent-prompt-pill:hover svg {
+    color: var(--c30);
+  }
+}
+
+/* Unified Elevated Composer Pod */
+.agent-composer-pod {
+  margin: 8px 14px 6px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--raise);
+  box-shadow: 0 2px 10px -6px rgba(16, 24, 40, 0.22);
+  overflow: visible;
+  transition: border-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
+}
+
+.agent-composer-pod:focus-within {
+  border-color: var(--c30);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c30) 14%, transparent);
+}
+
+.agent-composer-pod .dock-composer {
+  margin: 0;
+  padding: 6px 10px 10px;
+  border: 0;
+  background: transparent;
+}
+
+.agent-provider-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dock-coaching-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.agent-finding-evidence {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-finding-recheck {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-tab-dot[data-pulse="true"] {
+    animation: none;
+  }
+  .agent-dock-resize-handle,
+  .agent-dock-resize-handle::after,
+  .agent-composer-pod,
+  .agent-dock .agent-dock-tabs button[role="tab"],
+  .agent-dock .agent-prompt-pills .agent-prompt-pill {
+    transition: none;
+  }
+}

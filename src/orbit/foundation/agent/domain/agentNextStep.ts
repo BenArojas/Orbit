@@ -9,7 +9,16 @@ export const labels: Record<WorkspaceAction, string> = {
   showRules: "Show me the setup rules",
   openChart: "Open the chart",
   editPlan: "Open this plan for editing",
+  draftSetupPlan: "Draft sized plan on chart",
 };
+
+const SETUP_OVERRIDES: readonly WorkspaceAction[] = [
+  "showRules",
+  "openChart",
+  "compareSetups",
+  "openWatchlists",
+  "draftSetupPlan",
+];
 
 function chooseAction(target: RegisteredReview, snapshot: ReviewSnapshot): WorkspaceAction | undefined {
   if (!("selection" in target)) return;
@@ -22,6 +31,7 @@ function chooseAction(target: RegisteredReview, snapshot: ReviewSnapshot): Works
           && Number.isFinite(alert.price) && alert.price > 0 && ["crosses_above", "crosses_below"].includes(alert.direction)) {
         return "prepareAlert";
       }
+      if (snapshot.draft_proposal && available("draftSetupPlan")) return "draftSetupPlan";
       return;
     }
     case "scenario":
@@ -31,6 +41,7 @@ function chooseAction(target: RegisteredReview, snapshot: ReviewSnapshot): Works
       if (has("setup_rules_failed")) return "showRules";
       if (has("setup_rules_missing")) return available("openWatchlists") ? "openWatchlists" : "showRules";
       if (has("setup_rules_passed") && available("compareSetups")) return "compareSetups";
+      if (has("setup_rules_passed") && snapshot.draft_proposal && available("draftSetupPlan")) return "draftSetupPlan";
       if (has("setup_rules_passed", "setup_chart_observation", "setup_price_distance")) return "openChart";
       return;
     case "plan":
@@ -38,13 +49,18 @@ function chooseAction(target: RegisteredReview, snapshot: ReviewSnapshot): Works
   }
 }
 
-export function agentNextStep(target: RegisteredReview, snapshot?: ReviewSnapshot, now = Date.now(), choice?: WorkspaceAction | null): AgentNextStep | undefined {
+export function agentNextStep(
+  target: RegisteredReview,
+  snapshot?: ReviewSnapshot,
+  now = Date.now(),
+  choice?: WorkspaceAction | null,
+): AgentNextStep | undefined {
   if (!snapshot?.review_id || snapshot.status !== "ready") return;
   if (snapshot.valid_until !== null && !(Date.parse(snapshot.valid_until) > now)) return;
   const defaultAction = chooseAction(target, snapshot);
   const action = choice === undefined ? defaultAction : choice;
   if (action !== defaultAction && (!("selection" in target) || target.selection.kind !== "setup"
-      || !action || !["showRules", "openChart", "compareSetups", "openWatchlists"].includes(action))) return;
+      || !action || !SETUP_OVERRIDES.includes(action))) return;
   if (!action || !target.commands?.available.includes(action)) return;
   const proposal = snapshot.alert_proposal;
   if (action === "prepareAlert" && proposal) {

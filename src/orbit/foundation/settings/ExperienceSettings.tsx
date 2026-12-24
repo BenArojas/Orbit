@@ -1,7 +1,7 @@
 import { Toggle } from "@ui-sdk/react/toggle";
 import { useFoundationPreferences, type FoundationPreferencesState } from "../preferences";
 
-type ToggleKey = Exclude<keyof FoundationPreferencesState, "agentPinned">;
+type ToggleKey = Exclude<keyof FoundationPreferencesState, "agentPinned" | "agentDockWidth">;
 
 interface FeatureToggleSpec {
   key: ToggleKey;

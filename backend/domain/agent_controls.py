@@ -11,6 +11,7 @@ _LABELS = {
     "compareSetups": "Compare these setups",
     "openWatchlists": "Choose a watchlist",
     "focusTrigger": "Show the scenario trigger",
+    "draftSetupPlan": "Draft sized plan on chart",
     "whySetup": "Why this setup?",
     "chartButton": "Open chart",
     "compareButton": "Compare",
@@ -35,6 +36,9 @@ def _next_form(controls, snapshot):
     if "prepareAlert" in controls:
         return {"fields": ["Direction", "Price ($)"], "confirmation": "Create alert",
                 "behavior": "Prefilled for the user to review. Checks five-minute closes."}
+    if "draftSetupPlan" in controls:
+        return {"fields": ["Entry limit ($)", "Protective stop ($)", "Risk budget ($)"],
+                "computed": ["Estimated size"]}
     if not controls.intersection({"editPlan", "editPlanButton"}):
         return None
     facts = {fact for item in snapshot.findings if item.code == "plan_mechanics" for fact in item.facts}
@@ -49,6 +53,8 @@ def _next_form(controls, snapshot):
 def _supported(name, snapshot):
     if name == "prepareAlert":
         return snapshot.alert_proposal is not None and snapshot.valid_until is not None
+    if name == "draftSetupPlan":
+        return snapshot.draft_proposal is not None
     if name == "focusTrigger":
         return sum(f.code == "scenario_branch" and f.field == "trigger" for f in snapshot.findings) == 1
     return True

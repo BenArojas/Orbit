@@ -1,11 +1,106 @@
-.agent-context-line { display:flex; align-items:center; gap:5px; margin:0 14px; font-size:12px; min-width:0; overflow-wrap:anywhere; }
-.agent-dock .agent-context-line > button { display:grid; place-items:center; padding:4px; min-height:28px; min-width:28px; border:0; background:transparent; color:inherit; }
-.agent-sharing-position { z-index:10; }
-.agent-sharing { background:var(--card); color:var(--ink); padding:14px; border:1px solid var(--edge); border-radius:10px; box-shadow:0 8px 24px #0002; width:min(280px, 85vw); max-height:var(--available-height); overflow:auto; font-size:13px; }
-.agent-sharing h2 { font-size:14px; margin:0; }
-.agent-dock .agent-sharing p { color:var(--ink2); margin:8px 0; }
-.agent-sharing label { display:flex; align-items:center; gap:6px; }
-.agent-sharing input { width:16px; height:16px; }
+.agent-context-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px 6px 12px;
+  font-size: 12px;
+  color: var(--ink2);
+  border-bottom: 1px solid var(--edge);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 
-.agent-context-line .agent-reset { margin-left:auto; white-space:nowrap; font-size:12px; }
-.agent-sharing { overflow-wrap:anywhere; }
+.agent-context-line > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-dock .agent-context-line > button {
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  min-height: 28px;
+  min-width: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink2);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agent-dock .agent-context-line > button:hover {
+    background: var(--raise);
+    color: var(--ink);
+  }
+}
+
+.agent-sharing-position {
+  z-index: 20;
+}
+
+.agent-sharing {
+  background: var(--card);
+  color: var(--ink);
+  padding: 14px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  width: min(300px, 85vw);
+  max-height: var(--available-height);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.45;
+  transform-origin: var(--transform-origin);
+  transition: transform 150ms var(--ease-out), opacity 130ms ease;
+}
+
+.agent-sharing[data-starting-style],
+.agent-sharing[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.96);
+}
+
+.agent-sharing h2 {
+  font-size: 14px;
+  margin: 0;
+  color: var(--ink);
+}
+
+.agent-dock .agent-sharing p {
+  color: var(--ink2);
+  margin: 8px 0;
+}
+
+.agent-sharing label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block: 6px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.agent-sharing input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--c30);
+}
+
+.agent-context-line .agent-reset {
+  margin-left: auto;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  padding-inline: 8px;
+  color: var(--c30);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-sharing {
+    transition: none;
+  }
+}

@@ -11,5 +11,6 @@ export function actionFocus(action: WorkspaceAction, id: string) {
     case "openWatchlists": return workspace?.querySelector<HTMLElement>(".stock-watchlist[open] summary");
     case "editPlan": return workspace?.querySelector<HTMLElement>('[data-review-field="entry"]');
     case "openChart": return workspace?.querySelector<HTMLElement>('[aria-label="Chart timeframe"]');
+    case "draftSetupPlan": return workspace?.querySelector<HTMLElement>('[data-review-field="entry"]');
   }
 }

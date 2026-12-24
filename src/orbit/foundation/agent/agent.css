@@ -87,74 +87,71 @@
 
 .dock-coaching-bar {
   display:flex; align-items:center; justify-content:space-between; gap:8px;
-  padding:2px 14px 6px; color:var(--on30muted); font-size:12px;
+  padding:4px 14px 10px; color:var(--ink2); font-size:12px;
 }
 .agent-dock .dock-coaching-bar button {
-  padding:4px 0; border:0; background:transparent; color:var(--on30muted); font-size:12px; min-height:32px;
+  padding:4px 6px; border:0; background:transparent; color:var(--ink2); font-size:12px; font-weight:600; min-height:32px; border-radius:6px;
 }
-.agent-dock .dock-coaching-bar button:hover { color:var(--on30); text-decoration:underline; }
-.agent-start { margin-block:10px; }
-.agent-start h3 { font-size:17px; letter-spacing:-.02em; line-height:1.25; margin:0; }
-.agent-dock .agent-start p { color:var(--on30muted); margin:5px 0 13px; font-size:12px; }
-.agent-dock .agent-start button {
-  display:flex; width:100%; align-items:center; justify-content:space-between; gap:8px;
-  color:var(--on30); padding:10px 2px; border:0; border-top:1px solid var(--s30edge);
-  background:transparent; border-radius:0; font-size:13px; font-weight:500; text-align:left;
-  line-height:1.45; white-space:normal;
+@media (hover: hover) and (pointer: fine) {
+  .agent-dock .dock-coaching-bar button:hover:not(:disabled) { color:var(--c30); background:var(--accent-bg); }
 }
-.agent-start button svg { flex-shrink:0; color:var(--on30muted); }
-.agent-dock .agent-start button:hover { background:var(--s30b); }
-.agent-dock .agent-start button:hover svg { color:var(--c10); }
+.agent-start { margin-block:6px; display:grid; gap:8px; }
+.agent-start h3 { font-size:15px; letter-spacing:-.02em; line-height:1.3; margin:0; color:var(--ink); }
+.agent-dock .agent-start p { color:var(--ink2); margin:0 0 2px; font-size:13px; }
 .agent-dock .dock-message.dock-question {
-  margin-inline-start:auto; width:fit-content; max-width:92%; background:var(--s30b); border-radius:12px 12px 3px;
+  margin-inline-start:auto; width:fit-content; max-width:92%; background:var(--accent-bg); border-color:var(--accent-border); color:var(--ink); border-radius:12px 12px 4px 12px;
 }
-.agent-dock .dock-message.agent-answer { background:transparent; border:0; padding:2px 0 10px; line-height:1.55; }
-.agent-dock .dock-composer { margin-top:4px; padding:7px 9px; }
-.agent-dock .dock-composer:focus-within { border-color:var(--on30muted); }
+.agent-dock .dock-message.agent-answer { background:transparent; border:0; padding:2px 0 10px; line-height:1.56; color:var(--ink); font-size:14.5px; }
 .agent-dock .dock-composer textarea {
-  display:block; background:transparent; min-height:54px; padding:5px 3px; border:0;
-  font-size:14px; line-height:1.5; resize:none;
+  display:block; background:transparent; min-height:56px; padding:6px 4px; border:0;
+  font-size:14.5px; line-height:1.5; resize:none; color:var(--ink);
 }
-.agent-dock .dock-composer-actions { justify-content:space-between; margin-top:0; }
-.dock-composer-actions span { color:var(--on30muted); font-size:11px; }
-.agent-dock .dock-composer-actions button { background:var(--on30); color:var(--s30); min-width:64px; margin-left:auto; }
+.agent-dock .dock-composer-actions { justify-content:space-between; margin-top:4px; }
+.dock-composer-actions span { color:var(--ink3); font-size:11.5px; }
+.agent-dock .dock-composer-actions button { background:var(--c30); color:#fff; border-color:var(--c30); min-width:72px; min-height:var(--control-lg); margin-left:auto; }
 @media(max-height:650px) {
-  .agent-dock .dock-heading { padding-block:6px; }
-  .agent-dock .dock-composer textarea { min-height:40px; }
-  .agent-dock .agent-start button { padding-block:7px; }
+  .agent-dock .dock-heading { padding-block:8px; }
+  .agent-dock .dock-composer textarea { min-height:44px; }
 }
 .dock-coaching {
-  border:1px solid var(--s30edge); border-radius:10px; padding:12px 14px; margin-block-end:12px;
-  background:color-mix(in srgb,var(--s30b) 72%,var(--s30)); display:grid; gap:8px;
+  border:1px solid var(--edge); border-radius:12px; padding:14px; margin-block-end:12px;
+  background:color-mix(in srgb,var(--raise) 42%,var(--card)); display:grid; gap:10px;
 }
 .dock-coaching-header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-.dock-coaching-header strong { font-size:13px; color:var(--on30); }
-.dock-coaching-privacy, .dock-coaching-summary { margin:0; font-size:12px; color:var(--on30muted); line-height:1.4; }
-.dock-coaching-summary { padding:6px 9px; border-radius:6px; background:color-mix(in srgb,var(--s30) 60%,transparent); color:var(--on30); font-variant-numeric:tabular-nums; }
-.coaching-checks { margin:0; padding:0; list-style:none; display:grid; gap:8px; font-size:12px; }
-.coaching-checks li { padding:8px 12px; border-radius:8px; border-left:3px solid var(--s30edge); background:color-mix(in srgb,var(--s30) 50%,transparent); }
+.dock-coaching-header strong { font-size:14.5px; color:var(--ink); }
+.dock-coaching-privacy, .dock-coaching-summary { margin:0; font-size:12px; color:var(--ink2); line-height:1.45; }
+.dock-coaching-summary { padding:8px 10px; border-radius:8px; background:var(--raise); color:var(--ink); font-variant-numeric:tabular-nums; }
+.coaching-checks { margin:0; padding:0; list-style:none; display:grid; gap:8px; font-size:13.5px; }
+.coaching-checks li { padding:10px 12px; border-radius:10px; border:1px solid var(--edge); border-left:3px solid var(--c30); background:var(--card); }
 .coaching-checks li[data-severity=warn],
 .coaching-checks li[data-severity=warning] { border-left-color:var(--warn); }
 .coaching-checks li[data-severity=risk],
 .coaching-checks li[data-severity=error] { border-left-color:var(--down); }
 .coaching-checks li[data-severity=highlight],
 .coaching-checks li[data-severity=action] { border-left-color:var(--c10); }
-.coaching-checks strong { display:block; color:var(--on30); }
-.coaching-checks p { margin:3px 0 0; color:var(--on30muted); line-height:1.45; }
-.dock-coaching-body { margin:0; padding-top:6px; font-size:13px; line-height:1.5; color:var(--on30); border-top:1px solid var(--s30edge); }
+.coaching-checks strong { display:block; color:var(--ink); font-size:14px; }
+.coaching-checks p { margin:4px 0 0; color:var(--ink2); line-height:1.5; font-size:13.5px; }
+.dock-coaching-body { margin:0; padding-top:8px; font-size:14.5px; line-height:1.56; color:var(--ink); border-top:1px solid var(--edge); }
 
-.dock-coaching.dock-review { margin-block:4px 12px; padding:0; border:0; background:transparent; overflow-wrap:anywhere; }
-.dock-review-actions, .dock-review-explain { display: grid; gap: 8px; }
-.dock-review-actions button, .dock-review-explain button { justify-self: start; }
-.dock-review .coaching-checks button { margin-block-start: 8px; }
+.dock-coaching.dock-review { margin-block:0; padding:0; border:0; background:transparent; overflow-wrap:anywhere; }
+.dock-review-actions, .dock-review-explain { display:grid; gap:8px; }
+.dock-review-actions button, .dock-review-explain button { justify-self:start; min-height:var(--control-lg); padding:8px 14px; border-radius:10px; font-size:13.5px; }
+.agent-dock .dock-review-explain button { background:var(--c30); border-color:var(--c30); color:#fff; }
+@media (hover: hover) and (pointer: fine) {
+  .agent-dock .dock-review-explain button:hover:not(:disabled) { background:var(--c30-hover); border-color:var(--c30-hover); }
+}
+.dock-review .coaching-checks button { margin-block-start:8px; min-height:34px; font-size:12.5px; }
 
 .dock-review button.agent-next-action {
-  display:inline-flex; align-items:center; gap:4px; justify-self:start;
-  color:var(--on30); background:transparent; border:none; padding:6px 0; font-weight:600;
+  display:inline-flex; align-items:center; gap:6px; justify-self:start;
+  color:var(--c30); background:var(--accent-bg); border:1px solid var(--accent-border);
+  padding:8px 14px; min-height:var(--control-lg); border-radius:10px; font-size:13.5px; font-weight:600;
 }
-.dock-review button.agent-next-action:hover { text-decoration:underline; }
+@media (hover: hover) and (pointer: fine) {
+  .dock-review button.agent-next-action:hover:not(:disabled) { border-color:var(--c30); }
+}
 
 .dock-review .dock-coaching-header strong { margin-right:auto; }
-.agent-dock .dock-review .dock-coaching-header button { background:transparent; padding:4px 6px; border:0; min-height:var(--control-sm); font-size:12px; }
+.agent-dock .dock-review .dock-coaching-header button { background:var(--raise); padding:4px 10px; border:1px solid var(--edge); border-radius:8px; min-height:var(--control-sm); font-size:12px; color:var(--ink); }
 .agent-dock .dock-review .dock-coaching-header button:last-child { flex-shrink:0; }
 .dock-review .agent-start { margin-top:4px; }

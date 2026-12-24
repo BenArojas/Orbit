@@ -42,8 +42,16 @@ export type AgentAlertProposal = {
   direction: "crosses_above" | "crosses_below";
 };
 
+export type AgentDraftProposal = {
+  conid: number;
+  symbol: string;
+  playbook_id?: PlaybookId | null;
+  anchor_level?: number | null;
+};
+
 export interface ReviewSnapshot {
   alert_proposal?: AgentAlertProposal | null;
+  draft_proposal?: AgentDraftProposal | null;
   status: "ready" | "insufficient" | "changed" | "unavailable";
   label: string;
   findings: ReviewFinding[];

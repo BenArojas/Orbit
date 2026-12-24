@@ -1,6 +1,8 @@
 import type { Draft, Plan, Size } from "@/orbit/foundation/plans/api";
+import type { ReviewSnapshot } from "./agentReview";
 
 export type ProviderId = "openai" | "openrouter" | "vercel";
+export type MemoryLevel = 0 | 1 | 2;
 export type ProviderSelection = { provider: ProviderId; model: string | null; custom_images: boolean; custom_tools: boolean };
 export type AgentModelOption = {
   id: string;
@@ -23,18 +25,50 @@ export type ModelReadiness = {
   replacement_candidate: string | null;
 };
 export type CredentialStatus = "configured" | "missing" | "unavailable";
-export type AgentSettings = { share_positions: boolean; memory_level: 0 | 1; connection: ProviderSelection };
+export type AgentSettings = { share_positions: boolean; memory_level: MemoryLevel; connection: ProviderSelection };
 export type MemoryStat = { playbook: string; trades: number; wins: number; win_rate: string; average_r: string };
+export type PostureEdgeStat = {
+  playbook: string;
+  posture: "healthy" | "selective" | "defensive" | "unknown";
+  trades: number;
+  win_rate: string;
+  average_r: string;
+};
+export type SessionGuardrailStat = {
+  closed_today: number;
+  consecutive_losses_today: number;
+  net_realized_r_today: string | null;
+  opening_30m_average_r: string | null;
+  midday_average_r: string | null;
+};
+export type BehavioralMemoryPreview = {
+  posture_edges: PostureEdgeStat[];
+  session_guardrails: SessionGuardrailStat;
+};
 export type AgentStatus = {
   settings: AgentSettings; credential: CredentialStatus; credentials: Record<ProviderId, CredentialStatus>;
   supports_images: boolean; supports_tools: boolean;
-  memory: MemoryStat[] | null; cli_available: false;
+  memory: MemoryStat[] | null;
+  behavioral_memory?: BehavioralMemoryPreview | null;
+  cli_available: false;
   readiness?: ModelReadiness | null;
   model_policy?: ModelPolicy | null;
   comparison_challenge_available?: boolean;
 };
 export type AgentWorkspace = { symbol: string };
-export type AgentReply = { action?: import("./agentActions").WorkspaceAction | null; history_receipt?: string; status: "answered" | "blocked" | "unavailable"; content: string };
+export type AgentReply = {
+  action?: import("./agentActions").WorkspaceAction | null;
+  history_receipt?: string;
+  review?: ReviewSnapshot;
+  status: "answered" | "blocked" | "unavailable";
+  content: string;
+};
+export type AgentStreamChunk = {
+  type: "delta" | "done" | "error";
+  delta?: string;
+  reply?: AgentReply;
+  message?: string;
+};
 export type Choice = "keep_plan" | "stop_to_entry" | "exit_now" | "cancel_remainder";
 export type CheckIn = {
   id: string; plan_id: string; symbol: string; kind: "fill" | "target" | "near_stop" | "volume" | "checkpoint";

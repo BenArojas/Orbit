@@ -5,12 +5,13 @@ import json
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
+from domain.agent_behavioral_memory import behavioral_coaching_checks
 from domain.review_analytics import build_review_analytics
 from domain.trade_results import project_trades
 from models.agent_runtime import CoachingCheck, CritiqueResponse, DebriefMetrics, DebriefResponse
 from models.plan_engine import PlanDraft
 from services.agent_keychain import KeychainUnavailable
-from services.agent_memory import coaching_memory_summary, summarize_coaching_trades
+from services.agent_memory import behavioral_memory_preview, coaching_memory_summary, summarize_coaching_trades
 from services.agent_privacy import load_settings
 from services.agent_provider import ProviderUnavailable
 from services.plan_values import ET
@@ -158,7 +159,7 @@ async def _run_ai_coaching(state, db, task: str, payload: dict, requested_conn) 
         return "unavailable", "The agent connection changed. Review settings and try again.", False, False
     key = await state.agent_keys[conn.provider].load()
     if not key:
-        return "local_only", "Local coaching checks ready. Connect an AI provider in Settings for narrative coaching.", False, False
+        return "local_only", "Local checks ready. Connect an AI provider in Settings for narrative coaching.", False, False
     latest = await load_settings(db)
     if latest.connection != conn:
         return "unavailable", "The agent connection changed. Review settings and try again.", False, False
@@ -170,18 +171,27 @@ async def _run_ai_coaching(state, db, task: str, payload: dict, requested_conn) 
     return "answered", result.text.replace(key, "[redacted]"), latest.share_positions, bool(latest.memory_level)
 
 
+def _current_posture(state) -> str | None:
+    assess = getattr(state, "market_assessment", None)
+    peek = getattr(assess, "peek_current_assessment", None)
+    current = peek() if callable(peek) else None
+    return getattr(current, "posture", None)
+
+
 async def run_devils_advocate(state, db, *, plan_id: str | None, scenario_tree_id: str | None, connection) -> CritiqueResponse | None:
     target = await _load_critique_target(db, plan_id=plan_id, scenario_tree_id=scenario_tree_id)
     if target is None:
         return None
     settings = await load_settings(db)
     memory = await coaching_memory_summary(db, settings.memory_level)
+    behavioral = await behavioral_memory_preview(db, settings.memory_level)
     catalyst = await db.get_cached_catalyst(target["conid"])
     positions = _safe_holdings(getattr(state, "tws_adapter", None)) if settings.share_positions else None
     checks: list[CoachingCheck] = []
     if (ec := _earnings_check(catalyst, datetime.now(timezone.utc).date())) is not None:
         checks.append(ec)
     checks.extend(_history_checks(memory, target["playbook"]))
+    checks.extend(behavioral_coaching_checks(behavioral, target["playbook"], _current_posture(state)))
     checks.extend(_concentration_checks(positions, target["symbol"]))
     if not checks:
         checks.append(CoachingCheck(
@@ -293,7 +303,7 @@ async def run_eod_debrief(state, db, *, session_date: str | None, include_ai: bo
     if not include_ai:
         status, content = "local_only", fallback
     elif target_day != today_et and settings.memory_level == 0:
-        status, content = "local_only", f"Level 0 memory excludes past-session AI debriefs. {fallback}"
+        status, content = "local_only", f"Private memory mode excludes past-session AI debriefs. {fallback}"
     else:
         try:
             status, content, final_share, final_mem = await _run_ai_coaching(state, db, "debrief", payload, connection)

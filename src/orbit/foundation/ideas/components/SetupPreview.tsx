@@ -3,10 +3,10 @@ import { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import type { CompactBar } from "@/types/marketScanner";
 import type { DiscoveryRow, SetupPreviewProps } from "@/types/ideasDiscovery";
-import type { WorkspaceReview } from "@/types/agentReview";
+import type { AgentDraftProposal, WorkspaceReview } from "@/types/agentReview";
 import { useWorkspaceReview } from "../../agent/useAgentReviewWorkspace";
 import type { SetupScanRow } from "@/types/ideaSetup";
-import { playbookNames, type Candidate } from "../api";
+import { playbookNames, type Candidate, type PlaybookId } from "../api";
 import { liveQuoteExpiry, evidenceIssue, evidenceSentence, referenceLevelInfo, setupPlaybook } from "../domain/discoveryRows";
 import { SetupDetailsPane } from "../SetupDetailsPane";
 import { quoteDisplay } from "../domain/quoteDisplay";
@@ -173,9 +173,10 @@ function EvidenceSummary({
   );
 }
 
-export function SetupPreview({ discovery, open, onAskAboutSetup, comparison, review, openWatchlists }: SetupPreviewProps & {
+export function SetupPreview({ discovery, open, onAskAboutSetup, comparison, review, openWatchlists, onDraftSetupPlan }: SetupPreviewProps & {
   review?: WorkspaceReview | null;
   openWatchlists?: (stock: Candidate) => void;
+  onDraftSetupPlan?: (stock: Candidate, playbookId?: PlaybookId | null) => void;
 }) {
   const { selectedRow, selection, connected, activePlaybooks, posture } = discovery;
   const [whyOpen, setWhyOpen] = useState(false);
@@ -186,6 +187,9 @@ export function SetupPreview({ discovery, open, onAskAboutSetup, comparison, rev
     openChart: () => open(selectedRow.asCandidate),
     compareSetups: connected && comparison?.canExpand && !comparison.expanded ? comparison.expand : undefined,
     openWatchlists: connected && openWatchlists ? () => openWatchlists(selectedRow.asCandidate) : undefined,
+    draftSetupPlan: connected && onDraftSetupPlan
+      ? (proposal?: AgentDraftProposal) => onDraftSetupPlan(selectedRow.asCandidate, proposal?.playbook_id ?? setupPlaybook(selectedRow, selection))
+      : undefined,
   } : undefined);
 
   useEffect(() => {

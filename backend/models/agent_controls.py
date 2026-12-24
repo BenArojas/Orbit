@@ -7,10 +7,16 @@ ControlIds = Annotated[list[Annotated[str, Field(strict=True, max_length=32)]], 
 ALERT = {"alertPrice", "alertDirection", "createAlert"}
 STOCK = {"entryLimit", "protectiveStop", "targets", "target1", "target2", "estimatedSize", "riskBudget"}
 OPTION = {"optionPremium", "riskBudget"}
-STEPS = {"showRules", "openChart", "editPlan", "prepareAlert", "compareSetups", "openWatchlists", "focusTrigger"}
+STEPS = {
+    "showRules", "openChart", "editPlan", "prepareAlert",
+    "compareSetups", "openWatchlists", "focusTrigger", "draftSetupPlan",
+}
 REVIEW_CONTROLS = {
-    "setup": {"showRules", "openChart", "compareSetups", "openWatchlists", "whySetup", "chartButton", "compareButton"},
-    "chart": {"priceAlert", "prepareAlert"} | ALERT,
+    "setup": {
+        "showRules", "openChart", "compareSetups", "openWatchlists", "draftSetupPlan",
+        "whySetup", "chartButton", "compareButton",
+    },
+    "chart": {"priceAlert", "prepareAlert", "draftSetupPlan"} | ALERT,
     "plan": {"editPlan", "editPlanButton"},
     "scenario": {"focusTrigger"},
 }
@@ -18,7 +24,7 @@ REVIEW_CONTROLS = {
 
 def validate_controls(controls: list[str], kind: str | None) -> None:
     names = set(controls)
-    if len(names) != len(controls) or (kind != "setup" and len(names & STEPS) > 1):
+    if len(names) != len(controls) or (kind not in ("setup", "chart") and len(names & STEPS) > 1):
         raise ValueError("Duplicate or conflicting controls")
     if kind is None:
         if not any(names <= form for form in (STOCK, OPTION, ALERT)):

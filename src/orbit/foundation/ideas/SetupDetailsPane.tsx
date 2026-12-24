@@ -5,7 +5,6 @@ import type { SetupScanOutcome, SetupScanRow } from "@/types/ideaSetup";
 import { CatalystBadge } from "../components/CatalystBadge";
 import { Picker } from "../components/Picker";
 import { playbookNames, type Candidate, type PlaybookId, type Posture, type Rule } from "./api";
-import { setupEvidence, setupPlaybookOrder } from "./setupResults";
 import {
   athCoverageSummary,
   defaultSetupPlaybook,
@@ -14,6 +13,7 @@ import {
   setupOutcomeLabel,
   setupPlaybookOutcome,
 } from "./setupInspectorModel";
+import { setupEvidence, setupPlaybookOrder } from "./setupResults";
 
 type OpenCandidate = (name: Candidate, compare?: boolean) => void;
 type AskAboutSetup = (candidate: Candidate, evidence?: string) => void;
@@ -83,6 +83,9 @@ export function SetupDetailsPane({ row, active, posture, open, onAskAboutSetup, 
   const outcome = setupPlaybookOutcome(evaluation, enabled);
   const groups = [{ items: setupPlaybookOrder.map((id) => ({ value: id, label: playbookNames[id] })) }];
   const matchedReason = evaluation?.match === true ? setupEvidence(evaluation).reason : null;
+  const handleAsk = onAskAboutSetup
+    ? () => onAskAboutSetup(row.candidate, setupAgentEvidence(row, chosen, outcome, posture))
+    : onReview;
   return <article className="setup-inspector" aria-label={row.candidate.symbol}>
     <header className="setup-inspector-header">
       <div className="setup-inspector-title">
@@ -90,8 +93,7 @@ export function SetupDetailsPane({ row, active, posture, open, onAskAboutSetup, 
         <CatalystBadge conid={row.candidate.conid} symbol={row.candidate.symbol} compact />
       </div>
       <div className="setup-inspector-actions">
-        {(onReview || onAskAboutSetup) && <Button onClick={onReview ?? (() => onAskAboutSetup?.(row.candidate, setupAgentEvidence(row, chosen, outcome, posture)))}
-          aria-label={`Ask Agent about ${row.candidate.symbol}`}>
+        {handleAsk && <Button onClick={handleAsk} aria-label={`Ask Agent about ${row.candidate.symbol}`}>
           <MessageSquare size={14} aria-hidden="true" /> Ask Agent
         </Button>}
         <Button onClick={() => open(row.candidate)} aria-label={`Open ${row.candidate.symbol} chart`}>

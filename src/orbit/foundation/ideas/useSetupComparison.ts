@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { DiscoveryState } from "@/types/ideasDiscovery";
 import type { SetupReviewSelection } from "@/types/agentReview";
-import type { DiscoveryRow } from "@/types/ideasDiscovery";
+import type { DiscoveryRow, DiscoveryState } from "@/types/ideasDiscovery";
 import type { ComparisonCase, ComparisonInput, ComparisonState } from "@/types/setupComparison";
-import { buildComparison } from "./domain/setupComparison";
 import { setupPlaybook } from "./domain/discoveryRows";
+import { buildComparison } from "./domain/setupComparison";
 
 function historicalCase(frozen: ComparisonCase): ComparisonCase {
   const facts = frozen.facts.map(fact => ({
@@ -51,6 +50,15 @@ function toComparisonInput(discovery: DiscoveryState): ComparisonInput {
   };
 }
 
+function resolveSingleSetupPlaybook(discovery: DiscoveryState, row: DiscoveryRow) {
+  const explicit = setupPlaybook(row, discovery.selection);
+  if (explicit && discovery.activePlaybooks.includes(explicit)) return explicit;
+  if (row.brokerFiltered || row.evidence?.filter_state === "filtered") return undefined;
+  const nearId = row.nearMiss?.evaluation.id;
+  if (nearId && discovery.activePlaybooks.includes(nearId)) return nearId;
+  return discovery.activePlaybooks[0];
+}
+
 export function setupReviewSelection(discovery: DiscoveryState, row: DiscoveryRow, comparison?: ComparisonState): SetupReviewSelection {
   const { connectionId, filters, metadataByConid, selection } = discovery;
   const playbook = setupPlaybook(row, selection);
@@ -69,14 +77,21 @@ export function setupReviewSelection(discovery: DiscoveryState, row: DiscoveryRo
     && board.rows.slice(0, filters.hygiene.limit).some(
       (candidate) => candidate.conid === row.candidate.conid && candidate.symbol === row.candidate.symbol,
     );
+  const needsStoredSnapshot = filters.source === "broker" || (!row.candidate.fromLeaders && !row.candidate.fromWatchlists);
+  const snapshotId = activeBoard
+    ? board.snapshot_id
+    : (current && needsStoredSnapshot ? metadataByConid.get(row.candidate.conid)?.snapshotId : undefined);
   const sector = discovery.sectors.find((item) => item.symbol === row.sectorEtf && item.coverage !== "missing");
+  const resolvedPlaybook = peers.length
+    ? (playbook && discovery.activePlaybooks.includes(playbook) ? playbook : undefined)
+    : resolveSingleSetupPlaybook(discovery, row);
   return {
     kind: "setup", conid: row.candidate.conid, timeframe: "1d", connection_id: connectionId,
     selected_ref: current ? row.evidence?.evidence_ref : undefined,
     peer_refs: peers, sector_ref: current ? sector?.sector_ref : undefined,
-    snapshot_id: activeBoard ? board.snapshot_id : current ? metadataByConid.get(row.candidate.conid)?.snapshotId : undefined,
+    snapshot_id: snapshotId,
     source: filters.source,
-    playbook_id: playbook && discovery.activePlaybooks.includes(playbook) ? playbook : undefined,
+    playbook_id: resolvedPlaybook,
   };
 }
 

@@ -1,17 +1,16 @@
 import { useEffect, useMemo, useRef } from "react";
+import type { WorkspaceReview } from "@/types/agentReview";
 import type { DiscoveryState } from "@/types/ideasDiscovery";
 import type { ChallengeAvailability } from "@/types/setupChallenge";
-import type { WorkspaceReview } from "@/types/agentReview";
-import { playbookNames } from "./api";
 import type { SetupComparisonControl } from "@/types/setupComparison";
-import type { Candidate } from "./api";
-import { SectorRotationStrip } from "./SectorRotationStrip";
-import { DiscoveryShortlist } from "./components/DiscoveryShortlist";
-import { SetupPreview } from "./components/SetupPreview";
-import { SetupComparison } from "./components/SetupComparison";
+import { playbookNames, type Candidate, type PlaybookId } from "./api";
 import { DiscoveryControls } from "./components/DiscoveryControls";
-import { setupReviewSelection, useSetupComparison } from "./useSetupComparison";
+import { DiscoveryShortlist } from "./components/DiscoveryShortlist";
+import { SetupComparison } from "./components/SetupComparison";
+import { SetupPreview } from "./components/SetupPreview";
+import { SectorRotationStrip } from "./SectorRotationStrip";
 import { useSetupChallenge } from "./useSetupChallenge";
+import { setupReviewSelection, useSetupComparison } from "./useSetupComparison";
 import "./discovery.css";
 import "./setupComparison.css";
 
@@ -94,11 +93,12 @@ function useComparisonControls(discovery: DiscoveryState, challengeAvailability:
   return { comparison, comparisonControl, headingRef, closeRef, challenge };
 }
 
-function SetupPanes({ discovery, open, onAskAboutSetup, controls, openWatchlists }: {
+function SetupPanes({ discovery, open, onAskAboutSetup, controls, openWatchlists, onDraftSetupPlan }: {
   discovery: DiscoveryState;
   open: OpenCandidate;
   onAskAboutSetup?: AskAboutSetup;
   openWatchlists?: (stock: Candidate) => void;
+  onDraftSetupPlan?: (stock: Candidate, playbookId?: PlaybookId | null) => void;
   controls: ReturnType<typeof useComparisonControls>;
 }) {
   const { comparison, comparisonControl, headingRef, closeRef, challenge } = controls;
@@ -124,6 +124,7 @@ function SetupPanes({ discovery, open, onAskAboutSetup, controls, openWatchlists
         open={open}
         onAskAboutSetup={onAskAboutSetup}
         openWatchlists={openWatchlists}
+        onDraftSetupPlan={onDraftSetupPlan}
         comparison={comparisonControl}
         review={review}
       />
@@ -140,12 +141,13 @@ function SetupPanes({ discovery, open, onAskAboutSetup, controls, openWatchlists
 }
 
 export function Setups({
-  discovery, open, onAskAboutSetup, onInspectSymbol, openWatchlists, challengeAvailability = null,
+  discovery, open, onAskAboutSetup, onInspectSymbol, openWatchlists, onDraftSetupPlan, challengeAvailability = null,
 }: {
   discovery: DiscoveryState;
   open: OpenCandidate;
   onAskAboutSetup?: AskAboutSetup;
   openWatchlists?: (stock: Candidate) => void;
+  onDraftSetupPlan?: (stock: Candidate, playbookId?: PlaybookId | null) => void;
   onInspectSymbol?: (symbol: string | null) => void;
   challengeAvailability?: ChallengeAvailability | null;
 }) {
@@ -172,7 +174,14 @@ export function Setups({
         />
       )}
 
-      <SetupPanes discovery={discovery} open={open} openWatchlists={openWatchlists} onAskAboutSetup={onAskAboutSetup} controls={controls} />
+      <SetupPanes
+        discovery={discovery}
+        open={open}
+        openWatchlists={openWatchlists}
+        onDraftSetupPlan={onDraftSetupPlan}
+        onAskAboutSetup={onAskAboutSetup}
+        controls={controls}
+      />
 
       <DiscoveryControls discovery={discovery} variant="footer" />
     </div>

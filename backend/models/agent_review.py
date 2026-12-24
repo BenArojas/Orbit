@@ -71,6 +71,18 @@ class AgentAlertProposal(BaseModel):
     direction: Literal["crosses_above", "crosses_below"]
 
 
+class AgentDraftProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    conid: int = Field(gt=0, strict=True)
+    symbol: str
+    playbook: PlaybookId | None = None
+    horizon: Literal["intraday", "swing"]
+    trigger: str | None = None
+    entry: str
+    stop: str
+    targets: list[str] = Field(min_length=1, max_length=2)
+
+
 class ReviewSnapshot(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     status: Literal["ready", "insufficient", "changed", "unavailable"]
@@ -79,5 +91,6 @@ class ReviewSnapshot(BaseModel):
     observed_at: AwareDatetime | None = None
     valid_until: AwareDatetime | None = None
     alert_proposal: AgentAlertProposal | None = None
+    draft_proposal: AgentDraftProposal | None = None
     fingerprint: str = Field(default="", exclude=True)
     review_id: str | None = None

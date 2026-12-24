@@ -72,6 +72,24 @@ export async function* sidecarStream<T>(path: string, signal: AbortSignal): Asyn
   yield* ndjson<T>(response.body);
 }
 
+export async function* sidecarPostStream<T>(
+  path: string,
+  body: unknown,
+  signal?: AbortSignal,
+): AsyncGenerator<T> {
+  ensureOnline();
+  const authenticated = isTauri() ? await sessionHeaders() : {};
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    headers: { ...authenticated, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!response.ok) throw new ApiError(response.status, {});
+  if (!response.body) throw new Error("Sidecar stream unavailable");
+  yield* ndjson<T>(response.body);
+}
+
 export async function sidecarText(path: string, signal?: AbortSignal): Promise<string> {
   ensureOnline();
   const headers = isTauri() ? await sessionHeaders() : {};

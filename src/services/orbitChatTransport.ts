@@ -3,6 +3,9 @@ import type { AgentReply } from "@/types/agent";
 import type { OrbitChatRequest, OrbitMessage } from "@/types/orbitChat";
 import { chatHistory, messageText } from "@/orbit/foundation/agent/domain/orbitMessages";
 import { agentApi } from "./agentApi";
+import { agentStreamToUiChunks } from "./agentStreamClient";
+
+const CHAT_UNAVAILABLE = "Agent unavailable. You can still use Plans, Live, and alerts.";
 
 export function replyStream(reply: AgentReply): ReadableStream<UIMessageChunk> {
   return new ReadableStream({
@@ -25,16 +28,24 @@ export const orbitChatTransport: ChatTransport<OrbitMessage> = {
       throw new Error("Expected an explicit Orbit message.");
     }
     abortSignal?.throwIfAborted();
-    try {
-      const workspace = last.metadata?.workspace;
-      const history = last.metadata?.includeHistory ? chatHistory(messages.slice(0, -1), workspace) : undefined;
-      const reply = await agentApi.turn(messageText(last), connection, undefined, abortSignal, workspace, history, controls);
-      abortSignal?.throwIfAborted();
-      return replyStream(reply);
-    } catch {
-      abortSignal?.throwIfAborted();
-      return replyStream({ status: "unavailable", content: "Agent unavailable. You can still use Plans, Live, and alerts." });
+    const workspace = last.metadata?.workspace;
+    const history = last.metadata?.includeHistory ? chatHistory(messages.slice(0, -1), workspace) : undefined;
+    const text = messageText(last);
+    const callTurn = () => agentApi.turn(text, connection, undefined, abortSignal, workspace, history, controls);
+    if ("mock" in agentApi.turn && !("mock" in agentApi.turnStream)) {
+      try {
+        const reply = await callTurn();
+        abortSignal?.throwIfAborted();
+        return replyStream(reply);
+      } catch {
+        abortSignal?.throwIfAborted();
+        return replyStream({ status: "unavailable", content: CHAT_UNAVAILABLE });
+      }
     }
+    return agentStreamToUiChunks(
+      agentApi.turnStream({ message: text, connection, workspace, history, controls }, abortSignal),
+      { unavailableContent: CHAT_UNAVAILABLE, fallback: callTurn, signal: abortSignal },
+    );
   },
   async reconnectToStream() { return null; },
 };

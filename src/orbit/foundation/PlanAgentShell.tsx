@@ -10,6 +10,8 @@ import { useSettingsStore } from "@/store/settings";
 import { usePaperBrokerStatus } from "@/hooks/usePaperBrokerConnection";
 import { CommandPalette } from "./CommandPalette";
 import { useAgentDockLayout } from "./agent/useAgentDockLayout";
+import { clampDockWidth } from "./agent/domain/dockBentoMetrics";
+import { useFoundationPreferences } from "./preferences";
 import type { CoachingTrigger } from "./agent/useAgentCoaching";
 import type { AgentPromptRequest } from "./agent/useAgentPromptDraft";
 import { AgentDock } from "./AgentDock";
@@ -43,6 +45,8 @@ function ShellWorkspace() {
     setPromptRequest({ id: ++promptId.current, prompt, replace: options?.replace });
   }
   const theme = useSettingsStore((state) => state.themeMode);
+  const storedDockWidth = useFoundationPreferences((state) => state.agentDockWidth);
+  const dockWidth = clampDockWidth(storedDockWidth);
   const setTheme = useSettingsStore((state) => state.setThemeMode);
   const loadSettings = useSettingsStore((state) => state.loadSettings);
   const { sidecar, status: broker } = usePaperBrokerStatus();
@@ -58,12 +62,16 @@ function ShellWorkspace() {
   return <div className="plan-agent-shell" data-theme={theme}>
     <a className="skip-link" href="#workspace">Skip to workspace</a>
     <ShellHeader theme={theme} setTheme={setTheme} openPalette={() => setPaletteOpen(true)} agent={agent} isLive={isLive} routineOpen={routineOpen} onToggleRoutine={() => setRoutineOpen((open) => !open)} />
-    <DailyRoutineDrawer open={routineOpen} onClose={() => setRoutineOpen(false)} />
+    <DailyRoutineDrawer open={routineOpen} onClose={() => setRoutineOpen(false)} onRunAgentBrief={(phase) => { setRoutineOpen(false); openAgentCoaching({ kind: "brief", phase }); }} />
     {isLive ? <div className="foundation-notice" data-mode="live">Live account</div>
       : <PaperWorkspaceNotice connection={brokerData} statusUnavailable={broker.isError || sidecar.status === "error"}
         snapshot={accountSnapshot.snapshot} snapshotIsLive={accountSnapshot.isLive}
         loading={accountSnapshot.loading} failed={accountSnapshot.failed} />}
-    <div className="foundation-body" data-agent-docked={agent.open && !agent.overlay}>
+    <div
+      className="foundation-body"
+      data-agent-docked={agent.open && !agent.overlay}
+      style={{ "--agent-dock-width": `${dockWidth}px` } as React.CSSProperties}
+    >
       <main id="workspace" tabIndex={-1}><Outlet context={{ setAgentTicker, openAgentCoaching, openAgentPrompt,
         registerControls: controls.registerControls, registerReview: review.registerReview, openReview: review.openReview }} /></main>
       <AgentDock visibleControls={controls.visible} open={agent.open} overlay={agent.overlay} pinned={agent.pinned} ticker={agentTicker} brokerScope={brokerScope}

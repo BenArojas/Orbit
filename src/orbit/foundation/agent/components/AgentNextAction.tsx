@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { ArrowUpRight } from "lucide-react";
-import type { RegisteredReview, ReviewSnapshot } from "@/types/agentReview";
 import type { WorkspaceAction } from "@/types/agentActions";
+import type { RegisteredReview, ReviewSnapshot } from "@/types/agentReview";
 import type { DockExchange } from "@/types/orbitChat";
-import { requestedBudget } from "../domain/requestedBudget";
 import { agentNextStep } from "../domain/agentNextStep";
+import { requestedBudget } from "../domain/requestedBudget";
 
 export function AgentNextAction({ target, snapshot, onOpen, exchange }: {
   exchange?: DockExchange;
@@ -20,7 +20,14 @@ export function AgentNextAction({ target, snapshot, onOpen, exchange }: {
   if (!step || exchange?.reply?.status === "blocked") return null;
   function accept(action: WorkspaceAction) {
     const current = agentNextStep(target, snapshot, Date.now(), choice);
-    if (current?.action !== action || !target.commands?.run(action, snapshot.alert_proposal ?? undefined, budget)) {
+    if (current?.action !== action) {
+      setUnavailable(true);
+      return;
+    }
+    const ran = action === "draftSetupPlan"
+      ? target.commands?.run(action, snapshot.alert_proposal ?? undefined, budget, snapshot.draft_proposal ?? undefined)
+      : target.commands?.run(action, snapshot.alert_proposal ?? undefined, budget);
+    if (!ran) {
       setUnavailable(true);
       return;
     }

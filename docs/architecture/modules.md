@@ -78,3 +78,12 @@ Phase 5 integrates human-confirmed submission. The paper experiment CLI is a
 separate owner-authorized development diagnostic, not an app-agent capability.
 Phase 10 live trading is enabled with strict port/account-prefix parity,
 plan-to-account isolation, and the D14/D15 backend policy above (D61).
+
+## Agent Co-Pilot Boundary
+
+The Orbit Agent remains strictly decision-support only: it exposes read-only MCP
+market tools (`market_quote`, `ticker_technicals`, `playbook_evaluation`), NDJSON
+turn streaming (`/agent/turn/stream` via `sidecarPostStream`), Morning & EOD
+session briefs (`/agent/brief`), thesis note parsing (`/agent/thesis/parse`),
+and a `PlanEngine`-sized draft bridge (`/agent/thesis/setup-draft`) that opens
+an unsaved chart draft without ever saving or submitting broker orders.

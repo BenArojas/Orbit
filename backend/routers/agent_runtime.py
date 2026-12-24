@@ -1,41 +1,85 @@
 """Trusted desktop entry points. No agent may call these routes itself."""
 import json
 import re
+from dataclasses import dataclass
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
 from fastmcp.exceptions import FastMCPError
 from pydantic import ValidationError
 
 from deps import get_db, get_market_assessment, get_rs_leaders, get_tws_adapter
 from domain.agent_controls import control_context
 from domain.agent_order_intent import requests_order_action
+from models.agent_brief import SessionBriefRequest, SessionBriefResponse
 from models.agent_challenge import (
     MAX_CHALLENGE_BODY_BYTES,
     ChallengeReply,
     ChallengeRequest,
 )
 from models.agent_runtime import (
-    AgentModelCatalog, AgentReply, AgentSettings, AgentStatus, AgentTurn, CheckInPage,
-    CritiqueRequest, CritiqueResponse, DebriefRequest, DebriefResponse, KeyInput, ProviderId,
+    AgentModelCatalog, AgentReply, AgentSettings, AgentStatus, AgentStreamChunk, AgentTurn, CheckInPage,
+    CritiqueRequest, CritiqueResponse, DebriefRequest, DebriefResponse, KeyInput, ProviderId, ProviderSelection,
 )
 from request_cancellation import ClientDisconnected, run_cancelling_on_disconnect
 from services.agent_challenge import ComparisonChallengeService
+from services.agent_chat_history import answered_turn, history_scope, prior_dialogue
 from services.agent_checkins import list_checkins
 from services.agent_coaching import run_devils_advocate, run_eod_debrief
 from services.agent_keychain import KeychainUnavailable
-from services.agent_chat_history import answered_turn, history_scope, prior_dialogue
-from services.agent_memory import memory_preview
+from services.agent_memory import behavioral_memory_preview, memory_preview
 from services.agent_model_catalog import MODEL_POLICY, CatalogChecks, CatalogUnavailable, model_readiness
-from services.agent_review_context import ForegroundReview, local_review
 from services.agent_privacy import build_model_context, load_settings, save_settings
 from services.agent_provider import ProviderOutputLimit, ProviderUnavailable
+from services.agent_review_context import ForegroundReview, local_review
+from services.agent_session_brief import run_session_brief
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 BLOCKED = "Blocked order action. Only you can place, change, or cancel orders in Orbit."
 UNAVAILABLE = "Agent unavailable. You can still use Plans, Live, and alerts without it."
-QUOTE_TOOL = {"type": "function", "name": "market_quote", "description": "Read a US stock quote.",
-              "parameters": {"type": "object", "properties": {"symbol": {"type": "string"}},
-                             "required": ["symbol"], "additionalProperties": False}, "strict": True}
+OUTPUT_LIMIT_MSG = "The model ran out of space for its answer. Try asking about one detail at a time."
+
+QUOTE_TOOL = {
+    "type": "function", "name": "market_quote", "description": "Read a US stock quote.",
+    "parameters": {"type": "object", "properties": {"symbol": {"type": "string"}},
+                   "required": ["symbol"], "additionalProperties": False},
+    "strict": True,
+}
+TECHNICALS_TOOL = {
+    "type": "function", "name": "ticker_technicals",
+    "description": "Read completed daily technicals (SMAs, 20-day ADR %, relative strength, market stance, earnings days) for a US stock.",
+    "parameters": {"type": "object", "properties": {"symbol": {"type": "string"}},
+                   "required": ["symbol"], "additionalProperties": False},
+    "strict": True,
+}
+PLAYBOOK_TOOL = {
+    "type": "function", "name": "playbook_evaluation",
+    "description": "Read Orbit playbook rule-by-rule pass/fail checks for a US stock.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "symbol": {"type": "string"},
+            "playbook_id": {"type": ["string", "null"], "enum": ["lpb", "bo", "bor", "ath", "orb", None]},
+        },
+        "required": ["symbol", "playbook_id"],
+        "additionalProperties": False,
+    },
+    "strict": True,
+}
+TOOLS = [QUOTE_TOOL, TECHNICALS_TOOL, PLAYBOOK_TOOL]
+ALLOWED_TOOLS = {"market_quote", "ticker_technicals", "playbook_evaluation"}
+
+
+@dataclass(frozen=True)
+class _PreparedChat:
+    settings: AgentSettings
+    connection: ProviderSelection
+    key: str
+    scope: str
+    message: str
+    data: dict[str, Any]
+    mcp: Any
 
 
 def _checks(request: Request) -> CatalogChecks:
@@ -54,6 +98,10 @@ def _challenge_service(request: Request) -> ComparisonChallengeService:
     return state.agent_comparison_challenge
 
 
+def _ndjson_line(chunk: AgentStreamChunk) -> str:
+    return chunk.model_dump_json(exclude_none=True) + "\n"
+
+
 @router.get("/status")
 async def status(request: Request, db=Depends(get_db)) -> AgentStatus:
     settings = await load_settings(db)
@@ -64,7 +112,9 @@ async def status(request: Request, db=Depends(get_db)) -> AgentStatus:
     return AgentStatus(
         settings=settings, credential=credentials[connection.provider], credentials=credentials,
         supports_images=usable and connection.supports_images, supports_tools=usable and connection.supports_tools,
-        memory=await memory_preview(db, settings.memory_level), readiness=readiness, model_policy=MODEL_POLICY,
+        memory=await memory_preview(db, settings.memory_level),
+        behavioral_memory=await behavioral_memory_preview(db, settings.memory_level),
+        readiness=readiness, model_policy=MODEL_POLICY,
     )
 
 
@@ -149,9 +199,18 @@ async def turn(value: AgentTurn, request: Request, response: Response, db=Depend
     except ClientDisconnected:
         raise HTTPException(499, detail="Client disconnected") from None
     except ProviderOutputLimit:
-        return AgentReply(status="unavailable", content="The model ran out of space for its answer. Try asking about one detail at a time.")
+        return AgentReply(status="unavailable", content=OUTPUT_LIMIT_MSG)
     except (KeychainUnavailable, ProviderUnavailable, FastMCPError, TimeoutError, RuntimeError):
         return AgentReply(status="unavailable", content=UNAVAILABLE)
+
+
+@router.post("/turn/stream")
+async def turn_stream(value: AgentTurn, request: Request, db=Depends(get_db)) -> StreamingResponse:
+    return StreamingResponse(
+        _stream_turn_ndjson(value, request, db),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.post("/critique", response_model=CritiqueResponse, response_model_exclude_none=True)
@@ -174,6 +233,11 @@ async def debrief(value: DebriefRequest, request: Request, db=Depends(get_db)) -
         request.app.state, db,
         session_date=value.date, include_ai=value.include_ai, connection=value.connection,
     )
+
+
+@router.post("/brief", response_model=SessionBriefResponse)
+async def brief(value: SessionBriefRequest, request: Request, db=Depends(get_db)) -> SessionBriefResponse:
+    return await run_session_brief(request.app.state, db, value)
 
 
 def _unique_fields(pairs: list[tuple[str, object]]) -> dict:
@@ -228,12 +292,17 @@ async def _guard_history(value, state, db, settings, key, scope):
         raise ProviderUnavailable
 
 
-def _quote_followup(quote, message, controls):
+def _tools_followup(results: list[tuple[str, Any]], message: str, controls) -> dict[str, Any]:
     visible = f"Orbit controls: {json.dumps(control_context(controls))}\n" if controls else ""
-    return {"input": f"Orbit market quote: {json.dumps(quote, default=str)}\n{visible}User message: {message}"}
+    if len(results) == 1 and results[0][0] == "market_quote":
+        header = f"Orbit market quote: {json.dumps(results[0][1], default=str)}"
+    else:
+        bundled = [{"tool": name, "result": payload} for name, payload in results]
+        header = f"Orbit market data: {json.dumps(bundled, default=str)}"
+    return {"input": f"{header}\n{visible}User message: {message}"}
 
 
-async def _turn(value, state, db):
+async def _prepare_chat_turn(value: AgentTurn, state: Any, db: Any) -> _PreparedChat | AgentReply:
     settings = await load_settings(db)
     connection = settings.connection
     if value.connection is not None and value.connection != connection:
@@ -245,40 +314,141 @@ async def _turn(value, state, db):
     if value.checkin_id and checkin is None:
         return AgentReply(status="unavailable", content="This check-in expired. You can still review the trade in Live.")
     scope = history_scope(value, state, settings, key)
-    context = await build_model_context(db, lambda: _holdings(state.tws_adapter), checkin,
-                                        connection=connection, workspace=value.workspace, controls=value.controls)
+    context = await build_model_context(
+        db, lambda: _holdings(state.tws_adapter), checkin,
+        connection=connection, workspace=value.workspace, controls=value.controls, state=state,
+    )
     message = value.message.replace(key, "[redacted]")
     await _guard_history(value, state, db, settings, key, scope)
     dialogue = prior_dialogue(value, scope)
     data = {"input": f"{dialogue}Orbit context: {context}\nUser message: {message}"}
     mcp = getattr(state, "agent_mcp", None) if connection.supports_tools else None
-    result = await state.agent_provider.run("chat", {**data, "tools": [QUOTE_TOOL]} if mcp else data,
-                                            key=key, connection=connection)
+    return _PreparedChat(settings, connection, key, scope, message, data, mcp)
+
+
+def _valid_tool_calls(calls: tuple[tuple[str, str], ...], mcp: Any) -> bool:
+    return mcp is not None and 1 <= len(calls) <= 3 and all(name in ALLOWED_TOOLS for name, _ in calls)
+
+
+async def _execute_tool_calls(mcp: Any, calls: tuple[tuple[str, str], ...]) -> list[tuple[str, Any]]:
+    results: list[tuple[str, Any]] = []
+    for name, raw_args in calls:
+        results.append((name, await _execute_single_tool(mcp, name, raw_args)))
+    return results
+
+
+async def _execute_single_tool(mcp: Any, name: str, raw_args: str) -> Any:
+    try:
+        values = json.loads(raw_args)
+        if not isinstance(values, dict) or "symbol" not in values:
+            raise ValueError
+        sym = values["symbol"]
+        if not isinstance(sym, str) or not re.fullmatch(r"[A-Z][A-Z0-9.]{0,9}", sym):
+            raise ValueError
+        if name in {"market_quote", "ticker_technicals"} and set(values) != {"symbol"}:
+            raise ValueError
+        if name == "playbook_evaluation":
+            if not set(values).issubset({"symbol", "playbook_id"}):
+                raise ValueError
+            if values.get("playbook_id") not in {None, "lpb", "bo", "bor", "ath", "orb"}:
+                raise ValueError
+    except (ValueError, TypeError):
+        return {"status": "unavailable"}
+    if hasattr(mcp, "call"):
+        pb = values.get("playbook_id")
+        args = {"symbol": sym, **({"playbook_id": pb} if name == "playbook_evaluation" and pb else {})}
+        return await mcp.call(name, args)
+    if name == "market_quote" and hasattr(mcp, "quote"):
+        return await mcp.quote(sym)
+    if name == "ticker_technicals" and hasattr(mcp, "ticker_technicals"):
+        return await mcp.ticker_technicals(sym)
+    if name == "playbook_evaluation" and hasattr(mcp, "playbook_evaluation"):
+        return await mcp.playbook_evaluation(sym, values.get("playbook_id"))
+    return {"status": "unavailable"}
+
+
+async def _turn(value: AgentTurn, state: Any, db: Any) -> AgentReply:
+    prepared = await _prepare_chat_turn(value, state, db)
+    if isinstance(prepared, AgentReply):
+        return prepared
+    req_data = {**prepared.data, "tools": TOOLS} if prepared.mcp else prepared.data
+    result = await state.agent_provider.run("chat", req_data, key=prepared.key, connection=prepared.connection)
     if result.calls:
-        if len(result.calls) != 1 or result.calls[0][0] != "market_quote" or mcp is None:
+        if not _valid_tool_calls(result.calls, prepared.mcp):
             return AgentReply(status="blocked", content=BLOCKED)
-        quote = await _tool_quote(mcp, result.calls[0][1])
-        if (await load_settings(db)).connection != connection:
+        tool_results = await _execute_tool_calls(prepared.mcp, result.calls)
+        if (await load_settings(db)).connection != prepared.connection:
             raise ProviderUnavailable
         # Do not resend private context that could have been revoked during the tool call.
         result = await state.agent_provider.run(
-            "chat", _quote_followup(quote, message, value.controls),
-            key=key, connection=connection,
+            "chat", _tools_followup(tool_results, prepared.message, value.controls),
+            key=prepared.key, connection=prepared.connection,
         )
         if result.calls:
             return AgentReply(status="blocked", content=BLOCKED)
-    await _guard_history(value, state, db, settings, key, scope)
-    return answered_turn(scope, value, result.text.replace(key, "[redacted]"), key)
+    await _guard_history(value, state, db, prepared.settings, prepared.key, prepared.scope)
+    return answered_turn(prepared.scope, value, result.text.replace(prepared.key, "[redacted]"), prepared.key)
 
 
-async def _tool_quote(mcp, args):
+async def _stream_chat_turn(value: AgentTurn, state: Any, db: Any):
+    prepared = await _prepare_chat_turn(value, state, db)
+    if isinstance(prepared, AgentReply):
+        yield _ndjson_line(AgentStreamChunk(type="done", reply=prepared))
+        return
+    req_data = {**prepared.data, "tools": TOOLS} if prepared.mcp else prepared.data
+    parts: list[str] = []
+    pending_calls: tuple[tuple[str, str], ...] = ()
+    async for kind, payload in state.agent_provider.stream_events(
+        "chat", req_data, key=prepared.key, connection=prepared.connection,
+    ):
+        if kind == "calls":
+            pending_calls = payload
+        elif kind == "delta":
+            clean = payload.replace(prepared.key, "[redacted]")
+            parts.append(clean)
+            yield _ndjson_line(AgentStreamChunk(type="delta", delta=clean))
+    if pending_calls:
+        if not _valid_tool_calls(pending_calls, prepared.mcp):
+            yield _ndjson_line(AgentStreamChunk(type="done", reply=AgentReply(status="blocked", content=BLOCKED)))
+            return
+        tool_results = await _execute_tool_calls(prepared.mcp, pending_calls)
+        if (await load_settings(db)).connection != prepared.connection:
+            raise ProviderUnavailable
+        followup = _tools_followup(tool_results, prepared.message, value.controls)
+        async for kind, payload in state.agent_provider.stream_events(
+            "chat", followup, key=prepared.key, connection=prepared.connection,
+        ):
+            if kind == "calls":
+                yield _ndjson_line(AgentStreamChunk(type="done", reply=AgentReply(status="blocked", content=BLOCKED)))
+                return
+            clean = payload.replace(prepared.key, "[redacted]")
+            parts.append(clean)
+            yield _ndjson_line(AgentStreamChunk(type="delta", delta=clean))
+    await _guard_history(value, state, db, prepared.settings, prepared.key, prepared.scope)
+    reply = answered_turn(prepared.scope, value, "".join(parts).replace(prepared.key, "[redacted]"), prepared.key)
+    yield _ndjson_line(AgentStreamChunk(type="done", reply=reply))
+
+
+async def _stream_turn_ndjson(value: AgentTurn, request: Request, db: Any):
+    if requests_order_action(value.message):
+        yield _ndjson_line(AgentStreamChunk(type="done", reply=AgentReply(status="blocked", content=BLOCKED)))
+        return
     try:
-        values = json.loads(args)
-        if set(values) != {"symbol"} or not re.fullmatch(r"[A-Z][A-Z0-9.]{0,9}", values["symbol"]):
-            raise ValueError
-    except (ValueError, TypeError):
-        return {"status": "unavailable"}
-    return await mcp.quote(values["symbol"])
+        if value.selection:
+            state = request.app.state
+            if not hasattr(state, "agent_review"):
+                state.agent_review = ForegroundReview()
+            reply = await state.agent_review.explain(value, state=state, db=db, checks=_checks(request))
+            if reply.status == "answered" and reply.content:
+                yield _ndjson_line(AgentStreamChunk(type="delta", delta=reply.content))
+            yield _ndjson_line(AgentStreamChunk(type="done", reply=reply))
+            return
+        async for line in _stream_chat_turn(value, request.app.state, db):
+            yield line
+    except ProviderOutputLimit:
+        yield _ndjson_line(AgentStreamChunk(type="done", reply=AgentReply(status="unavailable", content=OUTPUT_LIMIT_MSG)))
+    except (KeychainUnavailable, ProviderUnavailable, FastMCPError, TimeoutError, RuntimeError):
+        yield _ndjson_line(AgentStreamChunk(type="done", reply=AgentReply(status="unavailable", content=UNAVAILABLE)))
 
 
 async def _holdings(adapter):

@@ -24,42 +24,40 @@ REVIEW_FACTS = frozenset({
 })
 
 
-def finding(code: str, title: str, detail: str, recheck: str, **kwargs) -> ReviewFinding:
+def finding(code: str, title: str, detail: str, recheck: str = "", **kwargs) -> ReviewFinding:
     return ReviewFinding(code=code, title=title, detail=detail, recheck=recheck, **kwargs)
 
 
 def _mechanics(draft: PlanDraft) -> ReviewFinding:
-    targets = ", ".join(map(str, draft.targets))
+    targets = ", ".join(f"${t}" for t in draft.targets)
     if draft.instrument == "stock":
         detail = f"{draft.direction.title()} stock entry {draft.entry}, stop {draft.stop}, targets {targets}."
-        detail += f" Trigger {draft.trigger}." if draft.trigger is not None else " Limit entry without a separate trigger."
+        detail += f" Trigger ${draft.trigger}." if draft.trigger is not None else " Direct limit entry."
     else:
         basis = "net debit" if draft.instrument == "option_spread" else "premium"
-        detail = f"Long option entry capped at {draft.entry} {basis}."
-    return finding("plan_mechanics", "Plan mechanics", f"{detail} Horizon: {draft.horizon}.",
-                   "Review again after saving price or horizon changes.", field="entry",
-                   evidence=["Saved plan revision"],
+        detail = f"Long option capped at ${draft.entry} {basis}."
+    return finding("plan_mechanics", "Order structure", f"{detail} Hold: {draft.horizon}.",
+                   "", field="entry", evidence=["Saved plan revision"],
                    facts=[draft.instrument, draft.direction, draft.horizon,
                           "price_trigger" if draft.trigger is not None else "limit_entry"])
 
 
 def _risk(draft: PlanDraft, tick: Decimal | None) -> ReviewFinding:
     if tick is None:
-        return finding("size_unverified", "Sizing unverified", "Verified contract or tick data is unavailable.",
-                       "Review again when local contract data is available.", field="risk_budget", severity="warning")
+        return finding("size_unverified", "Position size unverified", "Contract tick metadata is not cached yet.",
+                       "Run Check preflight while connected to IBKR.", field="risk_budget", severity="warning")
     try:
         size = sizing(draft, tick)
     except ValueError as exc:
-        return finding("size_unverified", "Sizing unverified", str(exc),
-                       "Check price increments and save a corrected plan.", field="entry", severity="warning")
+        return finding("size_unverified", "Position size unverified", str(exc),
+                       "Adjust price increments and save the plan.", field="entry", severity="warning")
     if not size["quantity"]:
-        return finding("size_below_minimum", "Budget below one unit",
-                       f"One unit risks ${size['unit_risk']} before applicable fees and slippage.",
-                       "Check the entry and saved risk budget.", field="risk_budget", severity="warning")
-    return finding("planned_risk", "Planned risk",
+        return finding("size_below_minimum", "Risk budget below 1 unit",
+                       f"1 unit risks ${size['unit_risk']} before fees and slippage.",
+                       "Raise risk budget or tighten entry-to-stop distance.", field="risk_budget", severity="warning")
+    return finding("planned_risk", "Position sizing & risk",
                    f"{size['quantity']} units × ${size['unit_risk']} = ${size['planned_risk']}. {size['risk_description']}.",
-                   "Review again after saving risk or price changes.", field="risk_budget",
-                   evidence=["Saved risk budget", "Cached contract metadata"],
+                   "", field="risk_budget", evidence=["PlanEngine"],
                    facts=[{"stock": "stop_risk", "option": "premium_risk", "option_spread": "debit_risk"}[draft.instrument]])
 
 
@@ -70,50 +68,50 @@ def evaluate_review(
     findings = [_mechanics(draft), _risk(draft, tick)]
     if draft.option_anchor is not None:
         anchor = draft.option_anchor
-        detail = f"Underlying trigger {anchor.trigger_condition} {anchor.trigger_price}, target {anchor.target_price}."
+        detail = f"Underlying trigger {anchor.trigger_condition} ${anchor.trigger_price}, target ${anchor.target_price}."
         detail += f" Invalidation at {anchor.stop_price}." if anchor.stop_price is not None else " No underlying invalidation level is saved."
-        findings.append(finding("underlying_invalidation", "Underlying levels", detail,
-                                "Review underlying levels separately from premium risk.", field="option_anchor",
-                                facts=[anchor.direction, anchor.trigger_condition]))
+        findings.append(finding("underlying_invalidation", "Underlying reference levels", detail, "",
+                                field="option_anchor", facts=[anchor.direction, anchor.trigger_condition]))
         if _anchor_conflicts(anchor):
             findings.append(finding("anchor_condition_conflict", "Underlying levels conflict",
-                                    "The saved trigger, target or invalidation disagrees with the underlying direction.",
-                                    "Recheck the direction and underlying levels.", field="option_anchor", severity="warning"))
+                                    "Trigger, target, or stop disagrees with the chosen direction.",
+                                    "Align underlying trigger, target, and stop with direction.",
+                                    field="option_anchor", severity="warning"))
     if draft.entry_expires_at is not None and draft.entry_expires_at <= now:
         findings.append(finding("entry_expired", "Entry window expired", "The saved entry deadline has passed.",
-                                "Revisit the entry window.", field="horizon", severity="warning"))
+                                "Update or clear the entry expiration window.", field="horizon", severity="warning"))
     if price is None:
-        findings.append(finding("quote_unknown", "Quote unavailable", f"No fresh cached {quote_label} quote.",
-                                "Review again when a fresh quote is available."))
+        findings.append(finding("quote_unknown", "Live quote not cached", f"No fresh {quote_label} quote in cache.",
+                                "Run Check preflight to pull a fresh quote."))
     else:
         findings.append(_quote_finding(draft, price, quote_label, quote_source))
     if earnings_days is None:
-        findings.append(finding("earnings_unknown", "Earnings timing unknown", "No current cached earnings date.",
-                                "Verify earnings timing before relying on the plan."))
+        findings.append(finding("earnings_unknown", "Earnings date unverified", "No cached earnings date for today.",
+                                "Confirm upcoming earnings before holding overnight."))
     elif 0 <= earnings_days <= 5:
-        findings.append(finding("earnings_near", "Earnings approaching", f"Earnings in {earnings_days} days. Gaps can bypass stops.",
-                                "Review the plan against the scheduled event.", severity="risk"))
+        findings.append(finding("earnings_near", "Earnings risk window", f"Earnings in {earnings_days} days—overnight gaps can bypass stops.",
+                                "Confirm whether your plan exits before earnings.", severity="risk"))
     else:
-        findings.append(finding("earnings_observed", "Cached earnings timing", f"Cached earnings date is {abs(earnings_days)} days {'away' if earnings_days >= 0 else 'past'}.",
-                                "Verify the event date if the plan remains open."))
+        findings.append(finding("earnings_observed", "Earnings calendar clear",
+                                f"Next cached earnings is {abs(earnings_days)} days {'out' if earnings_days >= 0 else 'ago'}."))
     return tuple(findings)
 
 
 def _quote_finding(draft, price, quote_label, quote_source):
     facts = [quote_source]
-    detail = f"Cached {quote_source} {quote_label} price {price:g}."
+    detail = f"Latest {quote_source} {quote_label} price ${price:g}."
     if draft.instrument == "stock":
         observed = Decimal(str(price))
         position = "above" if draft.entry > observed else "below" if draft.entry < observed else "at"
         facts.append(f"limit_{position}_quote")
-        detail += f" The stock entry limit is {position} that price."
+        detail += f" Entry limit is {position} market."
         if draft.trigger is not None:
             condition = "above" if draft.direction == "long" else "below"
             matched = _node_triggered(condition, str(draft.trigger), price)
             facts.append("price_match" if matched else "price_unmatched")
-            detail += " The saved trigger matches." if matched else " The saved trigger does not match."
-    return finding("quote_observed", "Cached quote", detail, "Review again after the quote refreshes.",
-                   evidence=["Local quote cache"], facts=facts)
+            detail += " Trigger reached." if matched else " Waiting on trigger."
+    return finding("quote_observed", "Market price vs. entry", detail, "",
+                   evidence=["Quote cache"], facts=facts)
 
 
 @dataclass(frozen=True)
@@ -148,14 +146,14 @@ def _parent_matches(branch: ScenarioBranch, parent: ScenarioBranch | None, price
 
 
 def _branch_finding(branch: ScenarioBranch, state: str, fact: str) -> ReviewFinding:
-    condition = f" Price condition: {branch.condition.replace('_', ' ')} {branch.threshold}." if branch.condition else ""
+    condition = f" Trigger: {branch.condition.replace('_', ' ')} ${branch.threshold}." if branch.condition else ""
     facts = [branch.kind, branch.draft.instrument, branch.draft.direction, fact]
     if branch.condition:
         facts.append(branch.condition)
-    return finding("scenario_branch", f"{branch.kind.replace('_', ' ').capitalize()} path",
-                   f"{state}{condition} Its own saved risk budget is ${branch.draft.risk_budget}.",
-                   "Review again after changing this path or its linked plan.", node_id=branch.node_id,
-                   field="trigger" if branch.condition else None, evidence=["Saved branch and linked plan revision"],
+    return finding("scenario_branch", f"{branch.kind.replace('_', ' ').capitalize()} branch",
+                   f"{state}{condition} Independent risk budget: ${branch.draft.risk_budget}.",
+                   "", node_id=branch.node_id,
+                   field="trigger" if branch.condition else None, evidence=["Scenario tree"],
                    facts=facts)
 
 
@@ -171,20 +169,20 @@ def evaluate_scenario(
         if expired:
             state, fact = "Linked entry window expired.", "entry_expired"
         elif price is None:
-            state, fact = "Price readiness unknown.", "price_unknown"
+            state, fact = "Underlying quote unavailable.", "price_unknown"
         elif _price_matches(branch, price) or _parent_matches(branch, parent, price):
-            state, fact = f"Condition matches the cached underlying price {price:g}.", "price_match"
+            state, fact = f"Active at underlying ${price:g}.", "price_match"
             matched.append(branch)
         elif branch.kind == "primary":
-            state, fact = "Primary path has no matching scenario condition.", "price_unmatched"
+            state, fact = "Primary branch waiting on trigger.", "price_unmatched"
         else:
-            state, fact = f"No condition match established at the cached underlying price {price:g}.", "price_unmatched"
+            state, fact = f"Not yet triggered at ${price:g}.", "price_unmatched"
         findings.append(_branch_finding(branch, state, fact))
         findings.extend(_branch_gaps(branch, parent))
     if len(matched) > 1:
-        findings.append(finding("scenario_overlap", "Several paths match",
-                                f"{len(matched)} path conditions match. Which paths are intended to coexist?",
-                                "Check the alternatives and their independent budgets before acting.", severity="warning"))
+        findings.append(finding("scenario_overlap", "Multiple branches triggered",
+                                f"{len(matched)} branch conditions currently match.",
+                                "Confirm whether these branches are meant to run together.", severity="warning"))
     return tuple(findings)
 
 
@@ -194,16 +192,16 @@ def _branch_gaps(branch: ScenarioBranch, parent: ScenarioBranch | None) -> list[
     anchor = parent.draft.option_anchor
     level = None if anchor is None else anchor.target_price if branch.kind == "on_target" else anchor.stop_price
     if level is None and branch.condition is None:
-        return [finding("scenario_condition_unreachable", "Parent event has no monitored level",
-                        "The linked parent has no monitored underlying level for this event and the branch has no price condition.",
-                        "Verify the parent level and branch condition.", node_id=branch.node_id, severity="warning")]
+        return [finding("scenario_condition_unreachable", "Parent branch lacks monitored level",
+                        "Parent has no underlying level for this event and branch defines no price trigger.",
+                        "Add a branch price trigger or parent underlying level.", node_id=branch.node_id, severity="warning")]
     expects_above = anchor is not None and ((anchor.direction == "up") == (branch.kind == "on_target"))
     if level is not None and branch.condition in {"above", "below"}:
         threshold = Decimal(branch.threshold)
         opposite = branch.condition == ("below" if expects_above else "above")
         disjoint = threshold < level if expects_above else threshold > level
         if opposite and disjoint:
-            return [finding("scenario_condition_conflict", "Path conditions point to different price ranges",
-                            "The branch trigger and parent event cannot both match the same price. Either can activate the path.",
-                            "Confirm the intended price condition.", node_id=branch.node_id, severity="warning")]
+            return [finding("scenario_condition_conflict", "Conflicting branch triggers",
+                            "Branch price trigger and parent event point to non-overlapping ranges.",
+                            "Confirm the intended trigger condition.", node_id=branch.node_id, severity="warning")]
     return []

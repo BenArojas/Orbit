@@ -4,6 +4,7 @@ import { persist } from "zustand/middleware";
 export interface FoundationPreferencesState {
   proDetails: boolean;
   agentPinned: boolean;
+  agentDockWidth: number;
   showLevel2Card: boolean;
   showExecutionStyle: boolean;
   enableShortSelling: boolean;
@@ -20,6 +21,7 @@ export type Preferences = FoundationPreferencesState & {
 const DEFAULT_PREFS: FoundationPreferencesState = {
   proDetails: false,
   agentPinned: false,
+  agentDockWidth: 460,
   showLevel2Card: false,
   showExecutionStyle: false,
   enableShortSelling: false,
@@ -39,6 +41,7 @@ export const useFoundationPreferences = create<Preferences>()(persist(
     partialize: (state) => ({
       proDetails: state.proDetails,
       agentPinned: state.agentPinned,
+      agentDockWidth: state.agentDockWidth,
       showLevel2Card: state.showLevel2Card,
       showExecutionStyle: state.showExecutionStyle,
       enableShortSelling: state.enableShortSelling,

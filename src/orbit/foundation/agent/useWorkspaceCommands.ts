@@ -11,9 +11,15 @@ export function useWorkspaceCommands(identity: string | null, handlers?: Workspa
     const available = workspaceActions.filter(name => enabled.has(name));
     const binding: WorkspaceCommands = {
       available,
-      run(action, proposal, riskBudget) {
+      run(action, proposal, riskBudget, draftProposal) {
         if (live.current !== binding || !available.includes(action)) return false;
         if (action === "prepareAlert") return !!proposal && !!current.current?.prepareAlert?.(proposal);
+        if (action === "draftSetupPlan") {
+          const runDraft = current.current?.draftSetupPlan;
+          if (!runDraft) return false;
+          runDraft(draftProposal);
+          return true;
+        }
         const perform = current.current?.[action];
         if (!perform) return false;
         perform(action === "editPlan" ? riskBudget : undefined);

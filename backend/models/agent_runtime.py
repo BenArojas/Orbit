@@ -1,12 +1,13 @@
 import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_serializer, model_validator
 
 from models.agent_controls import ControlIds, validate_controls
 from models.agent_review import ReviewSelection, ReviewSnapshot
 
 ProviderId = Literal["openai", "openrouter", "vercel"]
+MemoryLevel = Literal[0, 1, 2]
 DEFAULT_MODELS: dict[ProviderId, str] = {
     "openai": "gpt-6-luna", "openrouter": "openai/gpt-6-luna", "vercel": "openai/gpt-6-luna",
 }
@@ -92,7 +93,7 @@ class AgentSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     share_positions: bool = False
-    memory_level: Literal[0, 1] = 1
+    memory_level: MemoryLevel = 1
     connection: ProviderSelection = Field(default_factory=ProviderSelection)
 
 
@@ -120,6 +121,27 @@ class MemoryStat(BaseModel):
     average_r: str
 
 
+class PostureEdgeStat(BaseModel):
+    playbook: str
+    posture: Literal["healthy", "selective", "defensive", "unknown"]
+    trades: int
+    win_rate: str
+    average_r: str
+
+
+class SessionGuardrailStat(BaseModel):
+    closed_today: int
+    consecutive_losses_today: int
+    net_realized_r_today: str | None = None
+    opening_30m_average_r: str | None = None
+    midday_average_r: str | None = None
+
+
+class BehavioralMemoryPreview(BaseModel):
+    posture_edges: list[PostureEdgeStat] = Field(default_factory=list)
+    session_guardrails: SessionGuardrailStat
+
+
 CredentialStatus = Literal["missing", "configured", "unavailable"]
 
 
@@ -135,9 +157,17 @@ class AgentStatus(BaseModel):
     supports_images: bool
     supports_tools: bool
     memory: list[MemoryStat] | None
+    behavioral_memory: BehavioralMemoryPreview | None = None
     cli_available: Literal[False] = False
     readiness: ModelReadiness | None = None
     model_policy: ModelPolicy | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, nxt):
+        payload = nxt(self)
+        if self.behavioral_memory is None:
+            payload.pop("behavioral_memory", None)
+        return payload
 
 
 class KeyInput(BaseModel):
@@ -201,6 +231,13 @@ class AgentReply(BaseModel):
     review: ReviewSnapshot | None = None
     status: Literal["answered", "blocked", "unavailable"]
     content: str
+
+
+class AgentStreamChunk(BaseModel):
+    type: Literal["delta", "done", "error"]
+    delta: str | None = None
+    reply: AgentReply | None = None
+    message: str | None = None
 
 
 Choice = Literal["keep_plan", "stop_to_entry", "exit_now", "cancel_remainder"]

@@ -7,6 +7,7 @@ ACTION_GUIDANCE = (
     'Replace null with one exact key from controls.actions when a next step helps. '
     'Choose based on the latest request, even when a different rule failed. '
     'For watchlists choose openWatchlists. For an alert at the verified level choose prepareAlert. '
+    'For drafting a plan from the setup choose draftSetupPlan. '
     'Use null if no listed action fits. Never invent an action or include arguments. '
     'The app renders your choice below the answer. Do not name competing buttons or repeat the action. '
     'For requests to open or change something, answer directly in one sentence. Skip unrelated findings. '

@@ -1,8 +1,9 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
-import type { WorkspaceHandlers } from "@/types/agentActions";
-import { useWorkspaceCommands } from "./useWorkspaceCommands";
 import { useOutletContext } from "react-router-dom";
+import type { WorkspaceHandlers } from "@/types/agentActions";
 import type { RegisteredReview, WorkspaceReview } from "@/types/agentReview";
+import { reviewSubjectIdentity } from "./domain/reviewSubject";
+import { useWorkspaceCommands } from "./useWorkspaceCommands";
 
 export interface AgentReviewWorkspaceContext {
   registerReview: (id: string, target: RegisteredReview | null) => void;
@@ -45,22 +46,31 @@ export function useAgentReviewWorkspace(openDock: () => void) {
   if (cleared && activeSubject && activeSubject !== cleared) setCleared(undefined);
   const current = activeSubject !== cleared ? active : undefined;
   const run = current && current.id === request?.id ? request.sequence : undefined;
-  return { registerReview, openReview, current, run,
-    clear: () => { setCleared(subject(automatic ?? active)); setRequest(undefined); } };
+  return {
+    registerReview,
+    openReview,
+    current,
+    run,
+    clear: () => { setCleared(subject(automatic ?? active)); setRequest(undefined); },
+  };
 }
 
 export function useWorkspaceReview(target: WorkspaceReview | null, handlers?: WorkspaceHandlers) {
   const context = useOutletContext<AgentReviewWorkspaceContext | undefined>();
   const id = useId();
-  const identity = target ? JSON.stringify(target) : null;
+  const identity = reviewSubjectIdentity(target);
+  const payloadKey = target ? JSON.stringify(target) : null;
   const commands = useWorkspaceCommands(identity, handlers);
   const register = context?.registerReview;
   useLayoutEffect(() => {
-    if (!register || !identity) return;
-    const value: WorkspaceReview = JSON.parse(identity);
+    if (!register || !identity || !payloadKey) return;
+    const value: WorkspaceReview = JSON.parse(payloadKey);
     register(id, { ...value, id, identity, commands });
+  }, [id, identity, payloadKey, register, commands]);
+  useLayoutEffect(() => {
+    if (!register || !identity) return;
     return () => register(id, null);
-  }, [id, identity, register, commands]);
+  }, [id, identity, register]);
   return { id, open: context?.openReview && target ? () => context.openReview(id) : undefined };
 }
 

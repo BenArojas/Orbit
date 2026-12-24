@@ -1,22 +1,33 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@ui-sdk/react/button";
-import { CheckSquare } from "lucide-react";
+import { CheckSquare, Sparkles } from "lucide-react";
+import type { SessionBriefPhase } from "@/types/agentBrief";
 import type { RoutinePhase } from "@/types/routine";
 import { detectMarketPhase, ROUTINE_PHASE_LABELS, ROUTINE_STEPS } from "./routineModel";
 import { useDailyRoutine } from "./useDailyRoutine";
 
 const PHASES: RoutinePhase[] = ["pre_market", "open", "close"];
 
-function RoutinePhaseControls({ phase, onPhase, onClose }: {
-  phase: RoutinePhase; onPhase: (phase: RoutinePhase) => void; onClose: () => void;
+function RoutinePhaseControls({ phase, onPhase, onClose, onRunAgentBrief }: {
+  phase: RoutinePhase;
+  onPhase: (phase: RoutinePhase) => void;
+  onClose: () => void;
+  onRunAgentBrief?: (phase: SessionBriefPhase) => void;
 }) {
+  const briefPhase: SessionBriefPhase | null = phase === "pre_market" ? "pre_market" : phase === "close" ? "close" : null;
+  const briefLabel = briefPhase === "pre_market" ? "Agent Morning Brief" : "Agent EOD Debrief";
   return <div className="routine-controls">
     <div className="routine-phases" role="group" aria-label="Market phase">
       {PHASES.map((item) => <Button key={item} type="button" aria-pressed={phase === item} onClick={() => onPhase(item)}>
         {ROUTINE_PHASE_LABELS[item]}
       </Button>)}
     </div>
+    {onRunAgentBrief && briefPhase && (
+      <Button type="button" className="routine-cta" onClick={() => onRunAgentBrief(briefPhase)}>
+        <Sparkles size={14} aria-hidden="true" /> {briefLabel}
+      </Button>
+    )}
     <Button type="button" className="routine-close" onClick={onClose}>Close</Button>
   </div>;
 }
@@ -42,9 +53,11 @@ function RoutineStepList({ steps, completedIds, onToggle, onOpen }: {
 export function DailyRoutineDrawer({
   open,
   onClose,
+  onRunAgentBrief,
 }: {
   open: boolean;
   onClose: () => void;
+  onRunAgentBrief?: (phase: SessionBriefPhase) => void;
 }) {
   const navigate = useNavigate();
   const [phase, setPhase] = useState<RoutinePhase>(() => detectMarketPhase());
@@ -69,7 +82,7 @@ export function DailyRoutineDrawer({
             {doneCount} of {ROUTINE_STEPS.length} complete
           </span>
         </div>
-        <RoutinePhaseControls phase={phase} onPhase={setPhase} onClose={onClose} />
+        <RoutinePhaseControls phase={phase} onPhase={setPhase} onClose={onClose} onRunAgentBrief={onRunAgentBrief} />
       </div>
       <RoutineStepList steps={steps} completedIds={completedIds} onToggle={toggleStep}
         onOpen={(path) => { navigate(path); onClose(); }} />

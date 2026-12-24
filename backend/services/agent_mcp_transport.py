@@ -45,12 +45,15 @@ class MCPRuntime:
     task: asyncio.Task
     listener: socket.socket
 
-    async def quote(self, symbol):
+    async def call(self, tool_name: str, arguments: dict) -> dict:
         transport = StreamableHttpTransport(
             self.url, headers={"Authorization": f"Bearer {self.token}"}, httpx_client_factory=_local_http,
         )
         async with Client(transport, timeout=20) as client:
-            return (await client.call_tool("market_quote", {"symbol": symbol})).structured_content
+            return (await client.call_tool(tool_name, arguments)).structured_content
+
+    async def quote(self, symbol: str) -> dict:
+        return await self.call("market_quote", {"symbol": symbol})
 
 
 async def start_mcp(reads):

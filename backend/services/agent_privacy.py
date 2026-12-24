@@ -5,7 +5,8 @@ from pydantic import ValidationError
 
 from domain.agent_controls import control_context
 from models.agent_runtime import AgentSettings, StoredAgentSettings
-from services.agent_memory import memory_preview
+from services.agent_market_context import peek_public_ticker_context
+from services.agent_memory import behavioral_memory_preview, memory_preview
 from services.agent_provider import ProviderUnavailable
 
 SETTING_KEY = "orbit.agent.privacy"
@@ -50,11 +51,14 @@ def review_payload(kind, snapshot, question, controls=()):
     return json.dumps(packet, separators=(",", ":"))
 
 
-async def build_model_context(db, holdings, checkin=None, *, connection, workspace=None, controls=()):
+async def build_model_context(db, holdings, checkin=None, *, connection, workspace=None, controls=(), state=None):
     settings = await load_settings(db)
     context = {"controls": control_context(controls)} if controls else {}
     if workspace is not None:
         context["workspace"] = {"symbol": workspace.symbol}
+        pub = peek_public_ticker_context(workspace.symbol, adapter=getattr(state, "tws_adapter", None)) if state else None
+        if pub is not None:
+            context["public_market"] = pub
     if settings.share_positions:
         positions = await holdings()
         if positions is not None and (await load_settings(db)).share_positions:
@@ -65,13 +69,16 @@ async def build_model_context(db, holdings, checkin=None, *, connection, workspa
             ]
     memory_level = (await load_settings(db)).memory_level
     memory = await memory_preview(db, memory_level)
+    behavioral = await behavioral_memory_preview(db, memory_level)
     latest = await load_settings(db)
     if latest.connection != connection:
         raise ProviderUnavailable
     if not latest.share_positions:
         context.pop("positions", None)
-    if memory is not None and latest.memory_level == 1:
+    if memory is not None and latest.memory_level >= 1:
         context["closed_trade_statistics"] = [stat.model_dump() for stat in memory]
+    if behavioral is not None and latest.memory_level == 2:
+        context["behavioral_guardrails"] = behavioral.model_dump()
     if checkin is not None:
         context["check_in"] = {"event": checkin.kind, "available_choices": checkin.choices}
     return json.dumps(context, default=str)
