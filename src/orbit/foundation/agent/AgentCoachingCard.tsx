@@ -2,6 +2,7 @@ import { Button } from "@ui-sdk/react/button";
 import type { CoachingCheck } from "@/types/agent";
 import { AgentAnswer } from "./components/AgentAnswer";
 import { AgentBentoGrid } from "./components/AgentBentoGrid";
+import { AgentSeverityTag } from "./components/AgentSeverityTag";
 import { buildDebriefBentoTiles, buildPreMarketBentoTiles } from "./domain/dockBentoMetrics";
 import type { CoachingResult } from "./useAgentCoaching";
 
@@ -10,7 +11,10 @@ function CheckList({ checks }: { checks: readonly CoachingCheck[] }) {
   return <ul className="coaching-checks" aria-label="Coaching checks">
     {checks.map((check, idx) => (
       <li key={`${check.category}-${idx}`} data-severity={check.severity}>
-        <strong>{check.title}</strong>
+        <div className="agent-finding-head">
+          <strong>{check.title}</strong>
+          <AgentSeverityTag severity={check.severity} />
+        </div>
         <p>{check.detail}</p>
       </li>
     ))}

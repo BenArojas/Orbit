@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { Pin, ShieldCheck, X } from "lucide-react";
+import { Pin, X } from "lucide-react";
 import type { WorkspaceAction } from "@/types/agentActions";
 import type { NativeControl } from "@/types/agentControls";
 import type { AgentDockTab } from "@/types/agentDock";
@@ -25,6 +25,7 @@ import { useAgentPromptDraft, type AgentPromptRequest } from "./agent/useAgentPr
 import { useAgentReview } from "./agent/useAgentReview";
 import { reviewEvidenceElement } from "./agent/useAgentReviewWorkspace";
 import { useAgentRuntime } from "./agent/useAgentRuntime";
+import "./agent/agentTypeScale.css";
 import "./agent/agent.css";
 import "./agent/agentDockSheet.css";
 
@@ -113,7 +114,7 @@ function CompactReviewBanner({ target, review, onInspectRules, onClear }: {
 }) {
   return <section className="dock-compact-review" aria-label="Active review context">
     <div className="dock-compact-review-head">
-      <strong><ShieldCheck size={14} aria-hidden="true" />{target.label}</strong>
+      <strong>{target.label}</strong>
       <div className="dock-compact-review-actions">
         <Button type="button" onClick={onInspectRules}>Inspect rules</Button>
         <Button type="button" onClick={onClear}>Clear context</Button>
@@ -296,7 +297,7 @@ export function AgentDock(props: AgentDockProps) {
   const clearChat = reviewTarget && review.explanation && !review.pending ? review.dialogue.clear : (thread.length && !sending ? clear : undefined);
   return <DockFrame open={open} overlay={overlay} onClose={onClose} onRestoreFocus={nav.restoreFocus} resizeHandle={!overlay ? <AgentDockResizeHandle resize={resize} /> : undefined}>
     <DockHeading ticker={ticker} pinned={pinned} overlay={overlay} onClose={onClose} onTogglePin={onTogglePin} />
-    <AgentDockTabs activeTab={activeTab} onSelectTab={setActiveTab} auditCount={review.current?.findings.length ?? 0} hasAuditTarget={!!reviewTarget} hasBriefResult={!!coaching.result} briefPending={coaching.pending} chatStreaming={sending || review.pending === "explanation"} />
+    <AgentDockTabs activeTab={activeTab} onSelectTab={setActiveTab} auditCount={review.current?.findings.length ?? 0} />
     <DockBody activeTab={activeTab} setActiveTab={setActiveTab} reviewTarget={reviewTarget} review={review} thread={thread} starters={starters} connected={connected} provider={provider} occupied={occupied} brokerScope={brokerScope} coaching={coaching} includeHistory={context.includeHistory} controls={context.controls} onClear={clearCtx} onFocus={nav.focusEvidence} onOpen={nav.openedWorkspace} onMorningBrief={runMorning} onDebrief={runEod} scroll={scroll} />
     <AgentComposerPod context={context} onClearChat={clearChat} placeholder={placeholder} message={message} setMessage={setMessage} input={input} sending={sending || review.pending === "explanation"} connected={connected && !coaching.pending && review.pending !== "explanation"} onSubmit={submit} />
     <DockFooterBar provider={provider} occupied={occupied} reviewPending={!!review.pending} brokerScope={brokerScope} coachingPending={coaching.pending} onMorningBrief={runMorning} onDebrief={runEod} />

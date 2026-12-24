@@ -49,75 +49,48 @@
 }
 
 .agent-dock-tabs {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
-  margin: 10px 14px 4px;
-  padding: 4px;
-  border: 1px solid var(--edge);
-  border-radius: 12px;
-  background: var(--raise);
+  display: flex;
+  gap: 20px;
+  padding-inline: 16px;
+  border-bottom: 1px solid var(--edge);
 }
 
 .agent-dock .agent-dock-tabs button[role="tab"] {
-  min-height: 36px;
-  padding: 6px 8px;
-  border: 1px solid transparent;
-  border-radius: 8px;
+  min-height: 44px;
+  padding: 0;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
   background: transparent;
   color: var(--ink2);
-  font-size: 13px;
+  font-size: var(--dock-text-ui);
   font-weight: 600;
   gap: 6px;
   white-space: nowrap;
-  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+  transition: color 140ms var(--ease-out), border-color 140ms var(--ease-out);
 }
 
 .agent-dock .agent-dock-tabs button[role="tab"][aria-selected="true"] {
-  background: var(--card);
   color: var(--ink);
-  border-color: var(--edge);
-  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+  border-bottom-color: var(--c30);
+}
+
+.agent-dock .agent-dock-tabs button[role="tab"]:focus-visible {
+  outline: 2px solid var(--c30);
+  outline-offset: -2px;
 }
 
 @media (hover: hover) and (pointer: fine) {
   .agent-dock .agent-dock-tabs button[role="tab"]:hover:not([aria-selected="true"]) {
     color: var(--ink);
-    background: color-mix(in srgb, var(--card) 55%, transparent);
   }
 }
 
-.agent-tab-badge {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding-inline: 5px;
-  border-radius: 999px;
-  background: var(--accent-bg);
-  color: var(--c30);
-  border: 1px solid var(--accent-border);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 650;
+.agent-tab-count {
+  color: var(--ink2);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
-}
-
-.agent-tab-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: var(--c30);
-  flex-shrink: 0;
-}
-
-.agent-tab-dot[data-pulse="true"] {
-  animation: agent-dot-pulse 1.2s ease-in-out infinite;
-}
-
-@keyframes agent-dot-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.4; transform: scale(0.8); }
 }
 
 .dock-tabpanel-stack {
@@ -133,62 +106,37 @@
   gap: 10px;
 }
 
-/* Bento Metric Grid */
+/* Summary list (label / value pairs) */
 .agent-bento-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 12px 16px;
+  margin: 0;
 }
 
 .agent-bento-tile {
   display: grid;
-  gap: 3px;
-  padding: 10px 12px;
-  border: 1px solid var(--edge);
-  border-radius: 12px;
-  background: var(--raise);
+  gap: 2px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.agent-bento-tile[data-tone="accent"] {
-  background: var(--accent-bg);
-  border-color: var(--accent-border);
-}
-
-.agent-bento-tile[data-tone="up"] {
-  background: var(--up-bg);
-  border-color: var(--up-border);
-}
-
-.agent-bento-tile[data-tone="warn"] {
-  background: var(--warn-bg);
-  border-color: var(--warn-border);
-}
-
-.agent-bento-tile[data-tone="down"] {
-  background: var(--down-bg);
-  border-color: var(--down-border);
-}
-
 .agent-bento-label {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: var(--dock-text-meta);
+  font-weight: 500;
   color: var(--ink2);
 }
 
 .agent-bento-value {
-  font-size: 15px;
-  font-weight: 650;
-  line-height: 1.3;
+  margin: 0;
+  font-size: var(--dock-text-body);
+  font-weight: 600;
+  line-height: 1.35;
   color: var(--ink);
 }
 
 .agent-bento-value[data-mono="true"] {
   font-family: var(--font-mono);
-  font-size: 15.5px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -197,7 +145,8 @@
 .agent-bento-tile[data-tone="down"] .agent-bento-value { color: var(--down); }
 
 .agent-bento-sublabel {
-  font-size: 12px;
+  margin: 0;
+  font-size: var(--dock-text-meta);
   color: var(--ink2);
   line-height: 1.35;
 }
@@ -209,7 +158,7 @@
   padding: 12px;
   border: 1px solid var(--edge);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--raise) 55%, var(--card));
+  background: var(--card);
 }
 
 .dock-compact-review-head {
@@ -224,7 +173,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--dock-text-ui);
   color: var(--ink);
   min-width: 0;
   overflow-wrap: anywhere;
@@ -240,7 +189,7 @@
 .agent-dock .dock-compact-review-actions button {
   min-height: 32px;
   padding: 4px 10px;
-  font-size: 12px;
+  font-size: var(--dock-text-meta);
   border-radius: 8px;
   border: 1px solid var(--edge);
   background: var(--card);
@@ -261,7 +210,7 @@
   padding: 16px;
   border: 1px solid var(--edge);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--raise) 50%, var(--card));
+  background: var(--card);
 }
 
 .dock-tab-empty h3 {
@@ -273,7 +222,7 @@
 
 .dock-tab-empty p {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--dock-text-body);
   line-height: 1.5;
   color: var(--ink2);
 }
@@ -289,7 +238,7 @@
   min-height: var(--control-lg);
   padding: 8px 14px;
   border-radius: 10px;
-  font-size: 13.5px;
+  font-size: var(--dock-text-ui);
   border: 1px solid var(--edge);
   background: var(--card);
   color: var(--ink);
@@ -312,70 +261,86 @@
   }
 }
 
-/* Wrapping Prompt Pills */
+/* Suggested questions */
 .agent-prompt-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  display: grid;
+  gap: 6px;
 }
 
 .agent-dock .agent-prompt-pills .agent-prompt-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  width: auto;
-  min-height: 36px;
-  padding: 7px 13px;
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  padding: 9px 12px;
   border: 1px solid var(--edge);
-  border-radius: 999px;
-  background: var(--raise);
+  border-radius: 8px;
+  background: transparent;
   color: var(--ink);
-  font-size: 13.5px;
+  font-size: var(--dock-text-ui);
   font-weight: 500;
-  line-height: 1.3;
+  line-height: 1.4;
   text-align: left;
   white-space: normal;
-  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 140ms var(--ease-out);
-}
-
-.agent-dock .agent-prompt-pills .agent-prompt-pill svg {
-  flex-shrink: 0;
-  color: var(--ink3);
-  transition: color 140ms var(--ease-out);
+  transition: border-color 140ms var(--ease-out), color 140ms var(--ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .agent-dock .agent-prompt-pills .agent-prompt-pill:hover {
-    background: var(--accent-bg);
-    border-color: var(--accent-border);
-    color: var(--c30);
-  }
-  .agent-dock .agent-prompt-pills .agent-prompt-pill:hover svg {
+    border-color: var(--c30);
     color: var(--c30);
   }
 }
 
-/* Unified Elevated Composer Pod */
+/* Composer: one-line input with Send beside it */
 .agent-composer-pod {
   margin: 8px 14px 6px;
   border: 1px solid var(--edge);
-  border-radius: 14px;
-  background: var(--raise);
-  box-shadow: 0 2px 10px -6px rgba(16, 24, 40, 0.22);
+  border-radius: 12px;
+  background: var(--card);
   overflow: visible;
-  transition: border-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
+  transition: border-color 140ms var(--ease-out);
 }
 
 .agent-composer-pod:focus-within {
   border-color: var(--c30);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c30) 14%, transparent);
 }
 
-.agent-composer-pod .dock-composer {
+.agent-dock .agent-composer-pod .dock-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
   margin: 0;
-  padding: 6px 10px 10px;
+  padding: 6px 6px 6px 12px;
   border: 0;
   background: transparent;
+}
+
+.agent-dock .agent-composer-pod .dock-composer textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  max-height: 160px;
+  padding: 5px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: var(--dock-text-body);
+  line-height: 1.45;
+  resize: none;
+}
+
+.agent-dock .agent-composer-pod .dock-composer textarea:focus-visible {
+  outline: none;
+}
+
+.agent-dock .agent-composer-pod .dock-composer button[type="submit"] {
+  flex-shrink: 0;
+  min-width: 64px;
+  min-height: 34px;
+  margin: 0;
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-size: var(--dock-text-ui);
 }
 
 .agent-provider-status {
@@ -392,9 +357,31 @@
   flex-shrink: 0;
 }
 
-.agent-finding-evidence {
-  font-family: var(--font-mono);
-  font-size: 12px;
+.agent-finding-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.agent-severity {
+  flex-shrink: 0;
+  font-size: var(--dock-text-meta);
+  font-weight: 600;
+}
+
+.agent-severity[data-tone="warn"] { color: var(--warn); }
+.agent-severity[data-tone="down"] { color: var(--down); }
+
+.agent-dock .agent-finding-evidence {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink2);
+  font-size: var(--dock-text-ui);
+  line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
 
@@ -404,9 +391,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-tab-dot[data-pulse="true"] {
-    animation: none;
-  }
   .agent-dock-resize-handle,
   .agent-dock-resize-handle::after,
   .agent-composer-pod,

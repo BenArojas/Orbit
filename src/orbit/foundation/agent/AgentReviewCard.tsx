@@ -9,14 +9,20 @@ import { marketTimestamp } from "@/utils/marketTimestamp";
 import { AgentAnswer } from "./components/AgentAnswer";
 import { AgentBentoGrid } from "./components/AgentBentoGrid";
 import { AgentNextAction } from "./components/AgentNextAction";
+import { AgentSeverityTag } from "./components/AgentSeverityTag";
 import { buildReviewBentoTiles } from "./domain/dockBentoMetrics";
 import type { useAgentReview } from "./useAgentReview";
 
 function Finding({ finding, onFocus }: { finding: ReviewFinding; onFocus: (finding: ReviewFinding) => void }) {
   return <li data-severity={finding.severity === "warning" ? "warn" : finding.severity}>
-    <strong>{finding.title}</strong>
+    <div className="agent-finding-head">
+      <strong>{finding.title}</strong>
+      <AgentSeverityTag severity={finding.severity} />
+    </div>
     <p>{finding.detail}</p>
-    {finding.evidence.length > 0 && <p className="agent-finding-evidence">{finding.evidence.join(" · ")}</p>}
+    {finding.evidence.length > 0 && <ul className="agent-finding-evidence">
+      {finding.evidence.map((item, i) => <li key={i}>{item}</li>)}
+    </ul>}
     {finding.recheck && <p className="agent-finding-recheck">Check next · {finding.recheck}</p>}
     {(finding.field || finding.node_id) && <Button type="button" onClick={() => onFocus(finding)}
       aria-label={`View evidence for ${finding.title}`}>View evidence</Button>}

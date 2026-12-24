@@ -111,7 +111,7 @@
 .agent-dock { display:flex; flex-direction:column; min-height:0; min-width:0; position:relative; background:var(--card); color:var(--ink); border:1px solid var(--edge); border-radius:16px; box-shadow:var(--shadow); overflow:hidden; }
 .dock-heading { padding:12px 14px 10px; display:flex; align-items:center; justify-content:space-between; gap:8px; border-bottom:1px solid var(--edge); }
 .dock-heading h2 { display:flex; align-items:center; gap:8px; font-size:16px; letter-spacing:-.02em; margin:0; color:var(--ink); }
-.dock-context { display:inline-flex; align-items:center; color:var(--c30); background:var(--accent-bg); border:1px solid var(--accent-border); border-radius:999px; padding:2px 8px; font-size:12.5px; font-weight:600; overflow-wrap:anywhere; }
+.dock-context { color:var(--ink2); font-size:14px; font-weight:500; overflow-wrap:anywhere; }
 .dock-actions, .dock-composer-actions { display:flex; gap:6px; align-items:center; }
 .agent-dock button { color:var(--ink); background:var(--raise); border:1px solid var(--edge); }
 .agent-dock .dock-actions button { min-width:var(--control-lg); min-height:var(--control-lg); border-radius:10px; padding:6px; background:transparent; border-color:transparent; color:var(--ink2); }

@@ -3,7 +3,7 @@
   align-items: center;
   gap: 6px;
   padding: 6px 10px 6px 12px;
-  font-size: 12px;
+  font-size: var(--dock-text-meta);
   color: var(--ink2);
   border-bottom: 1px solid var(--edge);
   min-width: 0;
@@ -52,7 +52,7 @@
   max-height: var(--available-height);
   overflow: auto;
   overflow-wrap: anywhere;
-  font-size: 13px;
+  font-size: var(--dock-text-meta);
   line-height: 1.45;
   transform-origin: var(--transform-origin);
   transition: transform 150ms var(--ease-out), opacity 130ms ease;
@@ -93,7 +93,7 @@
 .agent-context-line .agent-reset {
   margin-left: auto;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--dock-text-meta);
   font-weight: 600;
   padding-inline: 8px;
   color: var(--c30);

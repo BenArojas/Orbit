@@ -5,10 +5,6 @@ export interface AgentDockTabsProps {
   activeTab: AgentDockTab;
   onSelectTab: (tab: AgentDockTab) => void;
   auditCount?: number;
-  hasAuditTarget: boolean;
-  hasBriefResult: boolean;
-  briefPending: boolean;
-  chatStreaming: boolean;
 }
 
 const TAB_ITEMS: readonly { id: AgentDockTab; label: string }[] = [
@@ -17,19 +13,12 @@ const TAB_ITEMS: readonly { id: AgentDockTab; label: string }[] = [
   { id: "brief", label: "Session Brief" },
 ];
 
-function TabIndicator({ id, props }: { id: AgentDockTab; props: AgentDockTabsProps }) {
-  const { auditCount = 0, hasAuditTarget, hasBriefResult, briefPending, chatStreaming } = props;
-  if (id === "copilot" && chatStreaming) return <span className="agent-tab-dot" data-pulse="true" aria-hidden="true" />;
-  if (id === "audit" && auditCount > 0) return <span className="agent-tab-badge" aria-label={`${auditCount} findings`}>{auditCount}</span>;
-  if (id === "audit" && hasAuditTarget) return <span className="agent-tab-dot" aria-hidden="true" />;
-  if (id === "brief" && (briefPending || hasBriefResult)) {
-    return <span className="agent-tab-dot" data-pulse={briefPending || undefined} aria-hidden="true" />;
-  }
-  return null;
+function TabCount({ id, count }: { id: AgentDockTab; count: number }) {
+  if (id !== "audit" || count <= 0) return null;
+  return <span className="agent-tab-count" aria-label={`${count} findings`}>{count}</span>;
 }
 
-export function AgentDockTabs(props: AgentDockTabsProps) {
-  const { activeTab, onSelectTab } = props;
+export function AgentDockTabs({ activeTab, onSelectTab, auditCount = 0 }: AgentDockTabsProps) {
   const refs = useRef<Partial<Record<AgentDockTab, HTMLButtonElement | null>>>({});
 
   function moveFocus(nextIndex: number) {
@@ -60,7 +49,7 @@ export function AgentDockTabs(props: AgentDockTabsProps) {
             type="button" role="tab" aria-selected={selected} aria-controls={`agent-panel-${item.id}`}
             tabIndex={selected ? 0 : -1} onClick={() => onSelectTab(item.id)} onKeyDown={(e) => handleKeyDown(e, index)}>
             <span>{item.label}</span>
-            <TabIndicator id={item.id} props={props} />
+            <TabCount id={item.id} count={auditCount} />
           </button>
         );
       })}

@@ -1,0 +1,11 @@
+/* Agent panel type scale: three sizes, nothing smaller than 13px. */
+.agent-dock {
+  --dock-text-body: 15px;
+  --dock-text-ui: 14px;
+  --dock-text-meta: 13px;
+  --dock-ink-muted: var(--ink2);
+}
+
+.agent-dock .dock-conversation {
+  font-size: var(--dock-text-body);
+}

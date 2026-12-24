@@ -11,6 +11,13 @@ export interface BentoMetricTile {
   mono?: boolean;
 }
 
+export type SeverityTone = "warn" | "down";
+
+export interface SeverityLabel {
+  text: string;
+  tone: SeverityTone;
+}
+
 export interface AgentDockWidthBounds {
   readonly min: 420;
   readonly max: 540;

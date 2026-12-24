@@ -22,8 +22,10 @@ export function AgentComposerPod({
   useLayoutEffect(() => {
     const el = input.current;
     if (!el) return;
+    // Empty: let CSS set the one-line height (measuring while the dock is hidden gives a bogus scrollHeight).
+    if (!message) { el.style.height = ""; return; }
     el.style.height = "auto";
-    el.style.height = `${Math.min(160, Math.max(56, el.scrollHeight))}px`;
+    el.style.height = `${Math.min(160, Math.max(32, el.scrollHeight))}px`;
   }, [input, message]);
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -41,13 +43,10 @@ export function AgentComposerPod({
       }}>
         <label htmlFor="agent-message" className="sr-only">Message the agent</label>
         <Textarea ref={input} id="agent-message" value={message} onValueChange={setMessage}
-          maxLength={4000} rows={2} placeholder={placeholder} onKeyDown={handleKeyDown} />
-        <div className="dock-composer-actions">
-          <span>Shift + Enter for a new line</span>
-          <Button type="submit" disabled={!connected || sending || !message.trim()}>
-            {sending ? "Sending…" : "Send"}
-          </Button>
-        </div>
+          maxLength={4000} rows={1} placeholder={placeholder} onKeyDown={handleKeyDown} />
+        <Button type="submit" title="Send (Shift + Enter for a new line)" disabled={!connected || sending || !message.trim()}>
+          {sending ? "Sending…" : "Send"}
+        </Button>
       </form>
     </div>
   );
