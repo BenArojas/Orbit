@@ -5,7 +5,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-import exchange_calendars as xcals
+from domain.xnys_calendar import get_xnys_calendar
 
 from domain.bar_resampler import has_split_adjustment, resample_daily_bars
 
@@ -17,7 +17,7 @@ _CAL = None
 def _calendar():
     global _CAL
     if _CAL is None:
-        _CAL = xcals.get_calendar("XNYS")
+        _CAL = get_xnys_calendar()
     return _CAL
 
 

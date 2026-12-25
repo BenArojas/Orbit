@@ -5,7 +5,6 @@ from functools import lru_cache
 import math
 from typing import Literal
 
-import exchange_calendars as xcals
 
 from domain.option_comparison import EXIT_ALLOWANCE, OPENING_ALLOWANCE, STRESS_DAYS, STRESS_IV, rank_contracts
 from domain.option_pricing import DEFAULT_RISK_FREE_RATE, classify_liquidity
@@ -57,6 +56,8 @@ def _selected_expiries(eligible):
 
 @lru_cache(maxsize=6)
 def _extended_calendar(year):
+    import exchange_calendars as xcals
+
     return xcals.get_calendar("XNYS", start=f"{year - 1}-12-01", end=f"{year + 1}-01-31")
 
 

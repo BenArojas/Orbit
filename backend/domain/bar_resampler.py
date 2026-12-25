@@ -1,4 +1,4 @@
-"""Pure XNYS-aligned Polars bar resampling (1d -> 1w / 1m) and split detection."""
+"""Pure XNYS-aligned bar resampling (1d -> 1w / 1m) and split detection."""
 from __future__ import annotations
 
 from calendar import monthrange
@@ -6,8 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-import exchange_calendars as xcals
-import polars as pl
+from domain.xnys_calendar import is_period_completed
 
 _ET = ZoneInfo("America/New_York")
 
@@ -23,39 +22,38 @@ def _bucket_start(day: date, target: Literal["1 week", "1 month"]) -> date:
 
 
 def _period_complete(start: date, target: Literal["1 week", "1 month"], now: datetime) -> bool:
-    cal = xcals.get_calendar("XNYS")
     if target == "1 week":
         end = start + timedelta(days=6)
     else:
         end = date(start.year, start.month, monthrange(start.year, start.month)[1])
-    sessions = cal.sessions_in_range(start, end)
-    if len(sessions) == 0:
-        return False
-    return cal.session_close(sessions[-1]).to_pydatetime() <= now
+    return is_period_completed(start, end, now)
 
 
 def _aggregate_groups(rows: list[dict], target: Literal["1 week", "1 month"]) -> list[dict]:
-    enriched = [
-        {
-            "bucket": _bucket_start(_bar_day(b), target).isoformat(),
-            "t": int(b["t"]),
-            "o": float(b["o"]),
-            "h": float(b["h"]),
-            "l": float(b["l"]),
-            "c": float(b["c"]),
-            "v": float(b["v"]),
-        }
-        for b in sorted(rows, key=lambda item: item["t"])
-    ]
-    frame = pl.DataFrame(enriched).group_by("bucket", maintain_order=True).agg([
-        pl.col("t").first().alias("t"),
-        pl.col("o").first().alias("o"),
-        pl.col("h").max().alias("h"),
-        pl.col("l").min().alias("l"),
-        pl.col("c").last().alias("c"),
-        pl.col("v").sum().alias("v"),
-    ])
-    return frame.to_dicts()
+    ordered = sorted(rows, key=lambda item: item["t"])
+    buckets: dict[date, dict] = {}
+    for b in ordered:
+        bucket = _bucket_start(_bar_day(b), target)
+        h, l, c, v = float(b["h"]), float(b["l"]), float(b["c"]), float(b["v"])
+        acc = buckets.get(bucket)
+        if acc is None:
+            buckets[bucket] = {
+                "bucket": bucket,
+                "t": int(b["t"]),
+                "o": float(b["o"]),
+                "h": h,
+                "l": l,
+                "c": c,
+                "v": v,
+            }
+        else:
+            if h > acc["h"]:
+                acc["h"] = h
+            if l < acc["l"]:
+                acc["l"] = l
+            acc["c"] = c
+            acc["v"] += v
+    return list(buckets.values())
 
 
 def resample_daily_bars(
@@ -72,13 +70,13 @@ def resample_daily_bars(
     current_bucket = _bucket_start(now_et, target)
     result: list[dict] = []
     for row in grouped:
-        bucket = date.fromisoformat(row["bucket"])
+        bucket: date = row["bucket"]
         if bucket > current_bucket:
             continue
         if bucket == current_bucket and not _period_complete(bucket, target, now):
             continue
         result.append({
-            "t": int(row["t"]), "o": row["o"], "h": row["h"],
+            "t": row["t"], "o": row["o"], "h": row["h"],
             "l": row["l"], "c": row["c"], "v": row["v"],
         })
     return result

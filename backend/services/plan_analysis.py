@@ -4,8 +4,11 @@ import math
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-import exchange_calendars as xcals
-
+from domain.xnys_calendar import (
+    is_period_completed,
+    is_session_completed,
+    recent_completed_session_dates,
+)
 from services.indicators import IndicatorService
 
 ET = ZoneInfo("America/New_York")
@@ -15,33 +18,40 @@ DEFAULT_PLAYBOOKS = PlaybookSettings().model_dump()
 
 
 def recent_completed_sessions(now: datetime, count: int) -> list[str]:
-    exchange = xcals.get_calendar("XNYS")
-    today = now.astimezone(ET).date()
-    sessions = exchange.sessions_in_range(today - timedelta(days=count * 2 + 10), today)
-    if len(sessions) and exchange.session_close(sessions[-1]).to_pydatetime() > now:
-        sessions = sessions[:-1]
-    return [day.date().isoformat() for day in sessions[-count:]]
+    return recent_completed_session_dates(now, count)
+
+
+def _valid_ohlcv_bar(row: dict) -> bool:
+    o, h, l, c, v = row.get("o"), row.get("h"), row.get("l"), row.get("c"), row.get("v")
+    if not (
+        isinstance(o, (int, float)) and isinstance(h, (int, float))
+        and isinstance(l, (int, float)) and isinstance(c, (int, float))
+        and isinstance(v, (int, float))
+    ):
+        return False
+    if not (math.isfinite(o) and math.isfinite(h) and math.isfinite(l) and math.isfinite(c) and math.isfinite(v)):
+        return False
+    if o <= 0 or h <= 0 or l <= 0 or c <= 0 or v < 0:
+        return False
+    return h >= max(o, c, l) and l <= min(o, c)
 
 
 def completed_bars(history, now, *, weekly=False):
-    exchange = xcals.get_calendar("XNYS")
-    bars = []
+    utc = timezone.utc
+    by_date: dict[str, dict] = {}
     for row in history.get("data", []):
-        stamp = datetime.fromtimestamp(row["t"] / 1000, timezone.utc)
-        day = stamp.date()
-        if not all(isinstance(row.get(k), (int, float)) and math.isfinite(row[k]) for k in ("o", "h", "l", "c", "v")):
+        if not _valid_ohlcv_bar(row):
             continue
-        if min(row[k] for k in ("o", "h", "l", "c")) <= 0 or row["v"] < 0 or row["h"] < max(row["o"], row["c"], row["l"]) or row["l"] > min(row["o"], row["c"]):
-            continue
+        day = datetime.fromtimestamp(row["t"] / 1000, utc).date()
         if weekly:
             start = day - timedelta(days=day.weekday())
-            sessions = exchange.sessions_in_range(start, start + timedelta(days=6))
-            if len(sessions) == 0 or exchange.session_close(sessions[-1]).to_pydatetime() > now:
+            if not is_period_completed(start, start + timedelta(days=6), now):
                 continue
-        elif not exchange.is_session(day) or exchange.session_close(day).to_pydatetime() > now:
+        elif not is_session_completed(day, now):
             continue
-        bars.append({**row, "date": day.isoformat()})
-    return sorted({b["date"]: b for b in bars}.values(), key=lambda b: b["date"])
+        iso = day.isoformat()
+        by_date[iso] = {**row, "date": iso}
+    return [by_date[k] for k in sorted(by_date)]
 
 
 def session_bars(history, now):
