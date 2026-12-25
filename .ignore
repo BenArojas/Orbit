@@ -1,0 +1,24 @@
+# Search ignore rules for ripgrep, fd, and IDE/agent indexers.
+# Keeps .git internals, non-gitignored caches, backups, and build/test artifacts out of searches.
+.git/
+node_modules/
+.venv/
+backend/.venv/
+backend/testvenv/
+backend/parallax.db.backups/
+backend/logs/
+src-tauri/target/
+dist/
+dist-ssr/
+dist-pyinstaller*/
+build-pyinstaller*/
+test-results/
+cook/
+.pytest_cache/
+.ruff_cache/
+.superpowers/
+.impeccable/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
