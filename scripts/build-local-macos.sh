@@ -7,9 +7,8 @@ if [[ "$(uname -s)/$(uname -m)" != Darwin/arm64 ]]; then
 fi
 
 cd "$(dirname "$0")/.."
-mkdir -p src-tauri/target
-export CARGO_TARGET_DIR
-CARGO_TARGET_DIR="$(mktemp -d "$PWD/src-tauri/target/orbit-local-arm64.XXXXXX")"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/src-tauri/target/orbit-local-arm64}"
+mkdir -p "$CARGO_TARGET_DIR"
 echo "Building local Orbit app in $CARGO_TARGET_DIR"
 
 bash scripts/build-backend.sh
