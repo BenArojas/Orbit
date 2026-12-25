@@ -40,6 +40,14 @@ export default defineConfig(async () => ({
     port: 1420,
     strictPort: true,
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
-    watch: { ignored: ["**/src-tauri/**"] },
+    watch: {
+      ignored: [
+        "**/src-tauri/**",
+        "**/backend/**",
+        "**/dist-pyinstaller*/**",
+        "**/build-pyinstaller*/**",
+        "**/cook/**",
+      ],
+    },
   },
 }));
