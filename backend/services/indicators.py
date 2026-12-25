@@ -22,12 +22,34 @@ Note on Pandas vs Polars:
   output as plain dicts/lists. Pandas is only used inside this file.
 """
 
+from __future__ import annotations
+
 import logging
 import math
-from typing import Any
+import os
+import tempfile
+from typing import TYPE_CHECKING, Any
 
-import pandas as pd
-import pandas_ta as ta
+if TYPE_CHECKING:
+    import pandas as pd
+
+pd: Any = None
+ta: Any = None
+
+
+def _ensure_pandas_ta() -> None:
+    global pd, ta
+    if pd is not None and ta is not None:
+        return
+    os.environ.setdefault(
+        "NUMBA_CACHE_DIR",
+        os.path.join(tempfile.gettempdir(), "orbit-numba-cache"),
+    )
+    import pandas as _pd
+    import pandas_ta as _ta
+
+    pd = _pd
+    ta = _ta
 
 from models import (
     CandleData,
@@ -177,6 +199,7 @@ class IndicatorService:
         """
         if len(values) < period:
             return []
+        _ensure_pandas_ta()
         ema = ta.ema(pd.Series(values), length=period)
         if ema is None or ema.empty:
             return []
@@ -202,6 +225,8 @@ class IndicatorService:
         """
         if not candles or len(candles) < 2:
             log.warning("Not enough candle data to compute indicators (%d candles)", len(candles))
+            return [], None
+        if not indicators:
             return [], None
 
         # Convert our candle models to a Pandas DataFrame
@@ -269,6 +294,7 @@ class IndicatorService:
             "close": [c.close for c in candles],
             "volume": [c.volume for c in candles],
         }
+        _ensure_pandas_ta()
         df = pd.DataFrame(data)
         # pandas-ta works best with a DatetimeIndex
         df.index = pd.to_datetime(df["time"], unit="s")

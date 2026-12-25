@@ -1,12 +1,12 @@
 """Trusted desktop entry points. No agent may call these routes itself."""
 import json
 import re
+import sys
 from dataclasses import dataclass
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
-from fastmcp.exceptions import FastMCPError
 from pydantic import ValidationError
 
 from deps import get_db, get_market_assessment, get_rs_leaders, get_tws_adapter
@@ -100,6 +100,18 @@ def _challenge_service(request: Request) -> ComparisonChallengeService:
 
 def _ndjson_line(chunk: AgentStreamChunk) -> str:
     return chunk.model_dump_json(exclude_none=True) + "\n"
+
+
+def _recoverable_turn_errors() -> tuple[type[BaseException], ...]:
+    base: tuple[type[BaseException], ...] = (
+        KeychainUnavailable,
+        ProviderUnavailable,
+        TimeoutError,
+        RuntimeError,
+    )
+    fastmcp_exc = sys.modules.get("fastmcp.exceptions")
+    err_cls = getattr(fastmcp_exc, "FastMCPError", None)
+    return (*base, err_cls) if isinstance(err_cls, type) else base
 
 
 @router.get("/status")
@@ -200,7 +212,7 @@ async def turn(value: AgentTurn, request: Request, response: Response, db=Depend
         raise HTTPException(499, detail="Client disconnected") from None
     except ProviderOutputLimit:
         return AgentReply(status="unavailable", content=OUTPUT_LIMIT_MSG)
-    except (KeychainUnavailable, ProviderUnavailable, FastMCPError, TimeoutError, RuntimeError):
+    except _recoverable_turn_errors():
         return AgentReply(status="unavailable", content=UNAVAILABLE)
 
 
@@ -447,7 +459,7 @@ async def _stream_turn_ndjson(value: AgentTurn, request: Request, db: Any):
             yield line
     except ProviderOutputLimit:
         yield _ndjson_line(AgentStreamChunk(type="done", reply=AgentReply(status="unavailable", content=OUTPUT_LIMIT_MSG)))
-    except (KeychainUnavailable, ProviderUnavailable, FastMCPError, TimeoutError, RuntimeError):
+    except _recoverable_turn_errors():
         yield _ndjson_line(AgentStreamChunk(type="done", reply=AgentReply(status="unavailable", content=UNAVAILABLE)))
 
 

@@ -8,12 +8,8 @@ from dataclasses import dataclass
 
 import httpx
 import uvicorn
-from fastmcp import Client
-from fastmcp.client.transports import StreamableHttpTransport
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
-
-from mcp_server import build_mcp
 
 
 class LocalServer(uvicorn.Server):
@@ -46,6 +42,9 @@ class MCPRuntime:
     listener: socket.socket
 
     async def call(self, tool_name: str, arguments: dict) -> dict:
+        from fastmcp import Client
+        from fastmcp.client.transports import StreamableHttpTransport
+
         transport = StreamableHttpTransport(
             self.url, headers={"Authorization": f"Bearer {self.token}"}, httpx_client_factory=_local_http,
         )
@@ -57,6 +56,8 @@ class MCPRuntime:
 
 
 async def start_mcp(reads):
+    from mcp_server import build_mcp
+
     token = secrets.token_urlsafe(32)
     app = _authenticated(build_mcp(reads).http_app(path="/mcp", stateless_http=True), token)
     listener = socket.socket()
