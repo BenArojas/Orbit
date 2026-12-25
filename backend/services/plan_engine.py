@@ -5,7 +5,7 @@ from models.plan_engine import GuardSettings, PlanDraft
 from services.plan_guardrails import cancel_armed_entry as _cancel_armed_entry_impl
 from services.plan_guardrails import enforce_armed_guardrails as _enforce_armed_guardrails_impl
 from services.plan_ledger import reconcile_ledger
-from services.plan_order_status import order_status
+from services.plan_order_status import order_status, order_statuses_for_plans
 from services.plan_packaging import sizing as _sizing
 from services.plan_preflight import evaluate_plan, prewarm_plan, verify_engine_contract
 from services.plan_store import PlanConflict
@@ -97,6 +97,9 @@ class PlanEngine:
 
     async def plan_order_status(self, plan_id, *, refresh: bool = False):
         return await order_status(self, plan_id, refresh=refresh)
+
+    async def plan_order_statuses(self, plans):
+        return await order_statuses_for_plans(self, plans)
 
     async def submit(self, plan_id, revision, idempotency_key):
         return await submit_plan(self, plan_id, revision, idempotency_key)

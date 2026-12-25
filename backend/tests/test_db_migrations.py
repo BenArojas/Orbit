@@ -61,9 +61,16 @@ async def test_numbered_migration_preserves_data_backup_and_restart(tmp_path):
             assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert await svc.get_setting("theme_mode") == "light"
         assert (await svc.get_pulse_config())[0]["resolve"] == "BTC"
-        assert (await svc.fetch_all("PRAGMA user_version"))[0]["user_version"] == 10
+        assert (await svc.fetch_all("PRAGMA user_version"))[0]["user_version"] == 11
         tables = {row["name"] for row in await svc.fetch_all("SELECT name FROM sqlite_master WHERE type='table'")}
         assert "trade_journal_entries" in tables
+        indexes = {row["name"] for row in await svc.fetch_all("SELECT name FROM sqlite_master WHERE type='index'")}
+        assert {
+            "idx_engine_orders_plan",
+            "idx_engine_events_plan_kind",
+            "idx_engine_bindings_account",
+            "idx_chart_plan_drafts_open",
+        } <= indexes
         await svc.close()
     reopened = DatabaseService(str(path))
     await reopened.initialize()

@@ -182,6 +182,15 @@ def track5_review_journal(conn: sqlite3.Connection) -> None:
     """)
 
 
+def plan_engine_indexes(conn: sqlite3.Connection) -> None:
+    execute_schema(conn, """
+        CREATE INDEX IF NOT EXISTS idx_engine_orders_plan ON engine_orders (plan_id, submitted);
+        CREATE INDEX IF NOT EXISTS idx_engine_events_plan_kind ON engine_events (plan_id, kind);
+        CREATE INDEX IF NOT EXISTS idx_engine_bindings_account ON engine_bindings (account_hash);
+        CREATE INDEX IF NOT EXISTS idx_chart_plan_drafts_open ON chart_plan_drafts (finalized);
+    """)
+
+
 def _check(conn: sqlite3.Connection) -> None:
     if [row[0] for row in conn.execute("PRAGMA integrity_check")] != ["ok"]:
         raise sqlite3.DatabaseError("Migration integrity check failed")
