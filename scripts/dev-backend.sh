@@ -88,7 +88,20 @@ trap cleanup_gateway EXIT
 # our traps before they can ever fire.  Run uvicorn as a child so bash stays
 # alive to catch SIGHUP (terminal-close) which uvicorn itself ignores.
 cd "${REPO_ROOT}/backend"
-uv run uvicorn main:app --reload --port 8000 &
+RELOAD_EXCLUDES=(
+  --reload-exclude .venv
+  --reload-exclude testvenv
+  --reload-exclude tests
+  --reload-exclude logs
+  --reload-exclude parallax.db.backups
+  --reload-exclude "*.db"
+  --reload-exclude "*.db-*"
+)
+if [[ -x ".venv/bin/uvicorn" ]]; then
+  .venv/bin/uvicorn main:app --reload "${RELOAD_EXCLUDES[@]}" --port 8000 &
+else
+  uv run uvicorn main:app --reload "${RELOAD_EXCLUDES[@]}" --port 8000 &
+fi
 UVICORN_PID=$!
 
 # `wait` blocks until uvicorn exits.  When a trapped signal arrives, bash

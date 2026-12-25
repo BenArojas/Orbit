@@ -1,4 +1,4 @@
-# Orbit dev-mode backend launcher (Windows / PowerShell).
+﻿# Orbit dev-mode backend launcher (Windows / PowerShell).
 #
 # Why this exists:
 #   `uvicorn --reload` doesn't always propagate shutdown signals to the worker,
@@ -58,7 +58,22 @@ $null = Register-ObjectEvent -InputObject ([Console]) -EventName CancelKeyPress 
 
 try {
     Set-Location (Join-Path $RepoRoot 'backend')
-    & uv run uvicorn main:app --reload --port 8000
+    $ReloadArgs = @(
+        'main:app', '--reload', '--port', '8000',
+        '--reload-exclude', '.venv',
+        '--reload-exclude', 'testvenv',
+        '--reload-exclude', 'tests',
+        '--reload-exclude', 'logs',
+        '--reload-exclude', 'parallax.db.backups',
+        '--reload-exclude', '*.db',
+        '--reload-exclude', '*.db-*'
+    )
+    $VenvUvicorn = Join-Path (Get-Location) '.venv\Scripts\uvicorn.exe'
+    if (Test-Path $VenvUvicorn) {
+        & $VenvUvicorn @ReloadArgs
+    } else {
+        & uv run uvicorn @ReloadArgs
+    }
 } finally {
     Stop-GatewayFromPidFile
 }
