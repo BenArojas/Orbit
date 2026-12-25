@@ -62,56 +62,22 @@ from models import (
 
 log = logging.getLogger("parallax.indicators")
 
-# ── Parallax Fibonacci levels ────────────────────────────────
-# Ofek's methodology uses a non-standard set. 0.236 and 0.786 are
-# intentionally excluded; the 0.618 / 0.65 / 0.716 "golden pocket" is
-# the primary reaction zone.
-FIB_RETRACEMENT_LEVELS: list[float] = [0.0, 0.382, 0.5, 0.618, 0.65, 0.716, 1.0]
-FIB_EXTENSION_LEVELS: list[float] = [
-    1.272, 1.414, 1.5, 1.618, 1.786, 2.0, 2.618, 3.0, 3.618, 4.0, 4.618,
-]
-GOLDEN_POCKET_LEVELS: set[float] = {0.618, 0.65, 0.716}
-
-# Pivot detection window. A bar is a swing high/low if its high/low is
-# the most extreme within ±PIVOT_WINDOW bars on either side.
-PIVOT_WINDOW = 5
-
-# Maximum candidate swings to score + return
-MAX_CANDIDATES = 6
-
-# Level-aware stretched_penalty constants.
-# Status uses strict wick-based classification (no tolerance buffer).
-LEVEL_IMPORTANCE: dict[float, float] = {
-    0.382: 0.50,
-    0.5:   0.85,
-    0.618: 1.00,
-    0.65:  1.00,
-    0.716: 1.00,
-}
-LEVEL_TOLERANCE = 0.02   # within 2% of range → full proximity
-LEVEL_DECAY = 0.18       # decay to ~0 at midpoint of the widest internal gap
-
-# Scoring weights — DEFAULTS.
-#
-# Until Branch 3 these were the only weights used. As of Branch 3 the
-# router/db layer can override them with user-edited values persisted
-# in the `settings` table. The defaults remain the fallback when:
-#   - no user override has been saved yet
-#   - the stored JSON is corrupt
-#   - the DB is unreachable
-#
-# Future v2 learning algorithm will adjust these per-conid in a
-# separate table (see `PROJECT_PLAN.md`).
-#
-# These must sum to 1.0. `_validate_and_normalize_weights` in
-# routers/fibonacci.py enforces that for user submissions.
-DEFAULT_FIB_WEIGHTS: dict[str, float] = {
-    "swing_clarity":       0.25,
-    "recency":             0.35,
-    "multi_touch":         0.10,
-    "rejection_intensity": 0.15,
-    "stretched_penalty":   0.15,
-}
+from domain.fibonacci_engine import (
+    DEFAULT_FIB_WEIGHTS,
+    FIB_EXTENSION_LEVELS,
+    FIB_RETRACEMENT_LEVELS,
+    GOLDEN_POCKET_LEVELS,
+    LEVEL_DECAY,
+    LEVEL_IMPORTANCE,
+    LEVEL_TOLERANCE,
+    MAX_CANDIDATES,
+    PIVOT_WINDOW,
+    build_fib_levels,
+    build_fib_reasoning,
+    compute_fibonacci_from_arrays,
+    compute_fibonacci_from_candles,
+    find_pivots,
+)
 
 # Back-compat alias for code paths that haven't been migrated yet.
 _WEIGHTS = DEFAULT_FIB_WEIGHTS
@@ -197,13 +163,16 @@ class IndicatorService:
         max(0, len(values) - period + 1). Empty list if there isn't
         enough data to seed the EMA.
         """
-        if len(values) < period:
+        if len(values) < period or period <= 0:
             return []
-        _ensure_pandas_ta()
-        ema = ta.ema(pd.Series(values), length=period)
-        if ema is None or ema.empty:
-            return []
-        return [float(v) for v in ema.to_numpy() if not math.isnan(v)]
+        alpha = 2.0 / (period + 1)
+        one_minus = 1.0 - alpha
+        ema = sum(values[:period]) / period
+        out = [float(ema)]
+        for v in values[period:]:
+            ema = alpha * v + one_minus * ema
+            out.append(float(ema))
+        return out
 
     def compute(
         self,
@@ -229,9 +198,9 @@ class IndicatorService:
         if not indicators:
             return [], None
 
-        # Convert our candle models to a Pandas DataFrame
-        # (pandas-ta needs Pandas — this is the only place we use it)
-        df = self._candles_to_dataframe(candles)
+        normalized = [name.lower() for name in indicators]
+        needs_df = any(name != "fibonacci" for name in normalized)
+        df = self._candles_to_dataframe(candles) if needs_df else None
 
         results: list[IndicatorResult] = []
         fibonacci: FibonacciResult | None = None
@@ -254,18 +223,17 @@ class IndicatorService:
             "volume": self._compute_volume,
         }
 
-        for name in indicators:
-            name_lower = name.lower()
-
+        for name_lower in normalized:
             if name_lower == "fibonacci":
-                # Use user-edited weights when supplied; otherwise fall
-                # back to module defaults. Branch 3.
-                fibonacci = self._compute_fibonacci(df, weights=weights)
+                if df is not None:
+                    fibonacci = self._compute_fibonacci(df, weights=weights)
+                else:
+                    fibonacci = compute_fibonacci_from_candles(candles, weights=weights)
                 continue
 
             compute_fn = indicator_map.get(name_lower)
             if compute_fn is None:
-                log.warning("Unknown indicator requested: %s", name)
+                log.warning("Unknown indicator requested: %s", name_lower)
                 continue
 
             try:
@@ -273,7 +241,7 @@ class IndicatorService:
                 if result is not None:
                     results.append(result)
             except (ValueError, KeyError, TypeError, ZeroDivisionError) as exc:
-                log.error("Error computing %s: %s", name, exc)
+                log.error("Error computing %s: %s", name_lower, exc)
 
         return results, fibonacci
 
@@ -717,459 +685,26 @@ class IndicatorService:
         tool_mode: str = "retracement",
         weights: dict[str, float] | None = None,
     ) -> FibonacciResult | None:
-        """
-        Auto-detect the best swing on this timeframe and return a full
-        fib analysis (candidates, scoring, retracement + extension levels).
-
-        Args:
-            df: OHLCV DataFrame with columns open/high/low/close/volume/time
-            tool_mode: "retracement" (primary entry tool) or "extension"
-                       (primary target tool). Both level sets are computed
-                       regardless — tool_mode just flags which is the
-                       primary rendering intent.
-            weights:   Scoring weights override. When None, falls back to
-                       DEFAULT_FIB_WEIGHTS. The router preloads
-                       user-edited weights from DB and passes them in.
-        """
-        active_weights = weights if weights is not None else DEFAULT_FIB_WEIGHTS
-        if len(df) < (PIVOT_WINDOW * 2 + 5):
-            log.warning(
-                "Not enough data for Fibonacci analysis (%d candles, need %d)",
-                len(df), PIVOT_WINDOW * 2 + 5,
-            )
-            return None
-
-        # 1. Find pivot highs and lows via fractal detection
-        pivot_highs, pivot_lows = self._find_pivots(df, window=PIVOT_WINDOW)
-        if not pivot_highs or not pivot_lows:
-            log.info("No fractal pivots found — falling back to global extremes")
-            # Use positional indices (df has a DatetimeIndex, so label-based
-            # idxmax returns a Timestamp — we need positional for iloc).
-            highs_arr = df["high"].to_numpy()
-            lows_arr = df["low"].to_numpy()
-            pivot_highs = [int(highs_arr.argmax())]
-            pivot_lows = [int(lows_arr.argmin())]
-
-        # 2. Build candidate swings. For each pivot low, pair with every
-        #    pivot high that came later (→ uptrend swing). And vice
-        #    versa for downtrend swings.
-        raw_candidates: list[dict] = []
-        for lo in pivot_lows:
-            for hi in pivot_highs:
-                if hi == lo:
-                    continue
-                if hi > lo:
-                    raw_candidates.append({"lo_idx": lo, "hi_idx": hi, "direction": "up"})
-                else:
-                    raw_candidates.append({"lo_idx": lo, "hi_idx": hi, "direction": "down"})
-
-        if not raw_candidates:
-            return None
-
-        # 3. Score every candidate. The scoring is pure fib-internal.
-        current_price = float(df["close"].iloc[-1])
-        scored: list[FibonacciCandidate] = []
-        for rc in raw_candidates:
-            cand = self._score_swing(
-                df,
-                lo_idx=rc["lo_idx"],
-                hi_idx=rc["hi_idx"],
-                direction=rc["direction"],
-                current_price=current_price,
-                weights=active_weights,
-            )
-            if cand is not None:
-                scored.append(cand)
-
-        if not scored:
-            return None
-
-        # 4. Rank and trim. We keep the full ranked list (active +
-        #    historical) because the Candidates panel surfaces all of
-        #    them — even played-out and broken swings — for the user to
-        #    study. The PRIMARY fib selection (step 5b below) filters to
-        #    "active" only.
-        scored.sort(key=lambda c: c.score, reverse=True)
-        scored = scored[:MAX_CANDIDATES]
-
-        # 5. Nesting detection — a candidate is nested if its price range
-        #    is entirely inside a higher-scoring candidate's range AND its
-        #    time range is also inside (same TF).
-        for i, child in enumerate(scored):
-            for j, parent in enumerate(scored):
-                if j >= i:
-                    continue  # parents must be higher-scored (earlier in list)
-                child_lo = min(child.swing_low, child.swing_high)
-                child_hi = max(child.swing_low, child.swing_high)
-                parent_lo = min(parent.swing_low, parent.swing_high)
-                parent_hi = max(parent.swing_low, parent.swing_high)
-                child_t0 = min(child.swing_low_time, child.swing_high_time)
-                child_t1 = max(child.swing_low_time, child.swing_high_time)
-                parent_t0 = min(parent.swing_low_time, parent.swing_high_time)
-                parent_t1 = max(parent.swing_low_time, parent.swing_high_time)
-                if (
-                    child_lo >= parent_lo and child_hi <= parent_hi
-                    and child_t0 >= parent_t0 and child_t1 <= parent_t1
-                ):
-                    child.is_nested = True
-                    child.parent_index = j
-                    break
-
-        # 5b. Primary selection — restrict to swings price is currently
-        #     inside (status == "active"). Played-out and broken swings
-        #     remain in `candidates` for context but never become primary.
-        #     Decision 1B in docs/fibonacci-improvements-plan.md.
-        active_candidates = [c for c in scored if c.status == "active"]
-
-        if not active_candidates:
-            # No alive swing: return a result flagged as such. The
-            # Candidates panel still gets the full ranked list. We pick
-            # the highest-scored historical as a placeholder so swing/
-            # levels fields are populated with sane (if not actionable)
-            # values — the frontend MUST check `no_active_fib` before
-            # treating the levels as authoritative.
-            log.info(
-                "No active fib candidates (all played out or broken) — "
-                "returning no_active_fib=True with %d historical candidates",
-                len(scored),
-            )
-            placeholder = scored[0]
-            placeholder_levels = self._build_levels(
-                swing_low=placeholder.swing_low,
-                swing_high=placeholder.swing_high,
-                direction=placeholder.direction,
-                ratios=FIB_RETRACEMENT_LEVELS,
-                kind="retracement",
-            )
-            placeholder_extensions = self._build_levels(
-                swing_low=placeholder.swing_low,
-                swing_high=placeholder.swing_high,
-                direction=placeholder.direction,
-                ratios=FIB_EXTENSION_LEVELS,
-                kind="extension",
-            )
-            return FibonacciResult(
-                tool_mode=tool_mode,
-                swing_high=placeholder.swing_high,
-                swing_low=placeholder.swing_low,
-                swing_high_time=placeholder.swing_high_time,
-                swing_low_time=placeholder.swing_low_time,
-                direction=placeholder.direction,
-                levels=placeholder_levels,
-                extensions=placeholder_extensions,
-                score=placeholder.score,
-                swing_clarity=placeholder.swing_clarity,
-                timeframe_clarity="choppy",
-                candidates=scored,
-                convergence_zones=[],
-                is_nested=placeholder.is_nested,
-                parent_fib_id=None,
-                reasoning=(
-                    "No entry-quality fib on this timeframe — current price "
-                    "is outside every detected swing range. The Candidates "
-                    "panel still lists the highest-scored historical swings "
-                    "for context."
-                ),
-                source="auto",
-                no_active_fib=True,
-                no_active_fib_reason=(
-                    "No swing has price currently inside its wick range."
-                ),
-            )
-
-        top = active_candidates[0]
-
-        # 6. Timeframe clarity — clean if the top ACTIVE candidate leads
-        #    the next active by a comfortable margin, choppy otherwise.
-        if len(active_candidates) >= 2:
-            margin = top.score - active_candidates[1].score
-            tf_clarity = "clean" if margin >= 15.0 else "choppy"
-        else:
-            tf_clarity = "clean"
-
-        # 7. Compute the active fib levels from the winning swing
-        levels = self._build_levels(
-            swing_low=top.swing_low,
-            swing_high=top.swing_high,
-            direction=top.direction,
-            ratios=FIB_RETRACEMENT_LEVELS,
-            kind="retracement",
-        )
-        extensions = self._build_levels(
-            swing_low=top.swing_low,
-            swing_high=top.swing_high,
-            direction=top.direction,
-            ratios=FIB_EXTENSION_LEVELS,
-            kind="extension",
-        )
-
-        reasoning = self._build_reasoning(top, scored, current_price, tf_clarity)
-
-        return FibonacciResult(
+        return compute_fibonacci_from_arrays(
+            df["high"].to_numpy(dtype=float, copy=False),
+            df["low"].to_numpy(dtype=float, copy=False),
+            df["close"].to_numpy(dtype=float, copy=False),
+            df["time"].to_numpy(dtype="int64", copy=False),
             tool_mode=tool_mode,
-            swing_high=top.swing_high,
-            swing_low=top.swing_low,
-            swing_high_time=top.swing_high_time,
-            swing_low_time=top.swing_low_time,
-            direction=top.direction,
-            levels=levels,
-            extensions=extensions,
-            score=top.score,
-            swing_clarity=top.swing_clarity,
-            timeframe_clarity=tf_clarity,
-            candidates=scored,
-            convergence_zones=[],  # populated later by cross-TF post-processor
-            is_nested=top.is_nested,
-            parent_fib_id=None,
-            reasoning=reasoning,
-            source="auto",
-            no_active_fib=False,
-            no_active_fib_reason=None,
+            weights=weights,
         )
-
-    # ── Fib helpers ──────────────────────────────────────────
 
     @staticmethod
     def _find_pivots(
         df: pd.DataFrame, window: int = PIVOT_WINDOW,
     ) -> tuple[list[int], list[int]]:
-        """
-        Fractal pivot detection.
-
-        A bar at index i is a pivot high if high[i] is strictly greater
-        than the high of every bar in [i-window, i+window] excluding
-        itself. Symmetric for pivot lows.
-
-        Returns (pivot_high_indices, pivot_low_indices), both as plain
-        Python ints referencing df positional index (df is 0-indexed
-        here because we reset it in _candles_to_dataframe).
-        """
-        highs = df["high"].to_numpy()
-        lows = df["low"].to_numpy()
-        n = len(df)
-        pivot_highs: list[int] = []
-        pivot_lows: list[int] = []
-        for i in range(window, n - window):
-            hi_slice = highs[i - window : i + window + 1]
-            lo_slice = lows[i - window : i + window + 1]
-            if highs[i] == hi_slice.max() and (hi_slice == highs[i]).sum() == 1:
-                pivot_highs.append(i)
-            if lows[i] == lo_slice.min() and (lo_slice == lows[i]).sum() == 1:
-                pivot_lows.append(i)
-        return pivot_highs, pivot_lows
-
-    def _score_swing(
-        self,
-        df: pd.DataFrame,
-        lo_idx: int,
-        hi_idx: int,
-        direction: str,
-        current_price: float,
-        weights: dict[str, float] | None = None,
-    ) -> FibonacciCandidate | None:
-        """
-        Score a single swing candidate using fib-internal factors only.
-
-        Returns a FibonacciCandidate with the composite score (0-100)
-        and each individual factor exposed for the UI to explain.
-
-        `weights` overrides DEFAULT_FIB_WEIGHTS — used by Branch 3 so
-        user-edited scoring weights take effect without restarting the
-        backend.
-        """
-        active_weights = weights if weights is not None else DEFAULT_FIB_WEIGHTS
-        swing_high = float(df["high"].iloc[hi_idx])
-        swing_low = float(df["low"].iloc[lo_idx])
-        price_range = swing_high - swing_low
-        if price_range <= 0:
-            return None
-
-        swing_high_time = int(df["time"].iloc[hi_idx])
-        swing_low_time = int(df["time"].iloc[lo_idx])
-
-        # For post-swing analysis we look at bars AFTER the later pivot.
-        later_idx = max(lo_idx, hi_idx)
-        post = df.iloc[later_idx + 1 :]
-
-        # --- swing_clarity: how clean is the V-shape? ---
-        # Measure: price_range relative to average post-swing ATR-like
-        # noise. High ratio = big clean swing, low ratio = swing barely
-        # bigger than routine bar ranges (noisy).
-        if len(post) >= 5:
-            bar_ranges = (post["high"] - post["low"]).to_numpy()
-            avg_bar_range = float(bar_ranges.mean()) if len(bar_ranges) else 0.0
-        else:
-            avg_bar_range = float((df["high"] - df["low"]).mean())
-        if avg_bar_range > 0:
-            clarity_ratio = price_range / avg_bar_range
-            swing_clarity = min(1.0, clarity_ratio / 15.0)  # 15x = perfect
-        else:
-            swing_clarity = 0.5
-
-        # --- multi_touch: how many times did price come back to the
-        #     golden pocket (0.618-0.716) after the swing completed?
-        gp_top_ratio = 0.716
-        gp_bot_ratio = 0.618
-        if direction == "up":
-            gp_high = swing_high - price_range * gp_bot_ratio
-            gp_low = swing_high - price_range * gp_top_ratio
-        else:
-            gp_low = swing_low + price_range * gp_bot_ratio
-            gp_high = swing_low + price_range * gp_top_ratio
-        if gp_low > gp_high:
-            gp_low, gp_high = gp_high, gp_low
-
-        multi_touch_count = 0
-        if len(post) > 0:
-            post_lows = post["low"].to_numpy()
-            post_highs = post["high"].to_numpy()
-            in_zone = (post_highs >= gp_low) & (post_lows <= gp_high)
-            # Count transitions into the zone (rising edge)
-            for k in range(len(in_zone)):
-                if in_zone[k] and (k == 0 or not in_zone[k - 1]):
-                    multi_touch_count += 1
-
-        # --- rejection_intensity: biggest reversal at golden pocket ---
-        # For each touch, measure how quickly price left the zone.
-        rejection_intensity = 0.0
-        if len(post) > 2 and multi_touch_count > 0:
-            post_closes = post["close"].to_numpy()
-            post_lows = post["low"].to_numpy()
-            post_highs = post["high"].to_numpy()
-            for k in range(len(post_closes) - 2):
-                touch = (post_highs[k] >= gp_low) and (post_lows[k] <= gp_high)
-                if not touch:
-                    continue
-                # Reversal over next 3 bars
-                forward = post_closes[k + 1 : k + 4]
-                if len(forward) == 0:
-                    continue
-                move = (forward.max() - post_closes[k]) if direction == "up" \
-                    else (post_closes[k] - forward.min())
-                rel = move / price_range if price_range > 0 else 0.0
-                rejection_intensity = max(rejection_intensity, min(1.0, rel * 4.0))
-
-        # --- stretched_penalty: proximity to the nearest active internal
-        #     fib level, weighted by importance. 0.0/1.0 anchors are
-        #     intentionally excluded — proximity to a swing edge is not an
-        #     entry signal (status handles invalidation).
-        anchor = swing_high if direction == "up" else swing_low
-        sign = 1 if direction == "up" else -1
-        stretched_penalty = 0.0
-        for _r, _imp in LEVEL_IMPORTANCE.items():
-            lp = anchor - sign * price_range * _r
-            _rel_dist = abs(current_price - lp) / price_range if price_range > 0 else 1.0
-            prox = 1.0 if _rel_dist <= LEVEL_TOLERANCE \
-                else max(0.0, 1.0 - (_rel_dist - LEVEL_TOLERANCE) / LEVEL_DECAY)
-            stretched_penalty = max(stretched_penalty, prox * _imp)
-
-        # --- recency: most recent swing → 1.0, oldest → 0.0 ---
-        total_bars = len(df)
-        recency = later_idx / max(1, total_bars - 1)
-
-        composite = (
-            active_weights["swing_clarity"]       * swing_clarity
-            + active_weights["multi_touch"]       * min(1.0, multi_touch_count / 3.0)
-            + active_weights["rejection_intensity"] * rejection_intensity
-            + active_weights["stretched_penalty"] * stretched_penalty
-            + active_weights["recency"]           * recency
-        )
-        score = round(composite * 100.0, 1)
-
-        # --- status: is this swing still tradeable? ---
-        # Strict wick-based classification — no tolerance buffer, no closes.
-        # played_out takes precedence over broken.
-        status: str = "active"
-        if len(post) > 0:
-            post_highs = post["high"].to_numpy()
-            post_lows = post["low"].to_numpy()
-            if direction == "up":
-                if (post_highs > swing_high).any():
-                    status = "played_out"
-                elif (post_lows < swing_low).any():
-                    status = "broken"
-            else:
-                if (post_lows < swing_low).any():
-                    status = "played_out"
-                elif (post_highs > swing_high).any():
-                    status = "broken"
-
-        # Current-bar fallback when post is empty/short.
-        if status == "active":
-            last_high = df["high"].iloc[-1]
-            last_low = df["low"].iloc[-1]
-            if direction == "up":
-                if last_high > swing_high:
-                    status = "played_out"
-                elif last_low < swing_low:
-                    status = "broken"
-            else:
-                if last_low < swing_low:
-                    status = "played_out"
-                elif last_high > swing_high:
-                    status = "broken"
-
-        return FibonacciCandidate(
-            swing_high=round(swing_high, 4),
-            swing_low=round(swing_low, 4),
-            swing_high_time=swing_high_time,
-            swing_low_time=swing_low_time,
-            direction=direction,
-            score=score,
-            swing_clarity=round(swing_clarity, 3),
-            multi_touch_count=multi_touch_count,
-            rejection_intensity=round(rejection_intensity, 3),
-            stretched_penalty=round(stretched_penalty, 3),
-            recency=round(recency, 3),
-            status=status,
-        )
+        return find_pivots(df["high"].to_numpy(dtype=float, copy=False), df["low"].to_numpy(dtype=float, copy=False), window=window)
 
     @staticmethod
     def _build_levels(
-        swing_low: float,
-        swing_high: float,
-        direction: str,
-        ratios: list[float],
-        kind: str,
+        swing_low: float, swing_high: float, direction: str, ratios: list[float], kind: str
     ) -> list[FibonacciLevel]:
-        """
-        Compute FibonacciLevel entries for a given swing + ratio set.
-
-        Retracement levels live inside [swing_low, swing_high] for both
-        directions. Extension levels project beyond the swing in the
-        direction of the trend (above swing_high for "up", below
-        swing_low for "down").
-        """
-        price_range = swing_high - swing_low
-        levels: list[FibonacciLevel] = []
-        for ratio in ratios:
-            if kind == "retracement":
-                if direction == "up":
-                    price = swing_high - price_range * ratio
-                else:
-                    price = swing_low + price_range * ratio
-            else:  # extension
-                if direction == "up":
-                    price = swing_high + price_range * (ratio - 1.0)
-                else:
-                    price = swing_low - price_range * (ratio - 1.0)
-            is_gp = ratio in GOLDEN_POCKET_LEVELS
-            if ratio == 0.0:
-                label = "0"
-            elif ratio == 1.0:
-                label = "1.0"
-            elif is_gp:
-                label = f"{ratio:g} (GP)"
-            else:
-                label = f"{ratio:g}"
-            levels.append(FibonacciLevel(
-                level=ratio,
-                price=round(price, 4),
-                label=label,
-                kind=kind,
-                golden_pocket=is_gp,
-            ))
-        return levels
+        return build_fib_levels(swing_low, swing_high, direction, ratios, kind)
 
     @staticmethod
     def _build_reasoning(
@@ -1178,41 +713,4 @@ class IndicatorService:
         current_price: float,
         tf_clarity: str,
     ) -> str:
-        """Produce a human-readable explanation of why this swing was chosen.
-
-        `all_candidates` is the full ranked list including non-active
-        (played_out / broken) entries. The reasoning notes how many
-        non-active candidates were discarded so the user understands the
-        primary was selected from the active subset only.
-        """
-        parts = [
-            f"Active fib: {top.direction} swing from ${top.swing_low:.2f} → ${top.swing_high:.2f} "
-            f"(score {top.score:.1f}/100, status={top.status}).",
-            f"Factors — clarity={top.swing_clarity:.2f}, multi_touch={top.multi_touch_count}, "
-            f"rejection={top.rejection_intensity:.2f}, stretched={top.stretched_penalty:.2f}, "
-            f"recency={top.recency:.2f}.",
-            f"Timeframe clarity: {tf_clarity}.",
-        ]
-        if len(all_candidates) > 1:
-            non_active = sum(1 for c in all_candidates if c.status != "active")
-            second_best_active = next(
-                (c for c in all_candidates[1:] if c.status == "active"),
-                None,
-            )
-            if second_best_active is not None:
-                parts.append(
-                    f"Considered {len(all_candidates)} candidates; "
-                    f"second-best active scored {second_best_active.score:.1f}."
-                )
-            else:
-                parts.append(
-                    f"Considered {len(all_candidates)} candidates; "
-                    f"only one was alive (others played out or broken)."
-                )
-            if non_active:
-                parts.append(
-                    f"{non_active} candidate(s) discarded as played_out/broken."
-                )
-        if top.is_nested:
-            parts.append("This candidate is nested inside a higher-scoring parent fib.")
-        return " ".join(parts)
+        return build_fib_reasoning(top, all_candidates, tf_clarity)
