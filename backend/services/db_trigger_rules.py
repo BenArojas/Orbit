@@ -150,7 +150,13 @@ class DbTriggerRules:
                         )
                 self._save_rule_revision(rule_id, revision)
                 return True
-        return await self._run_write(_do)
+        updated = await self._run_write(_do)
+        if updated and (
+            conditions is not None
+            or set(fields) & {"enabled", "ibkr_mirror_target", "timeframe", "conid", "watchlist_name"}
+        ):
+            self._invalidate_trigger_match_cache(int(rule_id))
+        return updated
 
     async def delete_trigger_rule(self, rule_id: int) -> bool:
         def _do():
@@ -165,7 +171,10 @@ class DbTriggerRules:
                     raise PermissionError("plan-linked rules cannot be deleted")
                 cur = self._conn.execute("DELETE FROM trigger_rules WHERE id=?", (rule_id,))
                 return cur.rowcount > 0
-        return await self._run_write(_do)
+        deleted = await self._run_write(_do)
+        if deleted:
+            self._invalidate_trigger_match_cache(int(rule_id))
+        return deleted
 
     def _save_rule_revision(self, rule_id: int, revision: int) -> None:
         """Persist the complete rule definition while the DB lock is held."""

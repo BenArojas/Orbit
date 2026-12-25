@@ -47,6 +47,7 @@ class StreamAlertEngine:
         self._rules_by_conid: dict[int, list[dict[str, Any]]] = {}
         self._prev_scalars: dict[tuple[int, str], float] = {}
         self._vwap_accum: dict[int, tuple[float, float, float]] = {}  # (pv_sum, vol_sum, last_vol)
+        self._cleared_rules: set[tuple[int, int, int]] = set()
         self._stop_event = asyncio.Event()
         self._sync_task: asyncio.Task | None = None
 
@@ -89,6 +90,12 @@ class StreamAlertEngine:
             if is_stream_eligible_rule(rule):
                 grouped.setdefault(int(rule["conid"]), []).append(rule)
         self._rules_by_conid = grouped
+        active_keys = {
+            (int(r["id"]), int(r.get("revision", 1)), int(conid))
+            for conid, conid_rules in grouped.items()
+            for r in conid_rules
+        }
+        self._cleared_rules.intersection_update(active_keys)
 
         pool = getattr(self._adapter, "_quote_pool", None)
         if pool is None or not self._adapter.is_connected():
@@ -107,6 +114,12 @@ class StreamAlertEngine:
                     name=f"stream-alert-{conid}",
                 )
 
+    def _clear_conid_state(self, conid: int) -> None:
+        for key in [k for k in self._prev_scalars if k[0] == conid]:
+            del self._prev_scalars[key]
+        self._vwap_accum.pop(conid, None)
+        self._cleared_rules = {k for k in self._cleared_rules if k[2] != conid}
+
     async def _stop_conid_stream(self, conid: int) -> None:
         task = self._tasks.pop(conid, None)
         if task and not task.done():
@@ -115,6 +128,7 @@ class StreamAlertEngine:
                 await task
             except asyncio.CancelledError:
                 pass
+        self._clear_conid_state(conid)
         pool = getattr(self._adapter, "_quote_pool", None)
         if pool is not None:
             pool.unpin(conid, owner=_PIN_OWNER)
@@ -162,7 +176,16 @@ class StreamAlertEngine:
             self._prev_scalars[(conid, key)] = val
         return fired
 
+    async def _clear_match_if_needed(self, rule: dict[str, Any], match_key: tuple[int, int, int]) -> None:
+        if rule.get("ibkr_mirror_target") or not hasattr(self._db, "clear_trigger_match"):
+            return
+        if match_key in self._cleared_rules:
+            return
+        await self._db.clear_trigger_match(*match_key)
+        self._cleared_rules.add(match_key)
+
     async def _evaluate_rule_tick(self, rule: dict[str, Any], conid: int, scalars: dict[str, float]) -> bool:
+        match_key = (int(rule["id"]), int(rule.get("revision", 1)), conid)
         values: list[dict[str, Any]] = []
         for cond in rule.get("conditions", []):
             ind = str(cond["indicator"]).lower()
@@ -171,8 +194,7 @@ class StreamAlertEngine:
                 return False
             prev = self._prev_scalars.get((conid, ind))
             if not _passes(cond["condition"], actual, cond.get("threshold"), prev):
-                if not rule.get("ibkr_mirror_target") and hasattr(self._db, "clear_trigger_match"):
-                    await self._db.clear_trigger_match(rule["id"], int(rule.get("revision", 1)), conid)
+                await self._clear_match_if_needed(rule, match_key)
                 return False
             values.append({
                 "indicator": ind,
@@ -180,6 +202,7 @@ class StreamAlertEngine:
                 "threshold": cond.get("threshold"),
                 "actual_value": round(actual, 4),
             })
+        self._cleared_rules.discard(match_key)
         target = {"conid": conid, "symbol": rule.get("symbol") or str(conid)}
         return await self._scanner._record_hit(rule, target, values)
 

@@ -1,8 +1,65 @@
 """SQLite trigger hits persistence."""
+import asyncio
 import sqlite3
 from datetime import datetime
 
+_TriggerMatchKey = tuple[int, int, int]
+
+
 class DbTriggerHits:
+    def _ensure_cleared_cache(self) -> set[_TriggerMatchKey]:
+        cache = getattr(self, "_cleared_trigger_matches", None)
+        if cache is None:
+            cache = set()
+            self._cleared_trigger_matches = cache
+        return cache
+
+    def _in_flight_match_map(self) -> dict[_TriggerMatchKey, int]:
+        inflight = getattr(self, "_in_flight_trigger_matches", None)
+        if inflight is None:
+            inflight = {}
+            self._in_flight_trigger_matches = inflight
+        return inflight
+
+    def _invalidate_trigger_match_cache(self, rule_id: int | None = None) -> None:
+        cache = getattr(self, "_cleared_trigger_matches", None)
+        if rule_id is None:
+            self._cleared_trigger_matches = None
+            self._trigger_match_cache_hydrated = False
+            return
+        if cache is None:
+            return
+        cache.difference_update({k for k in cache if k[0] == rule_id})
+
+    def _hydrate_cleared_matches_sync(self) -> set[_TriggerMatchKey]:
+        assert self._conn is not None
+        cur = self._conn.execute(
+            "SELECT rule_id, rule_revision, conid FROM trigger_match_state WHERE matched=0"
+        )
+        return {(int(r[0]), int(r[1]), int(r[2])) for r in cur.fetchall()}
+
+    def _clear_trigger_match_sync(
+        self, rule_id: int, rule_revision: int, conid: int
+    ) -> tuple[bool, bool]:
+        """Clear a match row only if needed. Returns (did_write, is_cleared)."""
+        assert self._conn is not None
+        row = self._conn.execute(
+            "SELECT matched FROM trigger_match_state WHERE rule_id=? AND rule_revision=? AND conid=?",
+            (rule_id, rule_revision, conid),
+        ).fetchone()
+        if row is not None and int(row[0]) == 0:
+            return False, True
+        with self._conn:
+            cur = self._conn.execute(
+                "INSERT INTO trigger_match_state (rule_id, rule_revision, conid, matched, episode) "
+                "SELECT id, revision, ?, 0, 0 FROM trigger_rules WHERE id=? AND revision=? AND enabled=1 "
+                "AND setup_plan_id IS NULL AND ibkr_mirror_target IS NULL "
+                "ON CONFLICT(rule_id, rule_revision, conid) DO UPDATE SET matched=0",
+                (conid, rule_id, rule_revision),
+            )
+        wrote = cur.rowcount > 0
+        return wrote, wrote
+
     async def record_trigger_hit(
         self,
         *,
@@ -74,20 +131,58 @@ class DbTriggerHits:
                 except sqlite3.IntegrityError:
                     # UNIQUE(dedup_key) — already fired today for this rule+conid+interval
                     return None
-        return await self._run_write(_do)
+        match_key: _TriggerMatchKey | None = None
+        if repeat_on_transition:
+            if rule_revision is not None:
+                match_key = (int(rule_id), int(rule_revision), int(conid))
+                inflight = self._in_flight_match_map()
+                inflight[match_key] = inflight.get(match_key, 0) + 1
+                self._ensure_cleared_cache().discard(match_key)
+            else:
+                self._invalidate_trigger_match_cache(int(rule_id))
+        try:
+            return await self._run_write(_do)
+        finally:
+            if match_key is not None:
+                inflight = self._in_flight_match_map()
+                remaining = inflight.get(match_key, 0) - 1
+                if remaining <= 0:
+                    inflight.pop(match_key, None)
+                else:
+                    inflight[match_key] = remaining
+                self._ensure_cleared_cache().discard(match_key)
 
     async def clear_trigger_match(self, rule_id: int, rule_revision: int, conid: int) -> None:
-        def _do():
-            assert self._conn is not None
-            with self._conn:
-                self._conn.execute(
-                    "INSERT INTO trigger_match_state (rule_id, rule_revision, conid, matched, episode) "
-                    "SELECT id, revision, ?, 0, 0 FROM trigger_rules WHERE id=? AND revision=? AND enabled=1 "
-                    "AND setup_plan_id IS NULL AND ibkr_mirror_target IS NULL "
-                    "ON CONFLICT(rule_id, rule_revision, conid) DO UPDATE SET matched=0",
-                    (conid, rule_id, rule_revision),
-                )
-        await self._run_write(_do)
+        key: _TriggerMatchKey = (int(rule_id), int(rule_revision), int(conid))
+        inflight = self._in_flight_match_map()
+        cache = self._ensure_cleared_cache()
+        if getattr(self, "_trigger_match_cache_hydrated", False) and key in cache and key not in inflight:
+            return
+
+        async with self._write_lock:
+            cache = await self._ensure_cleared_hydrated_locked(inflight)
+            if key in cache and key not in inflight:
+                return
+            did_write, is_cleared = await asyncio.to_thread(
+                self._clear_trigger_match_sync, key[0], key[1], key[2],
+            )
+            if did_write:
+                self._write_seq += 1
+            if is_cleared and key not in inflight:
+                cache.add(key)
+
+    async def _ensure_cleared_hydrated_locked(
+        self, inflight: dict[_TriggerMatchKey, int]
+    ) -> set[_TriggerMatchKey]:
+        cache = self._ensure_cleared_cache()
+        if getattr(self, "_trigger_match_cache_hydrated", False):
+            return cache
+        rows = await asyncio.to_thread(self._hydrate_cleared_matches_sync)
+        cache.update(rows)
+        for pending_key in inflight:
+            cache.discard(pending_key)
+        self._trigger_match_cache_hydrated = True
+        return cache
 
     async def get_trigger_hits(
         self,
