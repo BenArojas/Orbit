@@ -52,7 +52,12 @@ build_binary() {
 
   cd "$BACKEND_DIR"
 
-  if command -v uv &>/dev/null; then
+  if [[ -z "$arch_flag" && -x "$BACKEND_DIR/.venv/bin/pyinstaller" ]]; then
+    "$BACKEND_DIR/.venv/bin/pyinstaller" parallax-backend.spec \
+      --distpath "$DIST_DIR" \
+      --workpath  "$BUILD_DIR" \
+      --clean --noconfirm
+  elif command -v uv &>/dev/null; then
     $run_prefix uv run pyinstaller parallax-backend.spec \
       --distpath "$DIST_DIR${arch_flag}" \
       --workpath  "$BUILD_DIR${arch_flag}" \

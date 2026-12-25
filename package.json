@@ -6,11 +6,14 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:fast": "vite build",
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ui": "playwright test",
+    "test:backend": "./scripts/backend-python.sh -m pytest -q",
+    "py": "./scripts/backend-python.sh",
     "typecheck": "tsc --noEmit",
     "check:policy-drift": "node scripts/check-policy-drift.mjs"
   },
