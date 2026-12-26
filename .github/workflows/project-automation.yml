@@ -8,6 +8,12 @@ on:
   pull_request_review:
     types: [submitted]
 
+# Serialize board status transitions for the same issue/PR so rapid label + PR
+# events cannot race out of order, without canceling in-flight GraphQL writes.
+concurrency:
+  group: project-board-${{ github.event.issue.number || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
+
 # The default GITHUB_TOKEN cannot write to user-level Projects V2, and there is
 # no "projects" permission scope for it (an invalid scope makes the whole
 # workflow fail at startup validation). All board writes use PROJECT_PAT — a
@@ -17,7 +23,38 @@ permissions:
 
 jobs:
   sync-status:
-    runs-on: ubuntu-latest
+    # Pre-filter no-op events BEFORE provisioning a runner. Unlinked PRs,
+    # unmerged PR closes, comment-only reviews, and non-board issue labels skip
+    # in 0s with zero VM/container boot instead of spinning up a runner to exit 0.
+    if: |
+      (
+        github.event_name == 'issues' && (
+          github.event.action == 'closed' ||
+          github.event.action == 'reopened' ||
+          (
+            github.event.action == 'labeled' &&
+            contains(
+              fromJSON('["agent:needs-planning","agent:ready-for-coding","agent:in-progress","agent:pr-open","agent:needs-review","agent:changes-requested","human:needs-approval"]'),
+              github.event.label.name
+            )
+          )
+        )
+      ) ||
+      (
+        github.event_name == 'pull_request' &&
+        contains(github.event.pull_request.body || '', 'closes #') &&
+        (
+          github.event.action == 'opened' ||
+          (github.event.action == 'closed' && github.event.pull_request.merged == true)
+        )
+      ) ||
+      (
+        github.event_name == 'pull_request_review' &&
+        contains(github.event.pull_request.body || '', 'closes #') &&
+        contains(fromJSON('["approved","changes_requested"]'), github.event.review.state)
+      )
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
     env:
       PROJECT_ID: "PVT_kwHOCdGZYc4Bbcft"
       STATUS_FIELD_ID: "PVTSSF_lAHOCdGZYc4BbcftzhWM-EQ"
@@ -26,6 +63,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.PROJECT_PAT }}
           OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
           # Event values pass through env (never interpolated directly into the
           # script) to avoid shell injection from untrusted issue/PR text.
           EVENT_NAME: ${{ github.event_name }}
@@ -97,8 +135,8 @@ jobs:
             fi
 
             case "$REVIEW_STATE" in
-              changes_requested) TARGET_STATUS="$CHANGES_REQUESTED" ;;
-              approved)          TARGET_STATUS="$HUMAN_APPROVAL" ;;
+              changes_requested|CHANGES_REQUESTED) TARGET_STATUS="$CHANGES_REQUESTED" ;;
+              approved|APPROVED)                   TARGET_STATUS="$HUMAN_APPROVAL" ;;
               *) echo "Review state '$REVIEW_STATE' has no status mapping; skipping." ; exit 0 ;;
             esac
           fi
@@ -110,28 +148,30 @@ jobs:
 
           echo "Issue #$ISSUE_NUMBER → Status option $TARGET_STATUS"
 
-          # ── Find the project item ID for this issue ────────────────
+          # ── O(1) lookup of this issue's item ID on the target board ──
           ITEM_QUERY='
-          query($org: String!) {
-            user(login: $org) {
-              projectV2(number: 1) {
-                items(first: 100) {
+          query($owner: String!, $repo: String!, $issue: Int!) {
+            repository(owner: $owner, name: $repo) {
+              issue(number: $issue) {
+                projectItems(first: 20) {
                   nodes {
                     id
-                    content {
-                      ... on Issue { number }
-                    }
+                    project { id }
                   }
                 }
               }
             }
           }'
 
-          ITEM_ID=$(gh api graphql -f query="$ITEM_QUERY" -f org="$OWNER" \
-            --jq ".data.user.projectV2.items.nodes[] | select(.content.number == $ISSUE_NUMBER) | .id" 2>/dev/null || true)
+          ITEM_ID=$(gh api graphql \
+            -f query="$ITEM_QUERY" \
+            -f owner="$OWNER" \
+            -f repo="$REPO_NAME" \
+            -F issue="$ISSUE_NUMBER" \
+            --jq ".data.repository.issue.projectItems.nodes[] | select(.project.id == \"$PROJECT_ID\") | .id" 2>/dev/null || true)
 
           if [ -z "$ITEM_ID" ]; then
-            echo "Issue #$ISSUE_NUMBER is not in the project; skipping."
+            echo "Issue #$ISSUE_NUMBER is not in project $PROJECT_ID; skipping."
             exit 0
           fi
 
