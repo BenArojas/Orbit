@@ -141,9 +141,14 @@ async def build_portfolio_risk_snapshot(
     bars_by_symbol = {sym: bars for (_, sym), bars in zip(stock_pairs, results[:-1]) if bars}
     if results[-1]:
         bars_by_symbol["SPY"] = results[-1]
-    return compute_portfolio_risk(
-        inputs, bars_by_symbol, account_value=account_value, as_of=now.isoformat(),
-        sector_threshold_pct=sector_threshold_pct, include_matrix=include_matrix,
+    return await asyncio.to_thread(
+        compute_portfolio_risk,
+        inputs,
+        bars_by_symbol,
+        account_value=account_value,
+        as_of=now.isoformat(),
+        sector_threshold_pct=sector_threshold_pct,
+        include_matrix=include_matrix,
     )
 
 
@@ -169,7 +174,12 @@ async def build_plan_correlation_warning(
     series = await asyncio.gather(*(_load_cached_daily_series(db, cid, data) for cid, _ in unique_pairs))
     bars_by_symbol = {sym: bars for (_, sym), bars in zip(unique_pairs, series) if bars}
     cand_dir = -1 if direction == "short" else 1
-    return compute_plan_correlation(
-        candidate_conid, candidate_sym, held, bars_by_symbol,
-        threshold=threshold, candidate_direction=cand_dir,
+    return await asyncio.to_thread(
+        compute_plan_correlation,
+        candidate_conid,
+        candidate_sym,
+        held,
+        bars_by_symbol,
+        threshold=threshold,
+        candidate_direction=cand_dir,
     )
