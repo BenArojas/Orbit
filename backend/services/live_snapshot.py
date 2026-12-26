@@ -64,6 +64,7 @@ def _trade_card_for_plan(plan, ctx, metadata, symbol, current_px, mdt, order_sta
     unrealized_pnl, total_pnl = trade_pnl(
         open_qty=open_qty, bought=bought, avg_entry=avg_entry,
         current_px=current_px, realized_pnl=realized_pnl, multiplier=multiplier,
+        direction=draft.direction,
     )
     worst_case, worst_case_note = worst_case_estimate(
         draft=draft, open_qty=open_qty, avg_entry=avg_entry, current_stop=current_stop,

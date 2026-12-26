@@ -43,11 +43,12 @@ def event_time(event):
             or event["payload"].get("submitted_at") or event["payload"].get("created_at"))
 
 
-def trade_pnl(*, open_qty, bought, avg_entry, current_px, realized_pnl, multiplier):
+def trade_pnl(*, open_qty, bought, avg_entry, current_px, realized_pnl, multiplier, direction: str = "long"):
     unrealized_pnl = None
     total_pnl = None
     if open_qty > 0 and avg_entry is not None and current_px is not None:
-        unrealized_pnl = (current_px - avg_entry) * open_qty * multiplier
+        per_unit = (avg_entry - current_px) if direction == "short" else (current_px - avg_entry)
+        unrealized_pnl = per_unit * open_qty * multiplier
         total_pnl = realized_pnl + unrealized_pnl
     elif open_qty == 0 and bought > 0:
         unrealized_pnl = Decimal(0)
@@ -63,10 +64,15 @@ def worst_case_estimate(*, draft, open_qty, avg_entry, current_stop, realized_pn
             worst_case = realized_pnl - (avg_entry * open_qty * multiplier)
             worst_case_note = "Full option premium at risk before fees. Manual exit only; no automatic stop."
         elif current_stop is not None:
-            worst_case = realized_pnl + (current_stop - avg_entry) * open_qty * multiplier
+            is_short = draft.direction == "short"
+            per_unit = (avg_entry - current_stop) if is_short else (current_stop - avg_entry)
+            worst_case = realized_pnl + per_unit * open_qty * multiplier
+            locked_note = (
+                "At or below entry by plan; gaps or slippage can still lose."
+                if is_short else "At or above entry by plan; gaps or slippage can still lose."
+            )
             worst_case_note = (
-                "At or above entry by plan; gaps or slippage can still lose."
-                if worst_case >= 0 else "If stop is hit; gaps, slippage, and fees can exceed this estimate."
+                locked_note if worst_case >= 0 else "If stop is hit; gaps, slippage, and fees can exceed this estimate."
             )
     return worst_case, worst_case_note
 
@@ -75,9 +81,14 @@ def partial_fill_info(*, draft, open_entries, planned_qty, bought, open_qty, avg
     unfilled_qty = max(Decimal(0), planned_qty - bought) if open_entries else Decimal(0)
     partial_fill = None
     if bought > 0 and unfilled_qty > 0 and open_entries:
-        actual_risk = (
-            (avg_entry - current_stop) * open_qty * multiplier
+        per_unit = (
+            ((current_stop - avg_entry) if draft.direction == "short" else (avg_entry - current_stop))
             if (draft.instrument == "stock" and avg_entry is not None and current_stop is not None)
+            else None
+        )
+        actual_risk = (
+            per_unit * open_qty * multiplier
+            if per_unit is not None
             else (avg_entry * open_qty * multiplier if avg_entry is not None else draft.risk_budget)
         )
         partial_fill = {
@@ -92,10 +103,11 @@ def partial_fill_info(*, draft, open_entries, planned_qty, bought, open_qty, avg
 
 
 def can_lock_to_entry(ctx, avg_entry, current_stop, current_px):
-    return bool(
-        ctx["can_modify_stop"] and avg_entry is not None and current_stop is not None
-        and current_stop < avg_entry and (current_px is None or current_px > avg_entry)
-    )
+    if not (ctx["can_modify_stop"] and avg_entry is not None and current_stop is not None):
+        return False
+    if getattr(ctx.get("draft"), "direction", "long") == "short":
+        return bool(current_stop > avg_entry and (current_px is None or current_px < avg_entry))
+    return bool(current_stop < avg_entry and (current_px is None or current_px > avg_entry))
 
 
 def target1_fork_info(*, draft, ctx, open_qty, realized_pnl, avg_entry, current_stop, current_px):

@@ -40,24 +40,24 @@ async def _heal_interrupted_submission(engine, plan_id, latest_sub, open_orders,
         latest_sub["payload"]["status"] = "interrupted_reconciled_none"
 
 
-def _live_state(open_entry_orders, bought, sold, open_orders, all_refs):
+def _live_state(open_entry_orders, entered, exited, open_orders, all_refs):
     if open_entry_orders:
-        status = "partially_filled" if bought > 0 else "armed"
+        status = "partially_filled" if entered > 0 else "armed"
         message = (
-            f"Partially filled ({bought} filled); remaining armed entry can be canceled."
-            if bought > 0 else "Armed at IBKR paper account. Cancel armed entry is one click."
+            f"Partially filled ({entered} filled); remaining armed entry can be canceled."
+            if entered > 0 else "Armed at IBKR paper account. Cancel armed entry is one click."
         )
         return {
             "status": status, "connected": True, "can_cancel": True, "open_orders": open_orders,
             "at_broker_refs": sorted(all_refs), "guardrail_reasons": [], "message": message,
         }
-    if bought > sold:
+    if entered > exited:
         return {
             "status": "open", "connected": True, "can_cancel": False, "open_orders": open_orders,
             "at_broker_refs": sorted(all_refs), "guardrail_reasons": [],
-            "message": f"Position open ({bought - sold} remaining).",
+            "message": f"Position open ({entered - exited} remaining).",
         }
-    if bought > 0 and bought == sold:
+    if entered > 0 and entered == exited:
         return {
             "status": "closed", "connected": True, "can_cancel": False, "open_orders": open_orders,
             "at_broker_refs": sorted(all_refs), "guardrail_reasons": [], "message": "Trade closed.",
@@ -221,4 +221,5 @@ def _resolve_live_state(plan, open_entry_orders, open_orders, all_refs, executio
             return _live_state(open_entry_orders, position.entered, position.exited, open_orders, all_refs)
     bought = sum((number(e["quantity"]) for e in executions if e.get("side") == "BOT"), Decimal(0))
     sold = sum((number(e["quantity"]) for e in executions if e.get("side") == "SLD"), Decimal(0))
-    return _live_state(open_entry_orders, bought, sold, open_orders, all_refs)
+    entered, exited = (sold, bought) if plan["draft"].get("direction") == "short" else (bought, sold)
+    return _live_state(open_entry_orders, entered, exited, open_orders, all_refs)

@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends
@@ -6,7 +7,7 @@ from deps import get_db, get_scanner, get_tws_adapter
 from services.db import DatabaseService
 from services.scanner import ScannerService
 
-
+log = logging.getLogger("parallax.routers.health")
 router = APIRouter(prefix="/health", tags=["health"])
 
 

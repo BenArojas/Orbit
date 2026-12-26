@@ -76,12 +76,12 @@ class LiveBroker(PaperOrderBroker):
         self.modified_stops.append((order_id, expected_order_ref, float(new_stop), reducing))
         return {"order_id": order_id, "order_ref": expected_order_ref, "stop_price": float(new_stop), "status": "PreSubmitted"}
 
-    async def exit_engine_position(self, *, conid, metadata, quantity, order_ref, cancel_order_ids):
+    async def exit_engine_position(self, *, conid, metadata, quantity, order_ref, cancel_order_ids, action="SELL"):
         if not self.connected:
             raise TwsPlaceOrderGuardError("not_connected")
         self.open_orders = [o for o in self.open_orders if o.order_id not in set(cancel_order_ids)]
         self.positions = [p for p in self.positions if p.conid != conid]
-        self.exited.append({"conid": conid, "quantity": quantity, "order_ref": order_ref, "canceled": cancel_order_ids})
+        self.exited.append({"conid": conid, "quantity": quantity, "order_ref": order_ref, "canceled": cancel_order_ids, "action": action})
         return {"order_id": 900, "order_ref": order_ref, "quantity": quantity, "canceled_order_ids": cancel_order_ids, "status": "Filled"}
 
     def protect_holding_stop(self, *, conid, metadata, quantity, stop_price):

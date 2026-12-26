@@ -23,6 +23,24 @@ def _passes(op: str, actual: float, thr: float | None, prev: float | None) -> bo
     return False
 
 
+def _extract_scalar(indicator: str, entry: Any, close_px: float | None) -> float | None:
+    if entry is None:
+        return None
+    if indicator == "macd":
+        return entry.histogram if entry.histogram is not None else entry.value
+    if indicator.startswith("ema_") or indicator == "vwap":
+        if entry.value is None or close_px is None:
+            return None
+        return close_px - entry.value
+    if indicator == "bbands":
+        upper, lower = entry.upper, entry.lower
+        if upper is None or lower is None or close_px is None:
+            return None
+        band_width = upper - lower
+        return None if band_width == 0 else (close_px - lower) / band_width
+    return entry.value
+
+
 def _scalar_pair(
     indicator: str,
     result: Any,
@@ -45,42 +63,9 @@ def _scalar_pair(
         return None, None
 
     vals = result.values
-
-    def _scalar(entry: Any) -> float | None:
-        if entry is None:
-            return None
-
-        if indicator == "macd":
-            return entry.histogram if entry.histogram is not None else entry.value
-
-        if indicator == "stoch":
-            return entry.value
-
-        if indicator.startswith("ema_"):
-            if entry.value is None:
-                return None
-            return last_close - entry.value
-
-        if indicator == "vwap":
-            if entry.value is None:
-                return None
-            return last_close - entry.value
-
-        if indicator == "bbands":
-            upper = entry.upper
-            lower = entry.lower
-            if upper is None or lower is None:
-                return None
-            band_width = upper - lower
-            if band_width == 0:
-                return None
-            return (last_close - lower) / band_width
-
-        # Default: rsi, atr, adx, obv
-        return entry.value
-
-    curr = _scalar(vals[-1])
-    prev = _scalar(vals[-2]) if len(vals) >= 2 else None
+    prev_close = float(candles[-2].close) if len(candles) >= 2 else None
+    curr = _extract_scalar(indicator, vals[-1], last_close)
+    prev = _extract_scalar(indicator, vals[-2], prev_close) if len(vals) >= 2 else None
     return curr, prev
 
 
