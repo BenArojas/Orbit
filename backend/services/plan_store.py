@@ -195,6 +195,37 @@ class PlanStore:
             (plan_id,),
         ))
 
+    def _read_all_engine_orders_by_plan(self) -> dict[str, list[dict]]:
+        grouped: dict[str, list[dict]] = {}
+        rows = self._fetchall(
+            "SELECT order_ref, plan_id, revision, payload, submitted "
+            "FROM engine_orders ORDER BY plan_id, order_ref"
+        )
+        for row in rows:
+            grouped.setdefault(row["plan_id"], []).append(row)
+        return grouped
+
+    async def all_engine_orders_by_plan(self) -> dict[str, list[dict]]:
+        return await self._run_read(self._read_all_engine_orders_by_plan)
+
+    def _read_all_engine_events_by_plan(self) -> dict[str, list[dict]]:
+        grouped: dict[str, list[dict]] = {}
+        rows = self._fetchall(
+            "SELECT event_id, plan_id, kind, payload FROM engine_events ORDER BY rowid"
+        )
+        for row in rows:
+            grouped.setdefault(row["plan_id"], []).append({**row, "payload": json.loads(row["payload"])})
+        return grouped
+
+    async def all_engine_events_by_plan(self) -> dict[str, list[dict]]:
+        return await self._run_read(self._read_all_engine_events_by_plan)
+
+    async def all_engine_orders_and_events(self) -> tuple[dict[str, list[dict]], dict[str, list[dict]]]:
+        def read():
+            return self._read_all_engine_orders_by_plan(), self._read_all_engine_events_by_plan()
+
+        return await self._run_read(read)
+
     async def option_exit_records(self, plan_id: str) -> list[dict]:
         rows = await self._run_read(lambda: self._fetchall(
             "SELECT payload FROM engine_events WHERE plan_id=? AND kind='option_exit_claim' ORDER BY rowid DESC",

@@ -89,11 +89,11 @@ async def enforce_armed_guardrails(engine):
     now = engine.now()
     plans = await engine.db.engine_plans()
     if not engine._adapter_connected():
-        disconnected = []
-        for plan in plans:
-            state = await engine.plan_order_status(plan["id"])
-            if state["status"] == "disconnected_at_broker":
-                disconnected.append(plan["id"])
+        statuses = await engine.plan_order_statuses(plans)
+        disconnected = [
+            plan["id"] for plan in plans
+            if statuses[plan["id"]]["status"] == "disconnected_at_broker"
+        ]
         return _disconnected_report(now, disconnected)
     policy = await engine.settings()
     ledger = await engine.reconcile()
@@ -104,9 +104,10 @@ async def enforce_armed_guardrails(engine):
     open_refs = {o.order_ref for o in open_orders}
     executions = await engine.db.broker_executions()
     filled_refs = {e.get("order_ref") for e in executions}
+    orders_by_plan = await engine.db.all_engine_orders_by_plan()
     canceled = []
     for plan in plans:
-        orders = await engine.db.engine_plan_orders(plan["id"])
+        orders = orders_by_plan.get(plan["id"], ())
         entry_refs = _submitted_entry_refs(orders)
         if not (entry_refs & open_refs):
             continue

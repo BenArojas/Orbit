@@ -78,8 +78,8 @@ async def create(draft: PlanDraft, service=Depends(engine)):
 @router.get("/plans")
 async def plans(service=Depends(engine)):
     items = await service.db.engine_plans()
-    enriched = [{**item, "order_state": await service.plan_order_status(item["id"])} for item in items]
-    return {"items": enriched}
+    statuses = await service.plan_order_statuses(items)
+    return {"items": [{**item, "order_state": statuses[item["id"]]} for item in items]}
 
 
 @router.get("/plans/{plan_id}")
