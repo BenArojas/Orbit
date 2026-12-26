@@ -1,5 +1,5 @@
 import type { AgentWorkspace } from "@/types/agent";
-import type { AgentInlineCard } from "@/types/agentInlineCards";
+import type { AgentInlineCard, HitlCardState } from "@/types/agentInlineCards";
 import type { ChatPair, DockExchange, OrbitMessage } from "@/types/orbitChat";
 
 export function messageText(message: OrbitMessage) {
@@ -32,6 +32,58 @@ export function dockExchanges(messages: OrbitMessage[]): DockExchange[] {
     }
   }
   return thread;
+}
+
+export function setHitlCardState(
+  messages: OrbitMessage[],
+  cardId: string,
+  state: HitlCardState,
+  errorMessage?: string | null,
+): OrbitMessage[] {
+  return messages.map((message) => {
+    if (message.role !== "assistant") return message;
+    let changed = false;
+    const parts = message.parts.map((part) => {
+      if (part.type !== "data-card" || part.data.id !== cardId) return part;
+      if (part.data.kind !== "hitl_alert" && part.data.kind !== "hitl_draft") return part;
+      changed = true;
+      return {
+        ...part,
+        data: { ...part.data, state, error_message: errorMessage ?? null },
+      };
+    });
+    return changed ? { ...message, parts } : message;
+  });
+}
+
+export function upsertInlineCard(messages: OrbitMessage[], card: AgentInlineCard): OrbitMessage[] {
+  return messages.map((message) => {
+    if (message.role !== "assistant") return message;
+    let changed = false;
+    const parts = message.parts.map((part) => {
+      if (part.type !== "data-card" || part.data.id !== card.id) return part;
+      changed = true;
+      return { ...part, data: card };
+    });
+    return changed ? { ...message, parts } : message;
+  });
+}
+
+export function updateCardMessageReply(
+  messages: OrbitMessage[],
+  cardId: string,
+  content: string,
+  status?: OrbitMessage["metadata"] extends infer M ? M extends { status?: infer S } ? S : never : never,
+): OrbitMessage[] {
+  return messages.map((message) => {
+    if (message.role !== "assistant") return message;
+    const hasCard = message.parts.some((p) => p.type === "data-card" && p.data.id === cardId);
+    if (!hasCard) return message;
+    const nonText = message.parts.filter((p) => p.type !== "text");
+    const parts: OrbitMessage["parts"] = content ? [...nonText, { type: "text", text: content }] : nonText;
+    const metadata = status ? { ...message.metadata, status } : message.metadata;
+    return { ...message, parts, metadata };
+  });
 }
 
 export function chatHistory(messages: OrbitMessage[], workspace?: AgentWorkspace): ChatPair[] {

@@ -54,6 +54,14 @@ function stopSessionChat(chat: Chat<OrbitMessage> | undefined) {
   void chat.stop();
 }
 
+export function setSessionProgress(
+  chat: Chat<OrbitMessage>,
+  progress: AgentStreamProgress | null,
+): void {
+  const channel = progressChannels.get(chat);
+  if (channel) publishProgress(channel, progress);
+}
+
 export function subscribeSessionProgress(
   chat: Chat<OrbitMessage>,
   listener: ProgressListener,

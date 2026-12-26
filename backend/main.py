@@ -29,6 +29,7 @@ from exceptions import (
     ScreenerError,
 )
 from services.agent_keychain import KeyStore
+from services.agent_checkpoint_store import AgentCheckpointStore
 from services.agent_checkins import CheckIns
 from services.agent_mcp_reads import MarketReads
 from services.agent_mcp_transport import start_mcp, stop_mcp
@@ -136,6 +137,8 @@ async def lifespan(app: FastAPI):
     app.state.agent_market = MarketReads(data, tws_adapter, db=db, rs=app.state.rs_leaders, assessment=app.state.market_assessment)
     app.state.agent_proposals = Proposals()
     app.state.agent_checkins = CheckIns()
+    app.state.agent_checkpoints = AgentCheckpointStore()
+    await app.state.agent_checkpoints.open()
     try:
         app.state.agent_mcp = await start_mcp(app.state.agent_market)
     except (OSError, ValueError):
@@ -146,6 +149,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         await app.state.agent_comparison_challenge.aclose()
+        await app.state.agent_checkpoints.close()
         if app.state.agent_mcp:
             await stop_mcp(app.state.agent_mcp)
 

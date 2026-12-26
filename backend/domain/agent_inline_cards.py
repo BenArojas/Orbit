@@ -25,6 +25,8 @@ _PROGRESS_COPY: dict[InlineToolName, tuple[str, str, str]] = {
     "market_quote": ("Fetching", "Fetched", "quote"),
     "ticker_technicals": ("Reading", "Read", "technicals"),
     "playbook_evaluation": ("Checking", "Checked", "playbooks"),
+    "propose_price_alert": ("Preparing", "Prepared", "alert"),
+    "propose_plan_draft": ("Sizing", "Sized", "plan draft"),
 }
 
 

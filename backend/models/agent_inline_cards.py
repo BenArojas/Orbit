@@ -5,9 +5,17 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+from models.agent_hitl import HitlAlertCard, HitlDraftCard
+
 CardStatus = Literal["available", "partial", "unavailable"]
 ProgressState = Literal["running", "done"]
-InlineToolName = Literal["market_quote", "ticker_technicals", "playbook_evaluation"]
+InlineToolName = Literal[
+    "market_quote",
+    "ticker_technicals",
+    "playbook_evaluation",
+    "propose_price_alert",
+    "propose_plan_draft",
+]
 
 
 class AgentStreamProgress(BaseModel):
@@ -85,6 +93,6 @@ class PlaybookEvaluationCard(BaseModel):
 
 
 AgentInlineCard = Annotated[
-    MarketQuoteCard | TickerTechnicalsCard | PlaybookEvaluationCard,
+    MarketQuoteCard | TickerTechnicalsCard | PlaybookEvaluationCard | HitlAlertCard | HitlDraftCard,
     Field(discriminator="kind"),
 ]

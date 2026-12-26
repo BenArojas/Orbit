@@ -10,7 +10,12 @@ import type { SessionBriefRequest, SessionBriefResponse } from "@/types/agentBri
 import type { ReviewResponse, ReviewSelection, ReviewSnapshot } from "@/types/agentReview";
 import type { ParsedThesis, SetupDraftRequest, SetupDraftResponse, ThesisParseRequest } from "@/types/agentThesis";
 import type { ChallengeReply, ChallengeRequest } from "@/types/setupChallenge";
-import { streamAgentTurn, type AgentTurnStreamPayload } from "./agentStreamClient";
+import {
+  streamAgentTurn,
+  streamResumeTurn,
+  type AgentTurnStreamPayload,
+  type HitlResumeStreamPayload,
+} from "./agentStreamClient";
 
 export const agentApi = {
   status: (signal?: AbortSignal) => sidecarRequest<AgentStatus>("GET", "/agent/status", undefined, signal),
@@ -23,6 +28,8 @@ export const agentApi = {
     sidecarRequest<AgentReply>("POST", "/agent/turn", { message, connection, checkin_id, workspace, history, controls }, signal),
   turnStream: (payload: AgentTurnStreamPayload, signal?: AbortSignal) =>
     streamAgentTurn(payload, signal),
+  resumeTurnStream: (payload: HitlResumeStreamPayload, signal?: AbortSignal) =>
+    streamResumeTurn(payload, signal),
   critique: (body: CritiqueRequest) =>
     sidecarRequest<CritiqueResponse>("POST", "/agent/critique", body),
   review: (selection: ReviewSelection, signal: AbortSignal) =>

@@ -204,6 +204,7 @@ class AgentTurn(BaseModel):
     connection: ProviderSelection | None = None
     selection: ReviewSelection | None = None
     review_id: str | None = Field(default=None, min_length=64, max_length=64, pattern=r"^[a-f0-9]+$")
+    thread_id: str | None = Field(default=None, max_length=128)
 
     @model_validator(mode="after")
     def review_scope(self):
@@ -230,7 +231,9 @@ class AgentReply(BaseModel):
     action: str | None = None
     history_receipt: str | None = None
     review: ReviewSnapshot | None = None
-    status: Literal["answered", "blocked", "unavailable"]
+    thread_id: str | None = None
+    interrupt_id: str | None = None
+    status: Literal["answered", "blocked", "unavailable", "awaiting_confirmation"]
     content: str
 
 

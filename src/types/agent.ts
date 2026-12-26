@@ -60,7 +60,9 @@ export type AgentReply = {
   action?: import("./agentActions").WorkspaceAction | null;
   history_receipt?: string;
   review?: ReviewSnapshot;
-  status: "answered" | "blocked" | "unavailable";
+  thread_id?: string | null;
+  interrupt_id?: string | null;
+  status: "answered" | "blocked" | "unavailable" | "awaiting_confirmation";
   content: string;
 };
 export type AgentStreamChunk = {

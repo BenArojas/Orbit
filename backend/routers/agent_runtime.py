@@ -19,6 +19,7 @@ from models.agent_challenge import (
     ChallengeReply,
     ChallengeRequest,
 )
+from models.agent_hitl import HitlResumeRequest
 from models.agent_runtime import (
     AgentModelCatalog, AgentReply, AgentSettings, AgentStatus, AgentStreamChunk, AgentTurn, CheckInPage,
     CritiqueRequest, CritiqueResponse, DebriefRequest, DebriefResponse, KeyInput, ProviderId, ProviderSelection,
@@ -28,6 +29,7 @@ from services.agent_challenge import ComparisonChallengeService
 from services.agent_chat_history import answered_turn, history_scope, prior_dialogue
 from services.agent_checkins import list_checkins
 from services.agent_coaching import run_devils_advocate, run_eod_debrief
+from services.agent_graph import stream_hitl_proposal, stream_hitl_resume
 from services.agent_keychain import KeychainUnavailable
 from services.agent_memory import behavioral_memory_preview, memory_preview
 from services.agent_model_catalog import MODEL_POLICY, CatalogChecks, CatalogUnavailable, model_readiness
@@ -68,8 +70,42 @@ PLAYBOOK_TOOL = {
     },
     "strict": True,
 }
+PROPOSE_ALERT_TOOL = {
+    "type": "function", "name": "propose_price_alert",
+    "description": "Propose a local Orbit price alert for human confirmation. Never saves without user confirmation.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "symbol": {"type": "string"},
+            "price": {"type": "number"},
+            "direction": {"type": "string", "enum": ["crosses_above", "crosses_below"]},
+            "note": {"type": ["string", "null"]},
+        },
+        "required": ["symbol", "price", "direction", "note"],
+        "additionalProperties": False,
+    },
+    "strict": True,
+}
+PROPOSE_DRAFT_TOOL = {
+    "type": "function", "name": "propose_plan_draft",
+    "description": "Propose a local PlanEngine-sized stock plan draft for human confirmation. Never places orders or saves without user confirmation.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "symbol": {"type": "string"},
+            "horizon": {"type": "string", "enum": ["intraday", "swing"]},
+            "risk_budget": {"type": ["number", "null"]},
+            "playbook_id": {"type": ["string", "null"], "enum": ["lpb", "bo", "bor", "ath", "orb", None]},
+        },
+        "required": ["symbol", "horizon", "risk_budget", "playbook_id"],
+        "additionalProperties": False,
+    },
+    "strict": True,
+}
 TOOLS = [QUOTE_TOOL, TECHNICALS_TOOL, PLAYBOOK_TOOL]
+STREAM_TOOLS = [*TOOLS, PROPOSE_ALERT_TOOL, PROPOSE_DRAFT_TOOL]
 ALLOWED_TOOLS = {"market_quote", "ticker_technicals", "playbook_evaluation"}
+HITL_TOOLS = {"propose_price_alert", "propose_plan_draft"}
 
 
 @dataclass(frozen=True)
@@ -226,6 +262,14 @@ async def turn_stream(value: AgentTurn, request: Request, db=Depends(get_db)) ->
     )
 
 
+@router.post("/turn/resume")
+async def turn_resume(value: HitlResumeRequest, request: Request, db=Depends(get_db)) -> StreamingResponse:
+    async def _lines():
+        async for chunk in stream_hitl_resume(state=request.app.state, db=db, request=value):
+            yield _ndjson_line(chunk)
+    return StreamingResponse(_lines(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
+
+
 @router.post("/critique", response_model=CritiqueResponse, response_model_exclude_none=True)
 async def critique(value: CritiqueRequest, request: Request, response: Response, db=Depends(get_db)) -> CritiqueResponse:
     response.headers["Cache-Control"] = "no-store"
@@ -343,6 +387,18 @@ def _valid_tool_calls(calls: tuple[tuple[str, str], ...], mcp: Any) -> bool:
     return mcp is not None and 1 <= len(calls) <= 3 and all(name in ALLOWED_TOOLS for name, _ in calls)
 
 
+def _valid_stream_tool_calls(calls: tuple[tuple[str, str], ...], mcp: Any) -> bool:
+    if not (1 <= len(calls) <= 3):
+        return False
+    hitl = [name for name, _ in calls if name in HITL_TOOLS]
+    if len(hitl) > 1:
+        return False
+    reads = [name for name, _ in calls if name in ALLOWED_TOOLS]
+    if len(hitl) + len(reads) != len(calls):
+        return False
+    return not reads or mcp is not None
+
+
 async def _execute_tool_calls(mcp: Any, calls: tuple[tuple[str, str], ...]) -> list[tuple[str, Any]]:
     results: list[tuple[str, Any]] = []
     for name, raw_args in calls:
@@ -423,12 +479,60 @@ async def _stream_tool_calls(
             yield _ndjson_line(AgentStreamChunk(type="progress", id=done.id, progress=done))
 
 
+async def _stream_followup_deltas(
+    prepared: _PreparedChat,
+    tool_results: list[tuple[str, Any]],
+    value: AgentTurn,
+    state: Any,
+    parts: list[str],
+):
+    followup = _tools_followup(tool_results, prepared.message, value.controls)
+    async for kind, payload in state.agent_provider.stream_events(
+        "chat", followup, key=prepared.key, connection=prepared.connection,
+    ):
+        if kind == "calls":
+            yield _ndjson_line(AgentStreamChunk(type="done", reply=AgentReply(status="blocked", content=BLOCKED)))
+            return
+        clean = payload.replace(prepared.key, "[redacted]")
+        parts.append(clean)
+        yield _ndjson_line(AgentStreamChunk(type="delta", delta=clean))
+
+
+async def _stream_pending_calls(
+    pending_calls: tuple[tuple[str, str], ...],
+    prepared: _PreparedChat,
+    value: AgentTurn,
+    state: Any,
+    db: Any,
+    parts: list[str],
+):
+    if not _valid_stream_tool_calls(pending_calls, prepared.mcp):
+        yield _ndjson_line(AgentStreamChunk(type="done", reply=AgentReply(status="blocked", content=BLOCKED)))
+        return
+    read_calls = tuple(c for c in pending_calls if c[0] in ALLOWED_TOOLS)
+    hitl_calls = tuple(c for c in pending_calls if c[0] in HITL_TOOLS)
+    tool_results: list[tuple[str, Any]] = []
+    if read_calls:
+        async for line in _stream_tool_calls(prepared.mcp, read_calls, tool_results):
+            yield line
+    if hitl_calls:
+        name, raw_args = hitl_calls[0]
+        async for chunk in stream_hitl_proposal(state=state, db=db, tool_name=name, raw_args=raw_args, thread_id=value.thread_id):
+            yield _ndjson_line(chunk)
+        return
+    if (await load_settings(db)).connection != prepared.connection:
+        raise ProviderUnavailable
+    async for line in _stream_followup_deltas(prepared, tool_results, value, state, parts):
+        yield line
+
+
 async def _stream_chat_turn(value: AgentTurn, state: Any, db: Any):
     prepared = await _prepare_chat_turn(value, state, db)
     if isinstance(prepared, AgentReply):
         yield _ndjson_line(AgentStreamChunk(type="done", reply=prepared))
         return
-    req_data = {**prepared.data, "tools": TOOLS} if prepared.mcp else prepared.data
+    tools = STREAM_TOOLS if prepared.mcp else [PROPOSE_ALERT_TOOL, PROPOSE_DRAFT_TOOL]
+    req_data = {**prepared.data, "tools": tools} if prepared.connection.supports_tools else prepared.data
     parts: list[str] = []
     pending_calls: tuple[tuple[str, str], ...] = ()
     async for kind, payload in state.agent_provider.stream_events(
@@ -441,24 +545,13 @@ async def _stream_chat_turn(value: AgentTurn, state: Any, db: Any):
             parts.append(clean)
             yield _ndjson_line(AgentStreamChunk(type="delta", delta=clean))
     if pending_calls:
-        if not _valid_tool_calls(pending_calls, prepared.mcp):
-            yield _ndjson_line(AgentStreamChunk(type="done", reply=AgentReply(status="blocked", content=BLOCKED)))
-            return
-        tool_results: list[tuple[str, Any]] = []
-        async for line in _stream_tool_calls(prepared.mcp, pending_calls, tool_results):
+        terminated = False
+        async for line in _stream_pending_calls(pending_calls, prepared, value, state, db, parts):
             yield line
-        if (await load_settings(db)).connection != prepared.connection:
-            raise ProviderUnavailable
-        followup = _tools_followup(tool_results, prepared.message, value.controls)
-        async for kind, payload in state.agent_provider.stream_events(
-            "chat", followup, key=prepared.key, connection=prepared.connection,
-        ):
-            if kind == "calls":
-                yield _ndjson_line(AgentStreamChunk(type="done", reply=AgentReply(status="blocked", content=BLOCKED)))
-                return
-            clean = payload.replace(prepared.key, "[redacted]")
-            parts.append(clean)
-            yield _ndjson_line(AgentStreamChunk(type="delta", delta=clean))
+            if '"type":"done"' in line:
+                terminated = True
+        if terminated:
+            return
     await _guard_history(value, state, db, prepared.settings, prepared.key, prepared.scope)
     reply = answered_turn(prepared.scope, value, "".join(parts).replace(prepared.key, "[redacted]"), prepared.key)
     yield _ndjson_line(AgentStreamChunk(type="done", reply=reply))

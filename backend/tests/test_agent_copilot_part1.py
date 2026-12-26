@@ -96,7 +96,13 @@ async def test_streaming_turn_and_expanded_readonly_tools(runtime):  # noqa: F81
         step[0] += 1
         if step[0] == 1:
             names = [t["name"] for t in body["tools"]]
-            assert names == ["market_quote", "ticker_technicals", "playbook_evaluation"]
+            assert names == [
+                "market_quote",
+                "ticker_technicals",
+                "playbook_evaluation",
+                "propose_price_alert",
+                "propose_plan_draft",
+            ]
             sse = (
                 'data: {"type":"response.output_item.done","item":{"type":"function_call","name":"ticker_technicals","arguments":"{\\"symbol\\":\\"PRCH\\"}"}}\n\n'
                 'data: {"type":"response.completed"}\n\n'

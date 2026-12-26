@@ -1,6 +1,7 @@
 import { sidecarPostStream } from "@/lib/sidecarClient";
 import type { AgentReply, AgentStreamChunk, AgentWorkspace, ProviderSelection } from "@/types/agent";
 import type { AgentControl } from "@/types/agentControls";
+import type { HitlAlertEdits, HitlDraftEdits } from "@/types/agentInlineCards";
 import type { ReviewSelection, ReviewSnapshot } from "@/types/agentReview";
 import type { ChatPair, OrbitMessageChunk } from "@/types/orbitChat";
 
@@ -23,11 +24,26 @@ interface StreamState {
   finalReply: AgentReply | undefined;
 }
 
+export interface HitlResumeStreamPayload {
+  thread_id: string;
+  interrupt_id: string;
+  decision: "confirm" | "cancel";
+  alert_edits?: HitlAlertEdits;
+  draft_edits?: HitlDraftEdits;
+}
+
 export function streamAgentTurn(
   payload: AgentTurnStreamPayload,
   signal?: AbortSignal,
 ): AsyncGenerator<AgentStreamChunk> {
   return sidecarPostStream<AgentStreamChunk>("/agent/turn/stream", payload, signal);
+}
+
+export function streamResumeTurn(
+  payload: HitlResumeStreamPayload,
+  signal?: AbortSignal,
+): AsyncGenerator<AgentStreamChunk> {
+  return sidecarPostStream<AgentStreamChunk>("/agent/turn/resume", payload, signal);
 }
 
 function ensureStreamStart(
