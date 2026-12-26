@@ -91,7 +91,7 @@ function ThesisNotesPane({ notes, onNotesChange, symbol, busy, parse, inspect, o
       </button>
       {onBuildInDock && (
         <button type="button" className="thesis-attach-btn" disabled={!notes.trim() || busy} onClick={onBuildInDock}>
-          Build in AgentDock
+          Draft in AgentDock
         </button>
       )}
       <button type="button" className="thesis-attach-btn" aria-expanded={showUpload} onClick={() => setShowUpload((v) => !v)}>
@@ -121,7 +121,8 @@ export function ThesisPanel({ notes, onNotesChange, onBuildInDock }: {
       onSuccess: (p) => { if (p.symbol) setSymbol(p.symbol); if (p.horizon) setHorizon(p.horizon); if (p.risk_budget) setRisk(p.risk_budget); inspect.reset(); clearProposal(); },
     });
   };
-  const buildInDock = onBuildInDock ? () => onBuildInDock(notes.trim(), symbol || suggested.symbol) : undefined;
+  const validSym = isStockSymbol(symbol) ? symbol : suggested.symbol;
+  const buildInDock = onBuildInDock ? () => onBuildInDock(notes.trim(), validSym) : undefined;
   return <section className="foundation-card thesis-card agent-thesis" aria-label="Thesis">
     <header className="thesis-heading"><h2>Start from a thesis</h2><small>Notes stay on this device while Orbit is open.</small></header>
     <div className="thesis-grid">

@@ -1,4 +1,4 @@
-import { type MouseEvent, useState } from "react";
+import { type FormEvent, type MouseEvent, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { BentoTone } from "@/types/agentDock";
 import type {
@@ -7,6 +7,7 @@ import type {
   ThesisAlternativeName,
   ThesisAlternativeSummary,
   ThesisBuilderCard as ThesisBuilderCardType,
+  ThesisBuilderState,
   ThesisMarketSummary,
 } from "@/types/agentInlineCards";
 import {
@@ -16,6 +17,7 @@ import {
   validateSelectedAlternatives,
   validateThesisInputs,
 } from "../domain/thesisCardValidation";
+import { useCardSettleFocus } from "../useCardSettleFocus";
 
 interface ThesisBuilderCardProps {
   card: ThesisBuilderCardType;
@@ -40,13 +42,13 @@ function formatMarketDollar(value?: string | null): string | null {
 }
 
 function sendThesisResolution(
-  event: MouseEvent<HTMLButtonElement>,
+  isTrusted: boolean,
   card: ThesisBuilderCardType,
   canAct: boolean,
   onResolveHitl: ThesisBuilderCardProps["onResolveHitl"],
   payload: Pick<HitlResolutionInput, "decision" | "fallback_state" | "thesis_edits">,
 ): void {
-  if (!event.nativeEvent.isTrusted || !canAct || !card.interrupt_id || !onResolveHitl) return;
+  if (!isTrusted || !canAct || !card.interrupt_id || !onResolveHitl) return;
   onResolveHitl({
     cardId: card.id,
     thread_id: card.thread_id,
@@ -63,7 +65,7 @@ function ThesisHintsBlock({ card }: { card: ThesisBuilderCardType }) {
       {card.entry_idea && <p><strong>Entry idea:</strong> {card.entry_idea}</p>}
       {card.invalidation_idea && <p><strong>Invalidation:</strong> {card.invalidation_idea}</p>}
       {card.warnings.map((warning, idx) => (
-        <p key={`${idx}-${warning}`} className="agent-thesis-warning" role="status">{warning}</p>
+        <p key={`${idx}-${warning}`} className="agent-thesis-warning">{warning}</p>
       ))}
     </div>
   );
@@ -88,47 +90,63 @@ function ThesisMarketBar({ market }: { market?: ThesisMarketSummary | null }) {
 interface ThesisInputFieldsProps {
   values: ThesisInputFormValues;
   disabled: boolean;
+  errorId?: string;
   onChange: (next: Partial<ThesisInputFormValues>) => void;
 }
 
-function ThesisInputFields({ values, disabled, onChange }: ThesisInputFieldsProps) {
+function ThesisInputFields({ values, disabled, errorId, onChange }: ThesisInputFieldsProps) {
+  const invalid = Boolean(errorId);
   return (
     <div className="agent-hitl-form">
       <label className="agent-hitl-field">
         <span>Ticker</span>
-        <input type="text" aria-label="Thesis ticker" maxLength={10} value={values.symbol} disabled={disabled} onChange={(e) => onChange({ symbol: e.target.value.toUpperCase() })} />
+        <input type="text" maxLength={10} value={values.symbol} disabled={disabled} aria-invalid={invalid || undefined} aria-describedby={errorId}
+          onChange={(e) => onChange({ symbol: e.target.value.toUpperCase() })} />
       </label>
       <label className="agent-hitl-field">
         <span>Hold length</span>
-        <select aria-label="Thesis horizon" value={values.horizon} disabled={disabled} onChange={(e) => onChange({ horizon: e.target.value as DraftHorizon })}>
+        <select value={values.horizon} disabled={disabled} aria-invalid={invalid || undefined} aria-describedby={errorId}
+          onChange={(e) => onChange({ horizon: e.target.value as DraftHorizon })}>
           <option value="intraday">Intraday</option>
           <option value="swing">Swing</option>
         </select>
       </label>
       <label className="agent-hitl-field agent-hitl-field-wide">
         <span>Risk budget ($)</span>
-        <input type="number" step="0.01" aria-label="Thesis risk budget ($)" value={values.riskBudget} disabled={disabled} onChange={(e) => onChange({ riskBudget: e.target.value })} />
+        <input type="text" inputMode="decimal" value={values.riskBudget} disabled={disabled} aria-invalid={invalid || undefined} aria-describedby={errorId}
+          onChange={(e) => onChange({ riskBudget: e.target.value })} />
       </label>
     </div>
   );
 }
 
 function ThesisInputsStage({ card, onResolveHitl }: ThesisBuilderCardProps) {
+  const errorId = useId();
   const [values, setValues] = useState<ThesisInputFormValues>({
     symbol: card.symbol ?? "",
     horizon: card.horizon ?? "swing",
     riskBudget: card.risk_budget ?? "",
   });
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [dismissedServerErr, setDismissedServerErr] = useState<string | null>(null);
   const canAct = card.state === "needs_input" && Boolean(card.interrupt_id) && Boolean(onResolveHitl);
-  const displayError = validationError ?? card.error_message ?? null;
+  const serverErrKey = card.error_message ? `${card.interrupt_id ?? ""}:${card.error_message}` : null;
+  const serverError = serverErrKey && serverErrKey !== dismissedServerErr ? card.error_message ?? null : null;
+  const displayError = validationError ?? serverError;
 
-  const handleSubmit = (event: MouseEvent<HTMLButtonElement>) => {
+  const updateFields = (next: Partial<ThesisInputFormValues>) => {
+    setValidationError(null);
+    if (serverErrKey) setDismissedServerErr(serverErrKey);
+    setValues((prev) => ({ ...prev, ...next }));
+  };
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     if (!event.nativeEvent.isTrusted || !canAct) return;
     const result = validateThesisInputs(values, card.market?.max_risk);
     if (!result.ok) return setValidationError(result.error);
     setValidationError(null);
-    sendThesisResolution(event, card, canAct, onResolveHitl, {
+    sendThesisResolution(true, card, canAct, onResolveHitl, {
       decision: "confirm",
       fallback_state: "needs_input",
       thesis_edits: { action: "submit_inputs", symbol: result.symbol, horizon: result.horizon, risk_budget: result.risk_budget },
@@ -137,18 +155,19 @@ function ThesisInputsStage({ card, onResolveHitl }: ThesisBuilderCardProps) {
 
   const handleCancel = (event: MouseEvent<HTMLButtonElement>) => {
     setValidationError(null);
-    sendThesisResolution(event, card, canAct, onResolveHitl, { decision: "cancel", fallback_state: "needs_input" });
+    sendThesisResolution(event.nativeEvent.isTrusted, card, canAct, onResolveHitl, { decision: "cancel", fallback_state: "needs_input" });
   };
 
   return (
-    <>
-      <ThesisInputFields values={values} disabled={card.state === "submitting"} onChange={(next) => { setValidationError(null); setValues((prev) => ({ ...prev, ...next })); }} />
-      {displayError && <p className="agent-hitl-error" role="alert">{displayError}</p>}
+    <form className="agent-hitl-form-wrap" onSubmit={handleSubmit}>
+      <ThesisInputFields values={values} disabled={card.state === "submitting"} errorId={displayError ? errorId : undefined} onChange={updateFields} />
+      {displayError && <p id={errorId} className="agent-hitl-error" role={validationError ? "alert" : undefined}>{displayError}</p>}
+      <p className="agent-hitl-safety">Builds local draft alternatives only — nothing is sent to IBKR.</p>
       <footer className="agent-hitl-actions">
-        <button type="button" className="agent-hitl-confirm" disabled={!canAct} onClick={handleSubmit}>Build 3 alternatives</button>
+        <button type="submit" className="agent-hitl-confirm" disabled={!canAct}>Build 3 alternatives</button>
         <button type="button" className="agent-hitl-cancel" disabled={!canAct} onClick={handleCancel}>Cancel</button>
       </footer>
-    </>
+    </form>
   );
 }
 
@@ -156,77 +175,82 @@ interface AlternativeRowProps {
   alt: ThesisAlternativeSummary;
   checked: boolean;
   disabled: boolean;
+  errorId?: string;
   onToggle: (name: ThesisAlternativeName) => void;
 }
 
-function ThesisAlternativeRow({ alt, checked, disabled, onToggle }: AlternativeRowProps) {
+function ThesisAlternativeRow({ alt, checked, disabled, errorId, onToggle }: AlternativeRowProps) {
+  const descId = useId();
   const title = alt.instrument === "option" && alt.contract ? `${alt.name} · ${alt.contract}` : alt.name;
   const headline = alt.available ? formatAlternativeHeadline(alt) : null;
   const targets =
     alt.available && alt.targets.length > 0
       ? `Targets ${alt.targets.map((t) => formatMarketDollar(t) ?? t).join(", ")}`
       : null;
+  const describedBy = [descId, errorId].filter(Boolean).join(" ") || undefined;
   return (
     <label className="agent-thesis-alt" data-available={String(alt.available)}>
-      <input type="checkbox" aria-label={`Select ${alt.name} draft`} checked={alt.available && checked} disabled={disabled || !alt.available} onChange={() => onToggle(alt.name)} />
+      <input type="checkbox" checked={alt.available && checked} disabled={disabled || !alt.available}
+        aria-describedby={describedBy} onChange={() => onToggle(alt.name)} />
       <div className="agent-thesis-alt-body">
         <span className="agent-thesis-alt-title">{title}</span>
-        {headline && <span className="agent-thesis-alt-meta">{headline}</span>}
-        {targets && <span className="agent-thesis-alt-meta">{targets}</span>}
-        {!alt.available && alt.reason && <span className="agent-thesis-alt-meta">{alt.reason}</span>}
+        <span id={descId} className="agent-thesis-alt-details">
+          {headline && <span className="agent-thesis-alt-meta">{headline}</span>}
+          {targets && <span className="agent-thesis-alt-meta">{targets}</span>}
+          {!alt.available && alt.reason && <span className="agent-thesis-alt-meta">{alt.reason}</span>}
+        </span>
       </div>
     </label>
   );
 }
 
-function ThesisSelectActions({ enabled, onSave, onRevise, onCancel }: {
-  enabled: boolean;
-  onSave: (event: MouseEvent<HTMLButtonElement>) => void;
-  onRevise: (event: MouseEvent<HTMLButtonElement>) => void;
-  onCancel: (event: MouseEvent<HTMLButtonElement>) => void;
-}) {
-  return (
-    <footer className="agent-hitl-actions">
-      <button type="button" className="agent-hitl-confirm" disabled={!enabled} onClick={onSave}>Save selected drafts</button>
-      <button type="button" className="agent-hitl-cancel" disabled={!enabled} onClick={onRevise}>Change inputs</button>
-      <button type="button" className="agent-hitl-cancel" disabled={!enabled} onClick={onCancel}>Cancel</button>
-    </footer>
-  );
-}
-
 function ThesisSelectStage({ card, onResolveHitl }: ThesisBuilderCardProps) {
+  const errorId = useId();
   const [selected, setSelected] = useState<ThesisAlternativeName[]>(() => defaultSelectedAlternatives(card.alternatives, card.horizon));
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [dismissedServerErr, setDismissedServerErr] = useState<string | null>(null);
   const canAct = card.state === "select_alternatives" && Boolean(card.interrupt_id) && Boolean(onResolveHitl);
-  const displayError = validationError ?? card.error_message ?? null;
+  const serverErrKey = card.error_message ? `${card.interrupt_id ?? ""}:${card.error_message}` : null;
+  const serverError = serverErrKey && serverErrKey !== dismissedServerErr ? card.error_message ?? null : null;
+  const displayError = validationError ?? serverError;
 
   const toggle = (name: ThesisAlternativeName) => {
     setValidationError(null);
+    if (serverErrKey) setDismissedServerErr(serverErrKey);
     setSelected((prev) => (prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name]));
   };
 
-  const handleSave = (event: MouseEvent<HTMLButtonElement>) => {
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
     if (!event.nativeEvent.isTrusted || !canAct) return;
     const result = validateSelectedAlternatives(selected, card.alternatives);
     if (!result.ok) return setValidationError(result.error);
-    sendThesisResolution(event, card, canAct, onResolveHitl, { decision: "confirm", fallback_state: "select_alternatives", thesis_edits: { action: "confirm_selection", selected_alternatives: result.selected } });
+    sendThesisResolution(true, card, canAct, onResolveHitl, {
+      decision: "confirm", fallback_state: "select_alternatives",
+      thesis_edits: { action: "confirm_selection", selected_alternatives: result.selected },
+    });
   };
 
   const resolve = (event: MouseEvent<HTMLButtonElement>, decision: "confirm" | "cancel", thesis_edits?: HitlResolutionInput["thesis_edits"]) =>
-    sendThesisResolution(event, card, canAct, onResolveHitl, { decision, fallback_state: "select_alternatives", thesis_edits });
+    sendThesisResolution(event.nativeEvent.isTrusted, card, canAct, onResolveHitl, { decision, fallback_state: "select_alternatives", thesis_edits });
 
   return (
-    <>
+    <form className="agent-hitl-form-wrap" onSubmit={handleSubmit}>
       <ThesisMarketBar market={card.market} />
       <div className="agent-thesis-alts" role="group" aria-label="Plan alternatives">
         {card.alternatives.map((alt) => (
-          <ThesisAlternativeRow key={alt.name} alt={alt} checked={selected.includes(alt.name)} disabled={card.state === "submitting"} onToggle={toggle} />
+          <ThesisAlternativeRow key={alt.name} alt={alt} checked={selected.includes(alt.name)}
+            disabled={card.state === "submitting"} errorId={displayError ? errorId : undefined} onToggle={toggle} />
         ))}
       </div>
-      {displayError && <p className="agent-hitl-error" role="alert">{displayError}</p>}
+      {displayError && <p id={errorId} className="agent-hitl-error" role={validationError ? "alert" : undefined}>{displayError}</p>}
       <p className="agent-hitl-safety">Saves selected local drafts only — nothing is sent to IBKR.</p>
-      <ThesisSelectActions enabled={canAct} onSave={handleSave} onRevise={(e) => resolve(e, "confirm", { action: "revise_inputs" })} onCancel={(e) => resolve(e, "cancel")} />
-    </>
+      <footer className="agent-hitl-actions">
+        <button type="submit" className="agent-hitl-confirm" disabled={!canAct}>Save selected drafts</button>
+        <button type="button" className="agent-hitl-cancel" disabled={!canAct} onClick={(e) => resolve(e, "confirm", { action: "revise_inputs" })}>Change inputs</button>
+        <button type="button" className="agent-hitl-cancel" disabled={!canAct} onClick={(e) => resolve(e, "cancel")}>Cancel</button>
+      </footer>
+    </form>
   );
 }
 
@@ -248,12 +272,16 @@ function ThesisSettledSummary({ card }: { card: ThesisBuilderCardType }) {
 }
 
 export function ThesisBuilderCard({ card, onResolveHitl }: ThesisBuilderCardProps) {
+  const cardRef = useRef<HTMLElement>(null);
+  const lastStage = useRef<ThesisBuilderState>(card.state);
+  if (card.state !== "submitting") lastStage.current = card.state;
+  const activeStage = card.state === "submitting" ? lastStage.current : card.state;
+  useCardSettleFocus(cardRef, card.state);
   const badge = resolveThesisBadge(card);
-  const showInputs = card.state === "needs_input" || (card.state === "submitting" && card.alternatives.length === 0);
-  const showSelect = card.state === "select_alternatives" || (card.state === "submitting" && card.alternatives.length > 0);
-  const stageKey = card.interrupt_id ?? card.id;
+  const showInputs = activeStage === "needs_input";
+  const showSelect = activeStage === "select_alternatives";
   return (
-    <article className="agent-inline-card agent-hitl-card agent-thesis-card" data-kind="thesis_builder" data-state={card.state} aria-label={`${card.symbol || "Trade"} thesis builder`}>
+    <article ref={cardRef} tabIndex={-1} className="agent-inline-card agent-hitl-card agent-thesis-card" data-kind="thesis_builder" data-state={card.state} aria-label={`${card.symbol || "Trade"} thesis builder`}>
       <header className="agent-inline-card-head">
         <div className="agent-inline-card-title">
           <strong className="agent-inline-card-symbol">{card.symbol || "Thesis"}</strong>
@@ -262,8 +290,8 @@ export function ThesisBuilderCard({ card, onResolveHitl }: ThesisBuilderCardProp
         <span className="agent-inline-badge" data-tone={badge.tone}>{badge.label}</span>
       </header>
       <ThesisHintsBlock card={card} />
-      {showInputs && <ThesisInputsStage key={stageKey} card={card} onResolveHitl={onResolveHitl} />}
-      {showSelect && <ThesisSelectStage key={stageKey} card={card} onResolveHitl={onResolveHitl} />}
+      {showInputs && <ThesisInputsStage key={`${card.id}:inputs`} card={card} onResolveHitl={onResolveHitl} />}
+      {showSelect && <ThesisSelectStage key={`${card.id}:select`} card={card} onResolveHitl={onResolveHitl} />}
       {!showInputs && !showSelect && <ThesisSettledSummary card={card} />}
     </article>
   );

@@ -160,7 +160,7 @@ function IdeasWorkspace({ guide, state, market, pool, discovery }: IdeasWorkspac
   const openThesisInDock = openAgentPrompt
     ? (notes: string, sym?: string) => openAgentPrompt(
         `Build a trade plan from my thesis: ${notes}`,
-        { replace: true, ticker: sym ?? null },
+        { replace: true, ...(sym ? { ticker: sym } : {}) },
       )
     : undefined;
   const search = <TickerSearch label={selected ? "Change symbol" : "Search ticker"} candidates={pool.data?.items}

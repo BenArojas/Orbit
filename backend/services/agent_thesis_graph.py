@@ -176,11 +176,16 @@ async def _await_alternative_selection(state: ThesisGraphState) -> ThesisGraphSt
     if edits.get("action") == "revise_inputs":
         next_id = uuid4().hex
         card = ThesisBuilderCard.model_validate(state["card"]).model_copy(update={
-            "state": "needs_input", "interrupt_id": next_id, "error_message": None,
+            "state": "needs_input",
+            "interrupt_id": next_id,
+            "alternatives": [],
+            "market": None,
+            "error_message": None,
         })
         _emit(AgentStreamChunk(type="card", id=card.id, card=card))
         return {
             "card": card.model_dump(mode="json"),
+            "drafts_by_name": {},
             "interrupt_id": next_id,
             "stage": "needs_input",
             "summary": "Update your ticker, hold length, or risk budget above.",

@@ -207,18 +207,22 @@ describe("AgentDock conversational thesis-to-plan builder", () => {
     await screen.findByText("Details needed");
     expect(screen.getByText("NVDA reports earnings in 3 days.")).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText("Thesis risk budget ($)"), { target: { value: "200" } });
+    fireEvent.change(screen.getByLabelText("Risk budget ($)"), { target: { value: "200" } });
     const buildBtn = screen.getByRole("button", { name: "Build 3 alternatives" });
-    fireEvent.click(buildBtn);
+    const buildForm = buildBtn.closest("form")!;
+    fireEvent.submit(buildForm);
     expect(resumeSpy).not.toHaveBeenCalled();
 
-    clickTrusted(buildBtn);
+    submitTrustedForm(buildForm);
     await screen.findByText("Choose drafts");
     expect(screen.getByText("Outside opening range window.")).toBeTruthy();
-    expect((screen.getByLabelText("Select Swing draft") as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByLabelText("Select Options draft") as HTMLInputElement).checked).toBe(false);
+    const swingCheckbox = screen.getByRole("checkbox", { name: /Swing/i }) as HTMLInputElement;
+    const optionsCheckbox = screen.getByRole("checkbox", { name: /Options/i }) as HTMLInputElement;
+    expect(swingCheckbox.checked).toBe(true);
+    expect(optionsCheckbox.checked).toBe(false);
 
-    clickTrusted(screen.getByRole("button", { name: "Save selected drafts" }));
+    const saveBtn = screen.getByRole("button", { name: "Save selected drafts" });
+    submitTrustedForm(saveBtn.closest("form")!);
     await screen.findByText("Saved 1 draft");
     expect(screen.getByRole("link", { name: "Open Plans" })).toBeTruthy();
     expect(resumeSpy).toHaveBeenNthCalledWith(2, {
@@ -232,7 +236,89 @@ describe("AgentDock conversational thesis-to-plan builder", () => {
     });
   });
 
-  it("hands off notes from ThesisPanel to AgentDock via Build in AgentDock", () => {
+  it("keeps Stage 1 mounted during revise -> resubmit and preserves user selection across save retry", async () => {
+    let releaseRebuild!: () => void;
+    const rebuildGate = new Promise<void>((resolve) => { releaseRebuild = resolve; });
+
+    async function* startSelectStream(): AsyncGenerator<AgentStreamChunk> {
+      yield { type: "card", id: stage2Card.id, card: stage2Card };
+      yield { type: "done", reply: { status: "awaiting_confirmation", content: "Choose drafts.", thread_id: stage2Card.thread_id, interrupt_id: stage2Card.interrupt_id } };
+    }
+
+    async function* saveErrorStream(): AsyncGenerator<AgentStreamChunk> {
+      yield {
+        type: "card",
+        id: stage2Card.id,
+        card: { ...stage2Card, state: "select_alternatives", interrupt_id: "intr-stage-2-retry", error_message: "Temporary DB lock." },
+      };
+      yield { type: "done", reply: { status: "awaiting_confirmation", content: "Temporary DB lock." } };
+    }
+
+    async function* reviseStream(): AsyncGenerator<AgentStreamChunk> {
+      // Even if a backend omits clearing alternatives, the card must stay on inputs during resubmit!
+      yield {
+        type: "card",
+        id: stage2Card.id,
+        card: { ...stage2Card, state: "needs_input", interrupt_id: "intr-revise-1" },
+      };
+      yield { type: "done", reply: { status: "awaiting_confirmation", content: "Update inputs." } };
+    }
+
+    async function* rebuildStream(): AsyncGenerator<AgentStreamChunk> {
+      await rebuildGate;
+      yield { type: "card", id: stage2Card.id, card: { ...stage2Card, interrupt_id: "intr-stage-2-new" } };
+      yield { type: "done", reply: { status: "awaiting_confirmation", content: "Rebuilt drafts." } };
+    }
+
+    vi.spyOn(agentApi, "status").mockResolvedValue(connectedRuntime);
+    vi.spyOn(agentApi, "turnStream").mockImplementation(() => startSelectStream());
+    vi.spyOn(agentApi, "resumeTurnStream")
+      .mockImplementationOnce(() => saveErrorStream())
+      .mockImplementationOnce(() => reviseStream())
+      .mockImplementationOnce(() => rebuildStream());
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(["agent", "status"], connectedRuntime);
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <AgentDock
+            open overlay={false} pinned={false} ticker="NVDA" brokerScope="paper:thesis-p0-regressions"
+            onClearReview={vi.fn()} onClose={vi.fn()} onTogglePin={vi.fn()} onRestoreFocus={vi.fn()}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("OpenAI");
+    fireEvent.click(await screen.findByRole("button", { name: /check the trend/i }));
+    const sendBtn = screen.getByRole("button", { name: "Send" });
+    await waitFor(() => expect(sendBtn).not.toBeDisabled());
+    submitTrustedForm(sendBtn.closest("form")!);
+
+    await screen.findByText("Choose drafts");
+    const optionsCheckbox = screen.getByRole("checkbox", { name: /Options/i }) as HTMLInputElement;
+    fireEvent.click(optionsCheckbox);
+    expect(optionsCheckbox.checked).toBe(true);
+
+    // P0 #2 regression: save error with new interrupt_id must NOT reset Options checkbox!
+    submitTrustedForm(screen.getByRole("button", { name: "Save selected drafts" }).closest("form")!);
+    await screen.findByText("Temporary DB lock.");
+    expect((screen.getByRole("checkbox", { name: /Options/i }) as HTMLInputElement).checked).toBe(true);
+
+    // P0 #1 regression: Change inputs -> resubmit must NOT flash old select stage while submitting!
+    clickTrusted(screen.getByRole("button", { name: "Change inputs" }));
+    await screen.findByText("Details needed");
+    submitTrustedForm(screen.getByRole("button", { name: "Build 3 alternatives" }).closest("form")!);
+    await screen.findByText("Working…");
+    expect(screen.queryByRole("button", { name: "Save selected drafts" })).toBeNull();
+    expect(screen.getByLabelText("Risk budget ($)")).toBeTruthy();
+
+    act(() => releaseRebuild());
+    await screen.findByText("Choose drafts");
+  });
+
+  it("hands off notes from ThesisPanel to AgentDock via Draft in AgentDock", () => {
     const onBuildInDock = vi.fn();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(["agent", "status"], connectedRuntime);
@@ -248,7 +334,7 @@ describe("AgentDock conversational thesis-to-plan builder", () => {
       </QueryClientProvider>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Build in AgentDock" }));
+    fireEvent.click(screen.getByRole("button", { name: "Draft in AgentDock" }));
     expect(onBuildInDock).toHaveBeenCalledWith("NVDA swing pullback risk $200", "NVDA");
   });
 });

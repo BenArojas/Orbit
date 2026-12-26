@@ -128,33 +128,35 @@ function CompactReviewBanner({ target, review, onInspectRules, onClear }: {
   </section>;
 }
 
-function CopilotThreadItem({ item, progress, isLast, onDraftPrompt, onResolveHitl }: {
-  item: DockExchange; progress: AgentStreamProgress | null; isLast: boolean;
+function CopilotThreadItem({ item, showProgress, progress, onDraftPrompt, onResolveHitl }: {
+  item: DockExchange; showProgress: boolean; progress: AgentStreamProgress | null;
   onDraftPrompt: (prompt: string) => void; onResolveHitl: (input: HitlResolutionInput) => void;
 }) {
   const answerText = item.reply?.content ?? item.streamingText;
   const cards = item.cards ?? [];
+  const showPending = !answerText && !item.reply && cards.length === 0 && !showProgress;
   return <li>
     <p className="dock-message dock-question"><span className="sr-only">You: </span>{item.question}</p>
     {cards.length > 0 && <AgentInlineCardList cards={cards} onDraftPrompt={onDraftPrompt} onResolveHitl={onResolveHitl} />}
-    {isLast && progress && <AgentProgressPill progress={progress} />}
-    {answerText ? <AgentAnswer content={answerText} /> : (!progress && !item.reply ? <p className="dock-pending">Thinking…</p> : null)}
+    {showProgress && progress && <AgentProgressPill progress={progress} />}
+    {answerText ? <AgentAnswer content={answerText} /> : (showPending ? <p className="dock-pending">Thinking…</p> : null)}
   </li>;
 }
 
-function CopilotTabPanel({ reviewTarget, review, thread, progress, starters, onInspectRules, onClear, onDraftPrompt, onResolveHitl }: {
+function CopilotTabPanel({ reviewTarget, review, thread, progress, progressTargetCardId, sending, starters, onInspectRules, onClear, onDraftPrompt, onResolveHitl }: {
   reviewTarget?: RegisteredReview; review: ReturnType<typeof useAgentReview>;
-  thread: readonly DockExchange[]; progress: AgentStreamProgress | null; starters: ReactNode;
-  onInspectRules: () => void; onClear: () => void; onDraftPrompt: (prompt: string) => void;
-  onResolveHitl: (input: HitlResolutionInput) => void;
+  thread: readonly DockExchange[]; progress: AgentStreamProgress | null; progressTargetCardId: string | null;
+  sending: boolean; starters: ReactNode; onInspectRules: () => void; onClear: () => void;
+  onDraftPrompt: (prompt: string) => void; onResolveHitl: (input: HitlResolutionInput) => void;
 }) {
   const reviewExchanges = reviewTarget ? review.dialogue.exchanges : [];
   return <div className="dock-tabpanel-stack" role="log" aria-label="Conversation">
     {reviewTarget && <CompactReviewBanner target={reviewTarget} review={review} onInspectRules={onInspectRules} onClear={onClear} />}
-    {thread.length > 0 && <ol className="dock-thread-list">{thread.map((item, idx) => (
-      <CopilotThreadItem key={item.id} item={item} progress={progress} isLast={idx === thread.length - 1}
-        onDraftPrompt={onDraftPrompt} onResolveHitl={onResolveHitl} />
-    ))}</ol>}
+    {thread.length > 0 && <ol className="dock-thread-list" aria-busy={sending}>{thread.map((item, idx) => {
+      const hasTarget = progressTargetCardId ? (item.cards ?? []).some((c) => c.id === progressTargetCardId) : idx === thread.length - 1;
+      return <CopilotThreadItem key={item.id} item={item} showProgress={Boolean(progress) && hasTarget} progress={progress}
+        onDraftPrompt={onDraftPrompt} onResolveHitl={onResolveHitl} />;
+    })}</ol>}
     {reviewExchanges.length > 0 && <ol className="dock-thread-list agent-review-exchanges">{reviewExchanges.map(({ id, question, reply }) => <li key={id}>
       <p className="dock-message dock-question"><span className="sr-only">You: </span>{question}</p>
       {reply ? <AgentAnswer coaching content={reply.content} /> : <p className="dock-pending">Thinking…</p>}
@@ -217,12 +219,14 @@ function useDockAutoEffects(opts: {
   coachingRequest?: { id: number; trigger: CoachingTrigger } | null; brokerScope?: string;
   coaching: ReturnType<typeof useAgentCoaching>; promptRequest?: AgentPromptRequest | null;
   setActiveTab: (tab: AgentDockTab) => void; activeTab: AgentDockTab;
-  scroll: React.RefObject<HTMLDivElement | null>; threadLen: number; cardCount: number; targetId?: string;
+  scroll: React.RefObject<HTMLDivElement | null>; nearBottom: React.RefObject<boolean>;
+  threadLen: number; contentVersion: string; targetId?: string;
 }) {
   const reviewedSeq = useRef<number | undefined>(undefined);
   const lastCoachId = useRef<number | null>(null);
   const lastPromptId = useRef<number | null>(null);
-  const { open, occupied, reviewRun, review, coachingRequest, brokerScope, coaching, promptRequest, setActiveTab, activeTab, scroll, threadLen, cardCount, targetId } = opts;
+  const prevThreadLen = useRef(0);
+  const { open, occupied, reviewRun, review, coachingRequest, brokerScope, coaching, promptRequest, setActiveTab, activeTab, scroll, nearBottom, threadLen, contentVersion, targetId } = opts;
   useEffect(() => {
     if (!open || occupied || reviewRun === undefined || reviewRun === reviewedSeq.current) return;
     if (review.run()) { reviewedSeq.current = reviewRun; setActiveTab(resolveAutoDockTab({ type: "review_requested" })); }
@@ -241,24 +245,31 @@ function useDockAutoEffects(opts: {
     setActiveTab(resolveAutoDockTab({ type: "prompt_drafted" }));
   }, [promptRequest, setActiveTab]);
   useEffect(() => {
-    if (open && scroll.current) scroll.current.scrollTop = activeTab === "audit" ? 0 : scroll.current.scrollHeight;
-  }, [open, activeTab, scroll, threadLen, cardCount, coaching.result, targetId, review.explanation]);
+    const newTurn = threadLen > prevThreadLen.current;
+    prevThreadLen.current = threadLen;
+    if (!open || !scroll.current) return;
+    if (activeTab === "audit") { scroll.current.scrollTop = 0; return; }
+    if (newTurn || nearBottom.current) scroll.current.scrollTop = scroll.current.scrollHeight;
+  }, [open, activeTab, scroll, nearBottom, threadLen, contentVersion, coaching.result, targetId, review.explanation]);
 }
 
 function DockBody(props: {
   activeTab: AgentDockTab; setActiveTab: (t: AgentDockTab) => void;
   reviewTarget?: RegisteredReview; review: ReturnType<typeof useAgentReview>;
-  thread: readonly DockExchange[]; progress: AgentStreamProgress | null; starters: ReactNode; connected: boolean; provider: string;
+  thread: readonly DockExchange[]; progress: AgentStreamProgress | null; progressTargetCardId: string | null;
+  sending: boolean; starters: ReactNode; connected: boolean; provider: string;
   occupied: boolean; brokerScope?: string; coaching: ReturnType<typeof useAgentCoaching>;
   includeHistory: boolean; controls?: ReturnType<typeof useAgentContext>["controls"];
   onClear: () => void; onDraftPrompt: (prompt: string) => void; onResolveHitl: (input: HitlResolutionInput) => void;
   onFocus: (f: ReviewFinding) => void; onOpen: (a: WorkspaceAction) => void;
-  onMorningBrief: () => void; onDebrief: () => void; scroll: React.RefObject<HTMLDivElement | null>;
+  onMorningBrief: () => void; onDebrief: () => void;
+  scroll: React.RefObject<HTMLDivElement | null>; onScroll: () => void;
 }) {
-  const { activeTab, setActiveTab, reviewTarget, review, thread, progress, starters, connected, provider, occupied, brokerScope, coaching } = props;
-  return <div id={`agent-panel-${activeTab}`} className="dock-conversation" ref={props.scroll}
+  const { activeTab, setActiveTab, reviewTarget, review, thread, progress, progressTargetCardId, sending, starters, connected, provider, occupied, brokerScope, coaching } = props;
+  return <div id={`agent-panel-${activeTab}`} className="dock-conversation" ref={props.scroll} onScroll={props.onScroll}
     role="tabpanel" aria-labelledby={`agent-tab-${activeTab}`} data-agent-hidden="">
     {activeTab === "copilot" && <CopilotTabPanel reviewTarget={reviewTarget} review={review} thread={thread} progress={progress}
+      progressTargetCardId={progressTargetCardId} sending={sending}
       starters={starters} onInspectRules={() => setActiveTab("audit")} onClear={props.onClear}
       onDraftPrompt={props.onDraftPrompt} onResolveHitl={props.onResolveHitl} />}
     {activeTab === "audit" && (reviewTarget
@@ -294,7 +305,7 @@ export function AgentDock(props: AgentDockProps) {
   }, [queryClient]);
   const { data, isPending, isError } = useAgentRuntime();
   const scope = JSON.stringify([brokerScope, data?.settings, data?.credential]);
-  const { message, setMessage, thread, messages, progress, clear, send, resolveHitl, sending } = useAgentDockConversation(scope, ticker, onHitlConfirmed);
+  const { message, setMessage, thread, messages, progress, progressTargetCardId, contentVersion, clear, send, resolveHitl, sending } = useAgentDockConversation(scope, ticker, onHitlConfirmed);
   const coaching = useAgentCoaching(brokerScope, data?.settings.connection);
   const occupied = sending || coaching.pending;
   const review = useAgentReview(reviewTarget, brokerScope, isError ? undefined : data, occupied || !open, open);
@@ -303,10 +314,14 @@ export function AgentDock(props: AgentDockProps) {
   const [activeTab, setActiveTab] = useState<AgentDockTab>("copilot");
   const nav = useDockFocusNavigation(overlay, reviewTarget, onClose, onRestoreFocus);
   const scroll = useRef<HTMLDivElement>(null);
+  const nearBottom = useRef(true);
   const input = useRef<HTMLTextAreaElement>(null);
-  const cardCount = thread.reduce((sum, item) => sum + (item.cards?.length ?? 0), 0);
+  const onConversationScroll = () => {
+    const el = scroll.current;
+    if (el) nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+  };
   useAgentPromptDraft(open, promptRequest, setMessage, input);
-  useDockAutoEffects({ open, occupied, reviewRun, review, coachingRequest, brokerScope, coaching, promptRequest, setActiveTab, activeTab, scroll, threadLen: thread.length, cardCount, targetId: reviewTarget?.id });
+  useDockAutoEffects({ open, occupied, reviewRun, review, coachingRequest, brokerScope, coaching, promptRequest, setActiveTab, activeTab, scroll, nearBottom, threadLen: thread.length, contentVersion, targetId: reviewTarget?.id });
   const connected = !isError && data?.credential === "configured";
   const provider = connected ? providerDisplay[data.settings.connection.provider].name : "No provider connected";
   const symbol = context.workspace?.symbol ?? context.fallbackWorkspace?.symbol;
@@ -326,7 +341,7 @@ export function AgentDock(props: AgentDockProps) {
   return <DockFrame open={open} overlay={overlay} onClose={onClose} onRestoreFocus={nav.restoreFocus} resizeHandle={!overlay ? <AgentDockResizeHandle resize={resize} /> : undefined}>
     <DockHeading ticker={ticker} pinned={pinned} overlay={overlay} onClose={onClose} onTogglePin={onTogglePin} />
     <AgentDockTabs activeTab={activeTab} onSelectTab={setActiveTab} auditCount={review.current?.findings.length ?? 0} />
-    <DockBody activeTab={activeTab} setActiveTab={setActiveTab} reviewTarget={reviewTarget} review={review} thread={thread} progress={progress} starters={starters} connected={connected} provider={provider} occupied={occupied} brokerScope={brokerScope} coaching={coaching} includeHistory={context.includeHistory} controls={context.controls} onClear={clearCtx} onDraftPrompt={draftPrompt} onResolveHitl={resolveHitl} onFocus={nav.focusEvidence} onOpen={nav.openedWorkspace} onMorningBrief={runMorning} onDebrief={runEod} scroll={scroll} />
+    <DockBody activeTab={activeTab} setActiveTab={setActiveTab} reviewTarget={reviewTarget} review={review} thread={thread} progress={progress} progressTargetCardId={progressTargetCardId} sending={sending} starters={starters} connected={connected} provider={provider} occupied={occupied} brokerScope={brokerScope} coaching={coaching} includeHistory={context.includeHistory} controls={context.controls} onClear={clearCtx} onDraftPrompt={draftPrompt} onResolveHitl={resolveHitl} onFocus={nav.focusEvidence} onOpen={nav.openedWorkspace} onMorningBrief={runMorning} onDebrief={runEod} scroll={scroll} onScroll={onConversationScroll} />
     <AgentComposerPod context={context} onClearChat={clearChat} placeholder={placeholder} message={message} setMessage={setMessage} input={input} sending={sending || review.pending === "explanation"} connected={connected && !coaching.pending && review.pending !== "explanation"} onSubmit={submit} />
     <DockFooterBar provider={provider} occupied={occupied} reviewPending={!!review.pending} brokerScope={brokerScope} coachingPending={coaching.pending} onMorningBrief={runMorning} onDebrief={runEod} />
   </DockFrame>;

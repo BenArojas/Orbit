@@ -175,16 +175,17 @@ describe("AgentDock HITL pause-and-confirm cards", () => {
     submitTrustedForm(sendBtn.closest("form")!);
 
     await screen.findByText("Confirm required");
-    const priceInput = screen.getByLabelText("Alert price") as HTMLInputElement;
+    const priceInput = screen.getByLabelText("Price ($)") as HTMLInputElement;
     fireEvent.change(priceInput, { target: { value: "136.25" } });
 
     const confirmBtn = screen.getByRole("button", { name: "Create local alert" });
-    // Untrusted click must be ignored.
-    fireEvent.click(confirmBtn);
+    const cardForm = confirmBtn.closest("form")!;
+    // Untrusted form submit must be ignored.
+    fireEvent.submit(cardForm);
     expect(resumeSpy).not.toHaveBeenCalled();
 
-    // Trusted click submits edits and reconciles card in place.
-    clickTrusted(confirmBtn);
+    // Trusted submit sends edits, preserves original text, and appends confirmation reply in place.
+    submitTrustedForm(cardForm);
     await screen.findByText("Alert #42 saved");
     expect(resumeSpy).toHaveBeenCalledWith({
       thread_id: "thread-alert-1",
@@ -193,7 +194,58 @@ describe("AgentDock HITL pause-and-confirm cards", () => {
       alert_edits: { name: "NVDA above $135.50", price: 136.25, direction: "crosses_above" },
       draft_edits: undefined,
     });
+    expect(screen.getByText("Review and confirm the NVDA price alert above.")).toBeTruthy();
     expect(screen.getByText("Created local price alert #42.")).toBeTruthy();
+  });
+
+  it("does not duplicate guardrail error text into assistant prose on server retry", async () => {
+    async function* proposeStream(): AsyncGenerator<AgentStreamChunk> {
+      yield { type: "card", id: pendingDraftCard.id, card: pendingDraftCard };
+      yield {
+        type: "done",
+        reply: { status: "awaiting_confirmation", content: "Review the NVDA draft above.", thread_id: pendingDraftCard.thread_id, interrupt_id: pendingDraftCard.interrupt_id },
+      };
+    }
+
+    async function* retryStream(): AsyncGenerator<AgentStreamChunk> {
+      yield {
+        type: "card",
+        id: pendingDraftCard.id,
+        card: { ...pendingDraftCard, state: "pending_confirm", interrupt_id: "intr-draft-2", error_message: "Server risk limit exceeded." },
+      };
+      yield { type: "done", reply: { status: "awaiting_confirmation", content: "Server risk limit exceeded." } };
+    }
+
+    vi.spyOn(agentApi, "status").mockResolvedValue(connectedRuntime);
+    vi.spyOn(agentApi, "turnStream").mockImplementation(() => proposeStream());
+    vi.spyOn(agentApi, "resumeTurnStream").mockImplementation(() => retryStream());
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(["agent", "status"], connectedRuntime);
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <AgentDock
+            open overlay={false} pinned={false} ticker="NVDA" brokerScope="paper:hitl-retry"
+            onClearReview={vi.fn()} onClose={vi.fn()} onTogglePin={vi.fn()} onRestoreFocus={vi.fn()}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("OpenAI");
+    fireEvent.click(await screen.findByRole("button", { name: /check the trend/i }));
+    const sendBtn = screen.getByRole("button", { name: "Send" });
+    await waitFor(() => expect(sendBtn).not.toBeDisabled());
+    submitTrustedForm(sendBtn.closest("form")!);
+
+    await screen.findByText("Proposed — recalculated on save");
+    const saveBtn = screen.getByRole("button", { name: "Save local draft" });
+    submitTrustedForm(saveBtn.closest("form")!);
+
+    await screen.findByText("Server risk limit exceeded.");
+    expect(screen.getAllByText("Server risk limit exceeded.")).toHaveLength(1);
+    expect(screen.getByText("Review the NVDA draft above.")).toBeTruthy();
   });
 
   it("streams a pending draft card and transitions in place on trusted Cancel", async () => {

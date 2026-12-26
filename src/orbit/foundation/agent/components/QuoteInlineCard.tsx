@@ -13,7 +13,7 @@ function resolveQuoteBadge(card: MarketQuoteCard): { label: string; tone: BentoT
   const raw = card.market_data_type?.trim().toLowerCase();
   if (raw === "live") return { label: "Live", tone: "up" };
   if (raw === "delayed") return { label: "Delayed", tone: "warn" };
-  if (raw === "frozen" || raw === "delayed_frozen") return { label: "Delayed", tone: "warn" };
+  if (raw === "frozen" || raw === "delayed_frozen") return { label: "Frozen", tone: "warn" };
   return { label: card.entry_data_eligible ? "Live" : "Delayed", tone: card.entry_data_eligible ? "up" : "warn" };
 }
 

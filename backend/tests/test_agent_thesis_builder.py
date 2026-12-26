@@ -156,7 +156,7 @@ async def test_complete_thesis_skips_input_stage_supports_revise_and_cancel(runt
         card = next(c["card"] for c in _parse_ndjson(resp.text) if c["type"] == "card")
         assert card["state"] == "select_alternatives"
 
-        # User clicks "Change inputs" -> returns to needs_input.
+        # User clicks "Change inputs" -> returns to needs_input and clears stale alternatives.
         revise = await client.post("/agent/turn/resume", json={
             "thread_id": card["thread_id"],
             "interrupt_id": card["interrupt_id"],
@@ -166,6 +166,7 @@ async def test_complete_thesis_skips_input_stage_supports_revise_and_cancel(runt
         })
         revised = next(c["card"] for c in _parse_ndjson(revise.text) if c["type"] == "card")
         assert revised["state"] == "needs_input" and revised["interrupt_id"] != card["interrupt_id"]
+        assert revised["alternatives"] == [] and revised.get("market") is None
 
         # Cancel writes nothing to DB.
         cancelled = await client.post("/agent/turn/resume", json={

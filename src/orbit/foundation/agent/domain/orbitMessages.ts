@@ -88,9 +88,17 @@ export function updateCardMessageReply(
     if (message.role !== "assistant") return message;
     const hasCard = message.parts.some((p) => p.type === "data-card" && p.data.id === cardId);
     if (!hasCard) return message;
-    const nonText = message.parts.filter((p) => p.type !== "text");
-    const parts: OrbitMessage["parts"] = content ? [...nonText, { type: "text", text: content }] : nonText;
     const metadata = status ? { ...message.metadata, status } : message.metadata;
+    if (!content) return { ...message, metadata };
+    const textIndices = message.parts.reduce<number[]>((acc, p, idx) => (p.type === "text" ? [...acc, idx] : acc), []);
+    if (textIndices.length === 0) {
+      return { ...message, parts: [...message.parts, { type: "text", text: content }], metadata };
+    }
+    if (textIndices.length === 1) {
+      return { ...message, parts: [...message.parts, { type: "text", text: `\n\n${content}` }], metadata };
+    }
+    const lastIdx = textIndices[textIndices.length - 1];
+    const parts = message.parts.map((p, idx) => (idx === lastIdx ? { type: "text" as const, text: `\n\n${content}` } : p));
     return { ...message, parts, metadata };
   });
 }
