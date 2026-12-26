@@ -11,6 +11,11 @@ on:
   issue_comment:
     types: [created]
 
+# Cancel superseded agent runs on the same issue/PR if re-invoked.
+concurrency:
+  group: opencode-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
   pull-requests: write
@@ -24,30 +29,17 @@ jobs:
   # ===================================================================
   planner:
     if: |
+      github.event.comment.user.type != 'Bot' &&
       (contains(github.event.comment.body, '/oc') || contains(github.event.comment.body, '/opencode')) &&
-      github.event.issue.pull_request == null
+      github.event.issue.pull_request == null &&
+      contains(github.event.issue.labels.*.name, 'agent:needs-planning')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
           persist-credentials: true
-
-      - name: Check if issue needs planning
-        id: check
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const { owner, repo } = context.repo;
-            const issue_number = context.payload.issue.number;
-            const { data: labels } = await github.rest.issues.listLabelsOnIssue({ owner, repo, issue_number });
-            const needsPlanning = labels.some(l => l.name === "agent:needs-planning");
-            core.setOutput("needs_planning", needsPlanning ? "true" : "false");
-            if (needsPlanning) {
-              console.log("Issue has agent:needs-planning label - running planner job");
-            } else {
-              console.log("Issue does not have agent:needs-planning label - skipping planner job");
-            }
 
       - name: Resolve opencode model
         id: model
@@ -62,7 +54,6 @@ jobs:
           echo "Using model: openrouter/$MODEL"
 
       - uses: anomalyco/opencode/github@latest
-        if: steps.check.outputs.needs_planning == 'true'
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -91,7 +82,7 @@ jobs:
             8. Keep each task tiny and safe. Prefer smaller tasks over larger ones.
 
       - name: Move parent to ready for coding
-        if: steps.check.outputs.needs_planning == 'true' && success()
+        if: success()
         uses: ./.github/actions/board-sync
         with:
           project-pat: ${{ secrets.PROJECT_PAT }}
@@ -106,28 +97,19 @@ jobs:
   # ===================================================================
   coder:
     if: |
+      github.event.comment.user.type != 'Bot' &&
       (contains(github.event.comment.body, '/oc') || contains(github.event.comment.body, '/opencode')) &&
-      github.event.issue.pull_request == null
+      github.event.issue.pull_request == null &&
+      !contains(github.event.issue.labels.*.name, 'agent:needs-planning')
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
           persist-credentials: true
 
-      - name: Check if issue needs planning (skip coder if so)
-        id: check
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const { owner, repo } = context.repo;
-            const issue_number = context.payload.issue.number;
-            const { data: labels } = await github.rest.issues.listLabelsOnIssue({ owner, repo, issue_number });
-            const needsPlanning = labels.some(l => l.name === "agent:needs-planning");
-            core.setOutput("needs_planning", needsPlanning ? "true" : "false");
-
       - name: Mark issue in progress + move board
-        if: steps.check.outputs.needs_planning == 'false'
         uses: ./.github/actions/board-sync
         with:
           project-pat: ${{ secrets.PROJECT_PAT }}
@@ -147,7 +129,6 @@ jobs:
           echo "Using model: openrouter/$MODEL"
 
       - uses: anomalyco/opencode/github@latest
-        if: steps.check.outputs.needs_planning == 'false'
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -173,7 +154,7 @@ jobs:
             6. Stop. The infrastructure will push and open a PR.
 
       - name: Ensure PR is linked to the issue
-        if: steps.check.outputs.needs_planning == 'false' && success()
+        if: success()
         uses: actions/github-script@v7
         with:
           github-token: ${{ secrets.PROJECT_PAT }}
@@ -204,7 +185,7 @@ jobs:
             }
 
       - name: Mark PR open + move board
-        if: steps.check.outputs.needs_planning == 'false' && success()
+        if: success()
         uses: ./.github/actions/board-sync
         with:
           project-pat: ${{ secrets.PROJECT_PAT }}
@@ -219,9 +200,11 @@ jobs:
   # ===================================================================
   reviewer:
     if: |
+      github.event.comment.user.type != 'Bot' &&
       (contains(github.event.comment.body, '/oc') || contains(github.event.comment.body, '/opencode')) &&
       github.event.issue.pull_request != null
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
