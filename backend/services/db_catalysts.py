@@ -3,9 +3,25 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 from uuid import uuid4
+
+
+async def cached_earnings_within_days(
+    db: Any, conid: int, today: date, max_days: int = 5,
+) -> tuple[dict[str, Any], int] | None:
+    """Return `(catalyst, days_until_earnings)` when cached earnings fall within `0..max_days`."""
+    if db is None or conid <= 0 or not hasattr(db, "get_cached_catalyst"):
+        return None
+    cat = await db.get_cached_catalyst(conid)
+    if not cat or not cat.get("earnings_date") or cat.get("earnings_status") == "unavailable":
+        return None
+    try:
+        days = (date.fromisoformat(str(cat["earnings_date"])[:10]) - today).days
+    except ValueError:
+        return None
+    return (cat, days) if 0 <= days <= max_days else None
 
 
 class DbCatalysts:

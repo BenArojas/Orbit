@@ -1,7 +1,6 @@
 """Pre-Market Gameplan and Unified Post-Close Session Brief service."""
 from __future__ import annotations
 
-import json
 from datetime import date, datetime, timezone
 from typing import Any
 
@@ -13,6 +12,7 @@ from services.agent_keychain import KeychainUnavailable
 from services.agent_memory import coaching_memory_summary
 from services.agent_privacy import load_settings
 from services.agent_provider import ProviderUnavailable
+from services.db_catalysts import cached_earnings_within_days
 from services.plan_values import ET
 from services.review import connected_review_account
 
@@ -50,18 +50,11 @@ def _top_matched_symbols(state: Any) -> list[str]:
 
 
 async def _upcoming_earnings_for_conids(db: Any, conids: set[int], today: date) -> list[str]:
-    if db is None or not hasattr(db, "get_cached_catalyst"):
-        return []
     flagged: list[str] = []
     for cid in sorted(conids)[:25]:
-        cat = await db.get_cached_catalyst(cid)
-        if not cat or not cat.get("earnings_date") or cat.get("earnings_status") == "unavailable":
-            continue
-        try:
-            days = (date.fromisoformat(str(cat["earnings_date"])[:10]) - today).days
-        except ValueError:
-            continue
-        if 0 <= days <= 5:
+        hit = await cached_earnings_within_days(db, cid, today)
+        if hit is not None:
+            cat, days = hit
             sym = str(cat.get("symbol") or f"#{cid}").upper()
             flagged.append(f"{sym} ({days}d)")
     return flagged

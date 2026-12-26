@@ -35,7 +35,7 @@ const VISIBLE_QUOTES = 5;
 const SETUP_PAGE_SIZE = VISIBLE_QUOTES - 1;
 const EMPTY_SECTORS: readonly import("@/types/sectorRotation").SectorRotationRow[] = [];
 
-export const DEFAULT_DISCOVERY_HYGIENE: ScannerHygieneFilters = {
+const DEFAULT_DISCOVERY_HYGIENE: ScannerHygieneFilters = {
   min_price: 5,
   min_avg_dollar_volume: 5_000_000,
   min_daily_swing_pct: 1.5,

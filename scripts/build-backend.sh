@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# ──────────────────────────────────────────────────────────────────────────────
 # build-backend.sh — Build the PyInstaller sidecar for the current platform.
 #
 # Outputs:
@@ -11,7 +10,6 @@
 #
 # Requires the Orbit backend uv environment to be set up:
 #   cd backend && uv sync
-# ──────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"

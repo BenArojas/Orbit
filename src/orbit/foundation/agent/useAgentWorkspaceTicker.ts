@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useOutletContext } from "react-router-dom";
 
-export interface AgentWorkspaceContext {
+interface AgentWorkspaceContext {
   setAgentTicker: (ticker: string | null) => void;
 }
 

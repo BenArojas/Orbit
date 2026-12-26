@@ -1,6 +1,6 @@
 import type { BentoMetricTile } from "@/types/agentDock";
 
-export interface AgentBentoGridProps {
+interface AgentBentoGridProps {
   tiles: readonly BentoMetricTile[];
   ariaLabel: string;
 }

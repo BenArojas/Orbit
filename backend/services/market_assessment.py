@@ -224,14 +224,13 @@ class MarketAssessmentService:
         now_ts = now.timestamp()
         quotes = self._extended_cache[1] if self._extended_cache else {}
         if not self._extended_cache or self._extended_cache[0] <= now_ts:
-            self._schedule_extended_refresh(indices, expected, now)
+            self._schedule_extended_refresh(indices, expected)
         return [item.model_copy(update={"extended": quotes.get(item.symbol)}) for item in indices]
 
     def _schedule_extended_refresh(
         self,
         indices: list[MarketInstrumentEvidence],
         expected: dt.date,
-        now: dt.datetime,
     ) -> None:
         if self._extended_task is not None and not self._extended_task.done():
             return

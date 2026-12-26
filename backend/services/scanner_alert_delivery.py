@@ -118,8 +118,6 @@ class ScannerAlertDelivery:
         except Exception as exc:  # noqa: BLE001 — callback errors must never crash the scanner
             log.error("on_trigger_fired callback raised: %s", exc, exc_info=True)
 
-    # ── Auto-expire return (Phase 6.8) ───────────────────────
-
     async def _return_expired_hits(self) -> None:
         """
         Find trigger hits whose expiry has passed and move their stock back

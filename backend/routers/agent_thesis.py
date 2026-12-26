@@ -46,7 +46,6 @@ async def setup_draft(value: SetupDraftRequest, request: Request, db=Depends(get
             reads=state.agent_market,
             engine=PlanEngine(db, state.tws_adapter),
             adapter=state.tws_adapter,
-            db=db,
         )
     except (IBKRError, TimeoutError):
         raise HTTPException(503, detail={"message": "Market data unavailable. Manual Plans still work."}) from None

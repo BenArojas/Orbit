@@ -10,7 +10,6 @@ This is a FastAPI-native WebSocket broadcaster (no Socket.IO needed).
 """
 
 import json
-import logging
 import math
 from typing import Any
 
@@ -18,15 +17,9 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from routers.product_ws import product_ws
 
-log = logging.getLogger("parallax.ws")
-
 router = APIRouter()
 
-# Connected frontend clients
 _clients: set[WebSocket] = set()
-
-
-# ── Broadcast function (injected into IBKRService) ───────────
 
 
 async def broadcast(payload: dict[str, Any]) -> None:
@@ -60,9 +53,6 @@ def _clean_nan(obj: Any) -> Any:
     if isinstance(obj, float) and (math.isnan(obj) or math.isinf(obj)):
         return None
     return obj
-
-
-# ── WebSocket endpoint ───────────────────────────────────────
 
 
 @router.websocket("/ws")

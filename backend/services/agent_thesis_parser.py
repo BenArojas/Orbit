@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 from domain.agent_thesis_validation import extract_local_thesis, sanitize_parsed_thesis
@@ -11,6 +11,7 @@ from models.agent_thesis import ParsedThesis, ThesisParseRequest
 from services.agent_keychain import KeychainUnavailable
 from services.agent_privacy import load_settings
 from services.agent_provider import ProviderUnavailable
+from services.db_catalysts import cached_earnings_within_days
 from services.plan_values import ET
 
 
@@ -33,17 +34,10 @@ async def _append_earnings_warning(db: Any, parsed: ParsedThesis) -> ParsedThesi
     if conid <= 0 and hasattr(db, "get_cached_conid"):
         hit = await db.get_cached_conid(parsed.symbol, "STK")
         conid = int((hit or {}).get("conid") or 0) if isinstance(hit, dict) else int(hit or 0)
-    if conid <= 0 or not hasattr(db, "get_cached_catalyst"):
-        return parsed
-    catalyst = await db.get_cached_catalyst(conid)
-    if not catalyst or not catalyst.get("earnings_date") or catalyst.get("earnings_status") == "unavailable":
-        return parsed
     today = datetime.now(timezone.utc).astimezone(ET).date()
-    try:
-        days = (date.fromisoformat(str(catalyst["earnings_date"])[:10]) - today).days
-    except ValueError:
-        return parsed
-    if 0 <= days <= 5:
+    hit = await cached_earnings_within_days(db, conid, today)
+    if hit is not None:
+        catalyst, days = hit
         msg = f"{parsed.symbol} reports earnings in {days} day{'s' if days != 1 else ''} ({catalyst['earnings_date']})."
         if msg not in parsed.warnings:
             return parsed.model_copy(update={"warnings": [msg, *parsed.warnings][:3]})

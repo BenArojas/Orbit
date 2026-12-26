@@ -156,13 +156,6 @@ export interface WatchlistInfo {
     name: string;
 }
 
-
-export type NewsCandleMethod =
-    | "volume_spike"
-    | "range_spike"
-    | "gap"
-    | "long_wick";
-
 export type TriggerCondition = {
     indicator: string;
     condition: "above" | "below" | "crosses_above" | "crosses_below" | "fires";

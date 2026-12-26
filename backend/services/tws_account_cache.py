@@ -2,23 +2,13 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Literal
 
 from services.tws_account_scope import verify_trading_identity
 from services.tws_errors import TwsPlaceOrderGuardError
 
 _ACCOUNT_TAGS = "BuyingPower,AvailableFunds,TotalCashValue,NetLiquidation"
 _ACCOUNT_TAG_SET = frozenset(_ACCOUNT_TAGS.split(","))
-
-
-@dataclass(frozen=True)
-class CachedAccountSnapshot:
-    account: str
-    summary: dict[str, dict[str, str | None]]
-    summary_freshness: Literal["fresh", "unknown"]
-    received_at: datetime
 
 
 class TwsAccountCache:

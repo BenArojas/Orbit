@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import { ColorType, CrosshairMode, LineSeries, LineStyle, createChart, type BusinessDay, type IChartApi, type ISeriesApi, type SeriesType } from "lightweight-charts";
 import { useSettingsStore } from "@/store/settings";
 
-export interface CanvasLineSeries {
+interface CanvasLineSeries {
   label: string;
   color: string;
   points: readonly { date: string; value: number }[];

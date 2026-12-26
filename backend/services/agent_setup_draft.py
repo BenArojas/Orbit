@@ -33,7 +33,7 @@ def _registry_anchor(adapter: Any, conid: int, playbook_id: str | None) -> tuple
 
 
 async def _derive_levels(
-    reads: Any, adapter: Any, conid: int, playbook_id: str | None, tick: Decimal, now,
+    reads: Any, adapter: Any, conid: int, playbook_id: str | None, tick: Decimal,
 ) -> tuple[Decimal, Decimal, Decimal, str, str | None]:
     anchor, resolved_pb = _registry_anchor(adapter, conid, playbook_id)
     horizon = "intraday" if resolved_pb == "orb" else "swing"
@@ -61,7 +61,7 @@ async def _derive_levels(
 
 
 async def build_setup_draft(
-    request: SetupDraftRequest, *, reads: Any, engine: Any, adapter: Any, db: Any,
+    request: SetupDraftRequest, *, reads: Any, engine: Any, adapter: Any,
 ) -> SetupDraftResponse:
     if adapter is None or not adapter.is_connected():
         raise ValueError("Connect IBKR to size a setup draft.")
@@ -75,7 +75,7 @@ async def build_setup_draft(
     if budget > policy.max_risk:
         raise ValueError("Requested risk budget exceeds your maximum risk guardrail.")
     trigger, entry, stop, horizon, resolved_pb = await _derive_levels(
-        reads, adapter, request.conid, request.playbook_id, tick, engine.now(),
+        reads, adapter, request.conid, request.playbook_id, tick,
     )
     risk = entry - stop
     targets = [_snap(entry + risk, tick, ROUND_CEILING), _snap(entry + Decimal("2") * risk, tick, ROUND_CEILING)]

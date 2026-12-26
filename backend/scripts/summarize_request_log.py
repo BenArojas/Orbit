@@ -56,8 +56,6 @@ def summarize(log_path: Path) -> None:
 
     df = _load(log_path)
 
-    # ── 1. Top 10 endpoints (HTTP only) ────────────────────────────────────
-
     http = df.filter(pl.col("kind") == "http")
 
     if http.is_empty():
@@ -91,12 +89,9 @@ def summarize(log_path: Path) -> None:
                 row["max_ms"],
             ))
 
-    # ── 2. 5-second request-count buckets ──────────────────────────────────
-
     if http.is_empty():
         _section("Request Buckets — no HTTP rows found")
     else:
-        # Parse ISO-8601 ts column → Datetime, then truncate to 5s bucket.
         bucketed = (
             http
             .with_columns(
@@ -119,8 +114,6 @@ def summarize(log_path: Path) -> None:
             bar = "█" * min(row["count"], 40)
             print(f"  {bucket_str:<28}  {row['count']:>5}  {bar}")
 
-    # ── 3. Error counts ─────────────────────────────────────────────────────
-
     _section("Error Summary")
 
     if http.is_empty():
@@ -142,7 +135,6 @@ def summarize(log_path: Path) -> None:
 
             if count_4xx + count_5xx > 0:
                 print()
-                # Breakdown by path + status for errors
                 errors = (
                     http
                     .filter(pl.col("status") >= 400)

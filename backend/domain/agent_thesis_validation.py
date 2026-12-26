@@ -39,7 +39,7 @@ def normalize_money_str(raw: Any) -> str | None:
         return None
     if not val.is_finite() or val <= 0 or val > Decimal("1000000"):
         return None
-    return f"{val:.2f}".rstrip("0").rstrip(".") if "." in f"{val:.2f}" else str(val)
+    return f"{val:.2f}".rstrip("0").rstrip(".")
 
 
 def _detect_horizon(notes: str) -> str | None:

@@ -78,9 +78,6 @@ _MIN_RULE_INTERVAL = 60  # seconds
 # Default per-rule interval when both the rule field and global setting are absent.
 _DEFAULT_INTERVAL = 300  # 5 minutes
 
-# News candle detection — fixed 20-bar lookback for all averages.
-
-
 # Indicators that are derived from raw OHLCV directly without IndicatorService.
 _RAW_BAR_FIELDS = {"close", "open", "high", "low", "volume"}
 
@@ -123,8 +120,6 @@ class ScannerService(ScannerAlertDelivery):
         self.on_trigger_fired: Callable[..., Awaitable[None]] | None = None
         self.stream_alerts: Any | None = None
 
-    # ── Lifecycle ────────────────────────────────────────────
-
     def start(self) -> None:
         """Start the background task. Called once from FastAPI lifespan."""
         if self._task and not self._task.done():
@@ -157,8 +152,6 @@ class ScannerService(ScannerAlertDelivery):
             "waiting_for_auth": self._ibkr_wait_started and not self.ibkr.state.authenticated,
             "stream_alerts": self.stream_alerts.status() if self.stream_alerts is not None else None,
         }
-
-    # ── Main loop ────────────────────────────────────────────
 
     async def _run_loop(self) -> None:
         """
@@ -213,8 +206,6 @@ class ScannerService(ScannerAlertDelivery):
             except asyncio.TimeoutError:
                 pass
         return False
-
-    # ── Evaluation entry point ───────────────────────────────
 
     def _resolve_interval(self, rule: dict) -> int:
         interval = rule.get("scan_interval_seconds")
@@ -522,8 +513,6 @@ class ScannerService(ScannerAlertDelivery):
                 new_hits += 1
         return new_hits
 
-    # ── Scope expansion ──────────────────────────────────────
-
     async def _scope_targets(self, rule: dict) -> list[dict]:
         """
         Turn a rule into the list of {conid, symbol} targets to evaluate.
@@ -540,8 +529,6 @@ class ScannerService(ScannerAlertDelivery):
         if rule.get("conid"):
             return [{"conid": rule["conid"], "symbol": rule.get("symbol", "")}]
         return []
-
-    # ── Condition evaluation ─────────────────────────────────
 
     def _evaluate_conditions(self, rule: dict, bar: dict) -> dict:
         """
@@ -584,8 +571,6 @@ class ScannerService(ScannerAlertDelivery):
             if not passed:
                 all_pass = False
         return {"fires": all_pass, "values": values, "unavailable": unavailable}
-
-    # ── Bar assembly ─────────────────────────────────────────
 
     async def _fetch_evaluation_bar(
         self, conid: int, rule: dict, *, include_evidence: bool = False
@@ -714,5 +699,3 @@ class ScannerService(ScannerAlertDelivery):
             for bar in bars
             if "t" in bar
         ]
-
-    # ── Hit recording + IBKR mirror ──────────────────────────

@@ -22,10 +22,8 @@ from typing import Any
 
 log = logging.getLogger("parallax.ibkr_dumper")
 
-# Set of endpoint keys already dumped this process run (in-memory dedup)
 _dumped: set[str] = set()
 
-# Path is relative to this file's directory
 _SAMPLES_DIR = Path(__file__).parent / "dev_samples"
 
 _ENABLED = os.getenv("PARALLAX_DUMP_IBKR", "0").strip() == "1"
@@ -47,7 +45,6 @@ def _is_valid(response: Any) -> bool:
 
 def _slug(endpoint: str) -> str:
     """Turn an endpoint string into a safe filename component."""
-    # Replace any non-alphanumeric characters with underscores
     return re.sub(r"[^a-zA-Z0-9]+", "_", endpoint).strip("_")
 
 
@@ -67,7 +64,7 @@ def dump_if_first(endpoint: str, response: Any) -> None:
         return
 
     if endpoint in _dumped:
-        return  # Already saved one sample for this endpoint
+        return
 
     if not _is_valid(response):
         log.debug("Skipping dump for '%s' — response invalid or empty.", endpoint)

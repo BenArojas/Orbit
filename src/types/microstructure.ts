@@ -9,7 +9,7 @@ export type MarketDataEntitlement =
   | "partial"
   | "unavailable";
 
-export type LiquidityConnectionState = "checking" | "connected" | "disconnected" | "unavailable";
+type LiquidityConnectionState = "checking" | "connected" | "disconnected" | "unavailable";
 
 export interface DepthLevel {
   price: number;

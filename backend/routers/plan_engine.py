@@ -29,7 +29,7 @@ from services.plan_live import LiveTradeService
 from services.plan_store import PlanConflict
 from services.plan_watch import watch_plan
 from services.tws_errors import TwsPlaceOrderGuardError
-from services.plan_analysis import assemble_analysis, completed_bars, indicator_evidence, compare, playbook_evidence, session_bars
+from services.plan_analysis import assemble_analysis, completed_bars, compare, session_bars
 from services.ideas_chart import chart_evidence, comparison_snapshot, history_or_empty
 from services.ideas_chart_live import LIVE_CHART_TIMEFRAMES, chart_updates
 from exceptions import IBKRConnectionError, IBKRError, SymbolNotFoundError
@@ -345,7 +345,7 @@ async def delete_playbook_preset(preset_id: str, db=Depends(get_db)):
         raise HTTPException(404, detail={"message": "Playbook preset not found"})
 
 
-async def _evaluate_analysis(conid: int, data, rs, assessment, db, settings, posture, now, catalyst_svc=None):
+async def _evaluate_analysis(conid: int, data, rs, settings, posture, now, catalyst_svc=None):
     daily_history, weekly_history, intraday_history = await asyncio.gather(
         history_or_empty(data, conid, "3y", "1d", include_earliest=True),
         history_or_empty(data, conid, "3y", "1w", include_earliest=False),
@@ -387,7 +387,7 @@ async def analysis(conid: int, request: Request, data=Depends(get_product_data),
     raw, posture = await asyncio.gather(db.get_setting("orbit.engine.playbooks"), assessment.get_assessment())
     settings = PlaybookSettings.model_validate_json(raw) if raw else PlaybookSettings()
     catalyst_svc = getattr(request.app.state, "catalysts", None)
-    return await _evaluate_analysis(conid, data, rs, assessment, db, settings, posture, now, catalyst_svc=catalyst_svc)
+    return await _evaluate_analysis(conid, data, rs, settings, posture, now, catalyst_svc=catalyst_svc)
 
 
 @router.post("/analysis/batch")
@@ -400,7 +400,7 @@ async def analysis_batch(request_body: BatchAnalysisRequest, request: Request, d
     catalyst_svc = getattr(request.app.state, "catalysts", None)
     unique = list(dict.fromkeys(request_body.conids))
     results = await asyncio.gather(
-        *(_evaluate_analysis(cid, data, rs, assessment, db, settings, posture, now, catalyst_svc=catalyst_svc) for cid in unique),
+        *(_evaluate_analysis(cid, data, rs, settings, posture, now, catalyst_svc=catalyst_svc) for cid in unique),
         return_exceptions=True,
     )
     items: dict[str, dict] = {}

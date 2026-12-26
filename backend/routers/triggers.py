@@ -1,5 +1,4 @@
 """Trigger Rules + Hits + Templates Router — multi-condition edition."""
-import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from deps import get_db, get_scanner, require_product_data
@@ -16,7 +15,6 @@ from services.tws_account_scope import selected_account_scope
 from services.scanner import ScannerService
 from exceptions import InstrumentCacheMissError
 
-log = logging.getLogger("parallax.triggers")
 router = APIRouter(prefix="/triggers", tags=["triggers"])
 
 

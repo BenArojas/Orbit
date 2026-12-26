@@ -31,17 +31,8 @@ restarting your computer — the data stays.
 """
 
 import asyncio
-import json
 import logging
 import sqlite3
-from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
-from typing import Any
-
-# Eastern Time — where US equity market sessions are anchored.
-# Dedup keys use ET dates so a rule that fires at 23:59 ET and again at
-# 00:01 ET rolls over correctly relative to market days, not UTC.
-_ET = ZoneInfo("America/New_York")
 
 from config import SQLITE_DB_PATH
 from services.db_migrations import broker_positions, broker_records, chart_plan_drafts, history_and_contract_cache, local_watchlists, migrate_database, plan_engine, plan_engine_indexes, scenario_trees, track4_discovery_and_catalysts, track5_review_journal
@@ -54,13 +45,12 @@ from services.db_baseline import DbBaseline
 from services.db_trigger_rules import DbTriggerRules
 from services.db_setup_plans import DbSetupPlans
 from services.db_trigger_hits import DbTriggerHits
-from services.db_preferences import DbPreferences, DEFAULT_PULSE_ITEMS
+from services.db_preferences import DbPreferences
 from services.db_watchlists import DbWatchlists
 from services.db_broker_records import DbBrokerRecords
 from services.db_instruments import DbInstruments
 from services.db_chart_records import DbChartRecords
 from services.db_history_store import DbHistoryStore
-from services.setup_evidence import US_EXTENDED, US_RTH, evidence_is_current, setup_timestamps
 
 log = logging.getLogger("parallax.db")
 

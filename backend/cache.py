@@ -74,7 +74,6 @@ class MemoryCache:
         return len(self._store)
 
 
-# Global singleton cache instance
 cache = MemoryCache()
 
 

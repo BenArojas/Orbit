@@ -21,7 +21,6 @@ MoonMarket reads from this cache (by conid) without
 """
 
 import datetime
-import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
@@ -34,8 +33,6 @@ from services.instrument_identity import InstrumentIdentityService
 from services.market_assessment import MarketAssessmentService
 from models.market_assessment import MarketAssessmentResponse
 from request_cancellation import ClientDisconnected, run_cancelling_on_disconnect
-
-log = logging.getLogger("parallax.routers.market")
 
 router = APIRouter(prefix="/market", tags=["market"])
 
@@ -53,9 +50,6 @@ async def get_market_assessment_view(
         )
     except ClientDisconnected:
         raise HTTPException(status_code=499, detail="client disconnected")
-
-
-# ── GET /market/quote/{conid} ────────────────────────────────
 
 
 @router.get("/quote/{conid}")
@@ -96,9 +90,6 @@ async def get_quote(
         "volume": _safe_float(data.get("7762")),
         **_quality_fields(data),
     }
-
-
-# ── GET /market/quotes ───────────────────────────────────────
 
 
 def _format_quote_row(conid: int, data: dict) -> dict:
@@ -184,9 +175,6 @@ async def get_quotes(
         _format_quote_row(c, by_conid.get(c, {})) for c in parsed
     ]
     return {"items": items}
-
-
-# ── GET /market/candles/{conid} and /market/candles ──────────
 
 
 def _resolve_period(period: str) -> tuple[str, str] | dict:
@@ -285,9 +273,6 @@ async def get_candles(
     ]
 
 
-# ── GET /market/search ───────────────────────────────────────
-
-
 @router.get("/search")
 async def search_securities(
     q: str = Query(..., description="Symbol or company name to search"),
@@ -322,9 +307,6 @@ so MoonMarket can resolve conid → symbol locally.
         await identity.cache_search_identity(item)
 
     return items
-
-
-# ── GET /market/conid/{symbol} ───────────────────────────────
 
 
 _ALLOWED_CONID_SEC_TYPES = {"", "STK", "IND", "BOND"}

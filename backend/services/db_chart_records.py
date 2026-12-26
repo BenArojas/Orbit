@@ -1,6 +1,5 @@
 """SQLite chart records persistence."""
 import sqlite3
-from datetime import datetime
 
 class DbChartRecords:
     async def save_locked_fib(

@@ -28,16 +28,6 @@ function useWorkingDrafts() {
   return useQuery({ queryKey: CHART_PLAN_DRAFTS_KEY, queryFn: chartPlanDrafts.list, retry: false });
 }
 
-function StockPlanScreen({ stock, draft, plan, close }: {
-  stock: Candidate; draft?: ChartPlanDraft; plan?: Plan; close: () => void;
-}) {
-  return <div className="workspace-content plans-workspace ideas-workspace">
-    <ChartPlanWorkspace instrument={stock} initialDraft={draft} existingPlan={plan} startOpen
-      onClose={close} onSaved={close}
-      chart={(draftPanel, draftAction, planLevels) => <Suspense fallback={<p role="status">Loading chart…</p>}><IdeasChart name={stock} draftPanel={draftPanel} draftAction={draftAction} planLevels={planLevels} /></Suspense>} />
-  </div>;
-}
-
 function NewPlanStart({ candidates, onStock, onOption, onCopilot, close }: {
   candidates: Candidate[]; onStock: (stock: Candidate) => void; onOption: () => void; onCopilot: () => void; close: () => void;
 }) {
@@ -86,9 +76,14 @@ export default function Plans() {
     candidates.find((item) => item.conid === conid)?.symbol ?? savedSymbol.data?.symbol ?? null;
   useAgentWorkspaceTicker(ticker);
   const close = () => { setStock(null); setWorkingDraft(null); setEditing(null); };
-  if (stock || conid) return <StockPlanScreen key={workingDraft?.id ?? revision?.id ?? stock?.conid}
-    stock={stock ?? { conid: conid!, symbol: ticker ?? `Contract ${conid}`, name: null, lists: [], leader: false }}
-    draft={workingDraft ?? undefined} plan={revision ?? undefined} close={close} />;
+  if (stock || conid) {
+    const activeStock = stock ?? { conid: conid!, symbol: ticker ?? `Contract ${conid}`, name: null, lists: [], leader: false };
+    return <div key={workingDraft?.id ?? revision?.id ?? stock?.conid} className="workspace-content plans-workspace ideas-workspace">
+      <ChartPlanWorkspace instrument={activeStock} initialDraft={workingDraft ?? undefined} existingPlan={revision ?? undefined} startOpen
+        onClose={close} onSaved={close}
+        chart={(draftPanel, draftAction, planLevels) => <Suspense fallback={<p role="status">Loading chart…</p>}><IdeasChart name={activeStock} draftPanel={draftPanel} draftAction={draftAction} planLevels={planLevels} /></Suspense>} />
+    </div>;
+  }
   const empty = plans.isSuccess && drafts.isSuccess && !plans.data.items.length && !drafts.data.items.length;
   return <div className="workspace-content plans-workspace">
     <PlansHeader onNew={empty || editing ? undefined : () => setEditing("new")} checking={guardCheck.isPending}

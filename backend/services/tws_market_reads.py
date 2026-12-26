@@ -532,7 +532,7 @@ class TwsMarketReads:
             metadata = await self._load_contract_metadata_uncached(conid)
         # D57: an owner override wins over IBKR's own category mapping (e.g.
         # IREN belongs to WGMI, not the XLF IBKR derives from its category).
-        override = (await self._a._sector_etf_overrides()).get(str(metadata.get("symbol") or "").upper())
+        override = (await self._sector_etf_overrides()).get(str(metadata.get("symbol") or "").upper())
         if override:
             metadata["sector_etf"] = override
             metadata["sector_etf_source"] = "override"
@@ -723,7 +723,7 @@ class TwsMarketReads:
 
         bars_task = self._a._coalescer.singleflight(("hist", conid, duration, bar_size), _load_bars)
         if include_earliest:
-            earliest, bars = await asyncio.gather(self._a._earliest_data_at(contract), bars_task)
+            earliest, bars = await asyncio.gather(self._earliest_data_at(contract), bars_task)
         else:
             earliest, bars = None, await bars_task
         result = self._build_history_result(bars, duration, bar_size, earliest)

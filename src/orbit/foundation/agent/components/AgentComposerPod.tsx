@@ -4,7 +4,7 @@ import { Textarea } from "@ui-sdk/react/textarea";
 import type { useAgentContext } from "../useAgentContext";
 import { AgentContextLine } from "./AgentContextLine";
 
-export interface AgentComposerPodProps {
+interface AgentComposerPodProps {
   context: ReturnType<typeof useAgentContext>;
   onClearChat?: () => void;
   placeholder: string;

@@ -4,7 +4,7 @@ export function stopRailScale(trade: LiveOrbitTrade) {
   const stopVal = trade.current_stop ? Number(trade.current_stop) : null;
   const entryVal = trade.avg_entry ? Number(trade.avg_entry) : null;
   const nowVal = trade.current_price ? Number(trade.current_price) : null;
-  const targetVals = trade.targets.map((t) => Number(t.price)).filter(Number.isFinite);
+  const targetVals = trade.targets.map((t) => Number(t.price));
 
   const points = [stopVal, entryVal, nowVal, ...targetVals].filter((v): v is number => v != null && Number.isFinite(v));
   if (points.length === 0) {

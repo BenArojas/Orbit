@@ -1,7 +1,7 @@
 import { useRef, type KeyboardEvent } from "react";
 import type { AgentDockTab } from "@/types/agentDock";
 
-export interface AgentDockTabsProps {
+interface AgentDockTabsProps {
   activeTab: AgentDockTab;
   onSelectTab: (tab: AgentDockTab) => void;
   auditCount?: number;
