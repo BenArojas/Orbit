@@ -1,0 +1,260 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# Orbit — Fast Path-Filtered Parallel PR & Main Verification Pipeline
+#
+# Architecture (T3 Code ci.yml patterns + Thread 5 post-purge timing profile):
+#   1. `changes` (`ubuntu-slim`, zero checkout, ~2-4s):
+#      Inspects PR changed files via GitHub API and skips untouched stacks.
+#   2. `frontend` (`ubuntu-latest`, parallel background-PID checks):
+#      Runs `tsc --noEmit` (with cached `.tsbuildinfo`), `vitest run` (~6.4s),
+#      and `check-policy-drift.mjs` concurrently in one job.
+#   3. `backend` (`ubuntu-latest`, cached `uv` wheels):
+#      Runs `./scripts/backend-python.sh -m pytest -q` (~7.6s post-PR #64).
+#   4. `rust` (`ubuntu-22.04`, background apt + `Swatinem/rust-cache@v2`):
+#      Runs `cargo check` only when `src-tauri/**` changes (or on `main`).
+# ──────────────────────────────────────────────────────────────────────────────
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main, dev]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "22"
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  # ── 1. Zero-checkout path filter on lightweight ubuntu-slim container ─────
+  changes:
+    name: Detect changed stacks
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      backend: ${{ steps.filter.outputs.backend }}
+      rust: ${{ steps.filter.outputs.rust }}
+      policy_only: ${{ steps.filter.outputs.policy_only }}
+    steps:
+      - name: Classify changed files via GitHub API
+        id: filter
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "frontend=true" >> "$GITHUB_OUTPUT"
+            echo "backend=true" >> "$GITHUB_OUTPUT"
+            echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "policy_only=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          FILES=$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files?per_page=100" --jq '.[].filename')
+          echo "Changed files:"
+          printf '%s\n' "$FILES"
+
+          FRONTEND="false"
+          BACKEND="false"
+          RUST="false"
+          POLICY_ONLY="false"
+
+          if printf '%s\n' "$FILES" | grep -qE '^(src/|vendor/|public/|index\.html$|package(-lock)?\.json$|tsconfig.*\.json$|vite\.config\..*|vitest\.config\..*|scripts/check-policy-drift\.mjs$|\.github/workflows/ci\.yml$)'; then
+            FRONTEND="true"
+          fi
+
+          if printf '%s\n' "$FILES" | grep -qE '^(backend/|scripts/backend-python\.sh$|scripts/check-sidecar-boundary\.py$)'; then
+            BACKEND="true"
+          fi
+
+          if printf '%s\n' "$FILES" | grep -qE '^src-tauri/'; then
+            RUST="true"
+          fi
+
+          if [ "$FRONTEND" = "false" ] && printf '%s\n' "$FILES" | grep -qE '^(AGENTS\.md$|PROJECT_PLAN\.md$|docs/|\.agents/skills/)'; then
+            POLICY_ONLY="true"
+          fi
+
+          echo "frontend=$FRONTEND" >> "$GITHUB_OUTPUT"
+          echo "backend=$BACKEND" >> "$GITHUB_OUTPUT"
+          echo "rust=$RUST" >> "$GITHUB_OUTPUT"
+          echo "policy_only=$POLICY_ONLY" >> "$GITHUB_OUTPUT"
+
+  # ── 2a. Docs/skills-only fast policy drift check (~3s on ubuntu-slim) ─────
+  policy-drift:
+    name: Check / Policy Drift
+    needs: [changes]
+    if: needs.changes.outputs.policy_only == 'true'
+    runs-on: ubuntu-slim
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Fetch base branch tip for diff check
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: git fetch --no-tags --depth=1 origin "$BASE_REF"
+
+      - name: Run policy drift check
+        env:
+          POLICY_DRIFT_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+        run: node scripts/check-policy-drift.mjs
+
+  # ── 2b. Frontend: parallel TypeScript + Vitest + Policy Drift ─────────────
+  frontend:
+    name: Test / Frontend & Typecheck
+    needs: [changes]
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Fetch base branch tip for policy drift diff
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: git fetch --no-tags --depth=1 origin "$BASE_REF"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Cache TypeScript incremental tsbuildinfo
+        uses: actions/cache@v4
+        with:
+          path: node_modules/.tmp/tsconfig.tsbuildinfo
+          key: tsbuildinfo-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig*.json') }}-${{ github.sha }}
+          restore-keys: |
+            tsbuildinfo-${{ runner.os }}-${{ hashFiles('package-lock.json', 'tsconfig*.json') }}-
+
+      # T3 Code ci.yml pattern: run read-only checks concurrently in background
+      # PIDs with isolated logs and grouped output so tsc (~1.5-4.3s) and
+      # vitest (~6.4s) overlap across vCPUs instead of stacking serially.
+      - name: Run typecheck, Vitest unit tests, and policy drift concurrently
+        env:
+          POLICY_DRIFT_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+        run: |
+          set -euo pipefail
+          log_dir=$(mktemp -d)
+          pids=()
+          titles=()
+
+          start_check() {
+            titles+=("$1")
+            shift
+            "$@" > "$log_dir/${#pids[@]}.log" 2>&1 &
+            pids+=("$!")
+          }
+
+          start_check "TypeScript typecheck (tsc --noEmit)" npm run typecheck
+          start_check "Vitest unit suite (vitest run)" npm run test
+          start_check "Policy drift check" node scripts/check-policy-drift.mjs
+
+          failed=0
+          for i in "${!pids[@]}"; do
+            status=0
+            wait "${pids[$i]}" || status=$?
+            echo "::group::${titles[$i]} (exit $status)"
+            cat "$log_dir/$i.log"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::error::${titles[$i]} failed with exit code $status"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+  # ── 3. Backend: cached uv + Pytest (~7.6s suite wall time post-PR #64) ────
+  backend:
+    name: Test / Backend Pytest
+    needs: [changes]
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: "backend/pyproject.toml"
+
+      - name: Sync backend Python virtualenv
+        working-directory: backend
+        run: uv sync
+
+      - name: Run backend pytest suite
+        run: ./scripts/backend-python.sh -m pytest -q
+
+  # ── 4. Tauri Rust check (only when src-tauri/** changes or on main) ───────
+  rust:
+    name: Check / Tauri Rust
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Start installing Linux WebKit/GTK headers in background
+        run: |
+          (
+            set -e
+            sudo apt-get update \
+              -o Acquire::Languages=none \
+              -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false \
+              -o Acquire::IndexTargets::deb::CNF::DefaultEnabled=false
+            sudo apt-get install -y --no-install-recommends \
+              libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
+            echo "0" > "$RUNNER_TEMP/apt-exit"
+          ) > "$RUNNER_TEMP/apt.log" 2>&1 < /dev/null &
+          echo "APT_PID=$!" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ci-linux-check
+
+      - name: Wait for headers & run cargo check
+        env:
+          TAURI_CONFIG: '{"bundle":{"externalBin":[]}}'
+        run: |
+          set -euo pipefail
+          while kill -0 "$APT_PID" 2>/dev/null; do sleep 1; done
+          if [ "$(cat "$RUNNER_TEMP/apt-exit" 2>/dev/null || echo 1)" != "0" ]; then
+            cat "$RUNNER_TEMP/apt.log" >&2
+            exit 1
+          fi
+          mkdir -p dist
+          printf '<!doctype html><title>Orbit</title>\n' > dist/index.html
+          cargo check --manifest-path src-tauri/Cargo.toml --locked
