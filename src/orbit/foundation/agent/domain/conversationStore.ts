@@ -1,22 +1,76 @@
 import { Chat } from "@ai-sdk/react";
 import { orbitChatTransport } from "@/services/orbitChatTransport";
+import type { AgentStreamProgress } from "@/types/agentInlineCards";
 import type { OrbitMessage } from "@/types/orbitChat";
 
 const MAX_TICKERS_PER_SESSION = 16;
 
+type ProgressListener = (progress: AgentStreamProgress | null) => void;
+
+interface ProgressChannel {
+  current: AgentStreamProgress | null;
+  listeners: Set<ProgressListener>;
+}
+
 let activeScope: string | null = null;
 const sessionChats = new Map<string, Chat<OrbitMessage>>();
+const progressChannels = new WeakMap<Chat<OrbitMessage>, ProgressChannel>();
 
 function normalizeTickerKey(ticker?: string | null): string {
   const clean = ticker?.trim().toUpperCase();
   return clean && clean.length > 0 ? clean : "__general__";
 }
 
+function publishProgress(channel: ProgressChannel, next: AgentStreamProgress | null) {
+  channel.current = next;
+  for (const listener of channel.listeners) {
+    listener(next);
+  }
+}
+
+function createSessionChat(): Chat<OrbitMessage> {
+  const channel: ProgressChannel = { current: null, listeners: new Set() };
+  const created = new Chat<OrbitMessage>({
+    transport: orbitChatTransport,
+    onData(part) {
+      if (part.type !== "data-progress") return;
+      publishProgress(channel, part.data.state === "running" ? part.data : null);
+    },
+    onFinish() {
+      publishProgress(channel, null);
+    },
+    onError() {
+      publishProgress(channel, null);
+    },
+  });
+  progressChannels.set(created, channel);
+  return created;
+}
+
+function stopSessionChat(chat: Chat<OrbitMessage> | undefined) {
+  if (!chat) return;
+  const channel = progressChannels.get(chat);
+  if (channel) publishProgress(channel, null);
+  void chat.stop();
+}
+
+export function subscribeSessionProgress(
+  chat: Chat<OrbitMessage>,
+  listener: ProgressListener,
+): () => void {
+  const channel = progressChannels.get(chat);
+  if (!channel) {
+    listener(null);
+    return () => {};
+  }
+  channel.listeners.add(listener);
+  listener(channel.current);
+  return () => { channel.listeners.delete(listener); };
+}
+
 export function getOrCreateSessionChat(scope: string, ticker?: string | null): Chat<OrbitMessage> {
   if (activeScope !== scope) {
-    for (const chat of sessionChats.values()) {
-      void chat.stop();
-    }
+    for (const chat of sessionChats.values()) stopSessionChat(chat);
     sessionChats.clear();
     activeScope = scope;
   }
@@ -27,14 +81,14 @@ export function getOrCreateSessionChat(scope: string, ticker?: string | null): C
     sessionChats.set(key, existing);
     return existing;
   }
-  const created = new Chat<OrbitMessage>({ transport: orbitChatTransport });
+  const created = createSessionChat();
   sessionChats.set(key, created);
   while (sessionChats.size > MAX_TICKERS_PER_SESSION) {
     const oldestKey = sessionChats.keys().next().value;
     if (oldestKey === undefined) break;
     const evicted = sessionChats.get(oldestKey);
     sessionChats.delete(oldestKey);
-    void evicted?.stop();
+    stopSessionChat(evicted);
   }
   return created;
 }
@@ -44,7 +98,7 @@ export function resetSessionChat(scope: string, ticker?: string | null): Chat<Or
     const key = normalizeTickerKey(ticker);
     const existing = sessionChats.get(key);
     sessionChats.delete(key);
-    void existing?.stop();
+    stopSessionChat(existing);
   }
   return getOrCreateSessionChat(scope, ticker);
 }

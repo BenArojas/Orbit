@@ -1,8 +1,17 @@
 import type { AgentWorkspace } from "@/types/agent";
+import type { AgentInlineCard } from "@/types/agentInlineCards";
 import type { ChatPair, DockExchange, OrbitMessage } from "@/types/orbitChat";
 
 export function messageText(message: OrbitMessage) {
   return message.parts.map(part => part.type === "text" ? part.text : "").join("");
+}
+
+export function messageCards(message: OrbitMessage): AgentInlineCard[] {
+  const cards: AgentInlineCard[] = [];
+  for (const part of message.parts) {
+    if (part.type === "data-card") cards.push(part.data);
+  }
+  return cards;
 }
 
 export function dockExchanges(messages: OrbitMessage[]): DockExchange[] {
@@ -10,9 +19,16 @@ export function dockExchanges(messages: OrbitMessage[]): DockExchange[] {
   for (const message of messages) {
     const content = messageText(message);
     if (message.role === "user") {
-      thread.push({ id: message.id, question: content });
-    } else if (message.role === "assistant" && message.metadata?.status && thread.length) {
-      thread[thread.length - 1].reply = { status: message.metadata.status, content, action: message.metadata.action };
+      thread.push({ id: message.id, question: content, cards: [] });
+    } else if (message.role === "assistant" && thread.length) {
+      const current = thread[thread.length - 1];
+      current.cards = messageCards(message);
+      if (message.metadata?.status) {
+        current.reply = { status: message.metadata.status, content, action: message.metadata.action };
+        current.streamingText = undefined;
+      } else if (content) {
+        current.streamingText = content;
+      }
     }
   }
   return thread;

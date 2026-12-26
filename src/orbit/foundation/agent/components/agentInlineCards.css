@@ -1,0 +1,311 @@
+/* Scoped styles for AgentDock inline progress pills and structured cards */
+
+@keyframes agent-progress-pulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+
+.agent-progress-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink2);
+  font-size: var(--dock-text-meta);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.agent-progress-pill[data-state="done"] {
+  color: var(--ink2);
+}
+
+.agent-progress-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--c30);
+  animation: agent-progress-pulse 1.4s var(--ease-out) infinite;
+}
+
+.agent-progress-pill[data-state="done"] .agent-progress-dot {
+  background: var(--up);
+  animation: none;
+}
+
+.agent-progress-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-inline-card-list {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin-top: 8px;
+}
+
+.agent-inline-card {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.agent-inline-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.agent-inline-card-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.agent-inline-card-symbol {
+  font-family: var(--font-mono);
+  font-size: var(--dock-text-body);
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: 0.01em;
+}
+
+.agent-inline-card-kind {
+  font-size: var(--dock-text-meta);
+  font-weight: 500;
+  color: var(--ink2);
+}
+
+.agent-inline-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--edge);
+  background: transparent;
+  font-size: var(--dock-text-meta);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.agent-inline-badge[data-tone="up"] {
+  color: var(--up);
+  border-color: color-mix(in srgb, var(--up) 35%, var(--edge));
+}
+
+.agent-inline-badge[data-tone="warn"] {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 35%, var(--edge));
+}
+
+.agent-inline-badge[data-tone="down"] {
+  color: var(--down);
+  border-color: color-mix(in srgb, var(--down) 35%, var(--edge));
+}
+
+.agent-inline-card-empty {
+  margin: 0;
+  font-size: var(--dock-text-ui);
+  line-height: 1.45;
+  color: var(--ink2);
+}
+
+.agent-inline-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--edge);
+  min-width: 0;
+}
+
+.agent-inline-card-meta {
+  font-size: var(--dock-text-meta);
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-inline-card-action,
+.agent-dock .agent-inline-card-action {
+  margin-left: auto;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--dock-text-meta);
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .agent-inline-card-action:hover,
+  .agent-dock .agent-inline-card-action:hover {
+    border-color: var(--c30);
+    color: var(--c30);
+  }
+}
+
+.agent-inline-card-action:focus-visible,
+.agent-dock .agent-inline-card-action:focus-visible {
+  outline: 2px solid var(--c30);
+  outline-offset: 2px;
+}
+
+.agent-playbook-list {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.agent-playbook-details {
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: transparent;
+  min-width: 0;
+}
+
+.agent-playbook-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--dock-text-ui);
+  color: var(--ink);
+  min-width: 0;
+}
+
+.agent-playbook-summary::-webkit-details-marker {
+  display: none;
+}
+
+.agent-playbook-summary:focus-visible {
+  outline: 2px solid var(--c30);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+
+.agent-playbook-name {
+  font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-playbook-summary-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.agent-playbook-count {
+  font-family: var(--font-mono);
+  font-size: var(--dock-text-meta);
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-playbook-rules {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--edge);
+  list-style: none;
+  min-width: 0;
+}
+
+.agent-playbook-rule {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) minmax(0, auto);
+  align-items: baseline;
+  gap: 6px;
+  font-size: var(--dock-text-meta);
+  line-height: 1.4;
+  min-width: 0;
+}
+
+.agent-playbook-rule-icon {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  text-align: center;
+  color: var(--ink2);
+}
+
+.agent-playbook-rule[data-state="pass"] .agent-playbook-rule-icon {
+  color: var(--up);
+}
+
+.agent-playbook-rule[data-state="fail"] .agent-playbook-rule-icon {
+  color: var(--down);
+}
+
+.agent-playbook-rule-name {
+  color: var(--ink);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-playbook-rule-vals {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-playbook-rule-observed {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.agent-playbook-rule-required {
+  color: var(--ink2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-progress-dot {
+    animation: none;
+  }
+
+  .agent-inline-card-action,
+  .agent-dock .agent-inline-card-action {
+    transition: none;
+  }
+}

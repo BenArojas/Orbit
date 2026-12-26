@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from deps import get_db, get_market_assessment, get_rs_leaders, get_tws_adapter
 from domain.agent_controls import control_context
+from domain.agent_inline_cards import build_inline_card, build_tool_progress, parse_tool_symbol
 from domain.agent_order_intent import requests_order_action
 from models.agent_brief import SessionBriefRequest, SessionBriefResponse
 from models.agent_challenge import (
@@ -402,6 +403,26 @@ async def _turn(value: AgentTurn, state: Any, db: Any) -> AgentReply:
     return answered_turn(prepared.scope, value, result.text.replace(prepared.key, "[redacted]"), prepared.key)
 
 
+async def _stream_tool_calls(
+    mcp: Any,
+    calls: tuple[tuple[str, str], ...],
+    results_out: list[tuple[str, Any]],
+):
+    for index, (name, raw_args) in enumerate(calls):
+        symbol = parse_tool_symbol(raw_args)
+        running = build_tool_progress(index, name, symbol, "running")
+        if running is not None:
+            yield _ndjson_line(AgentStreamChunk(type="progress", id=running.id, progress=running))
+        payload = await _execute_single_tool(mcp, name, raw_args)
+        results_out.append((name, payload))
+        card = build_inline_card(index, name, symbol, payload)
+        if card is not None:
+            yield _ndjson_line(AgentStreamChunk(type="card", id=card.id, card=card))
+        done = build_tool_progress(index, name, symbol, "done")
+        if done is not None:
+            yield _ndjson_line(AgentStreamChunk(type="progress", id=done.id, progress=done))
+
+
 async def _stream_chat_turn(value: AgentTurn, state: Any, db: Any):
     prepared = await _prepare_chat_turn(value, state, db)
     if isinstance(prepared, AgentReply):
@@ -423,7 +444,9 @@ async def _stream_chat_turn(value: AgentTurn, state: Any, db: Any):
         if not _valid_tool_calls(pending_calls, prepared.mcp):
             yield _ndjson_line(AgentStreamChunk(type="done", reply=AgentReply(status="blocked", content=BLOCKED)))
             return
-        tool_results = await _execute_tool_calls(prepared.mcp, pending_calls)
+        tool_results: list[tuple[str, Any]] = []
+        async for line in _stream_tool_calls(prepared.mcp, pending_calls, tool_results):
+            yield line
         if (await load_settings(db)).connection != prepared.connection:
             raise ProviderUnavailable
         followup = _tools_followup(tool_results, prepared.message, value.controls)

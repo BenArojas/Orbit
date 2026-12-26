@@ -1,13 +1,13 @@
-import type { ChatTransport, UIMessageChunk } from "ai";
+import type { ChatTransport } from "ai";
 import type { AgentReply } from "@/types/agent";
-import type { OrbitChatRequest, OrbitMessage } from "@/types/orbitChat";
+import type { OrbitChatRequest, OrbitMessage, OrbitMessageChunk } from "@/types/orbitChat";
 import { chatHistory, messageText } from "@/orbit/foundation/agent/domain/orbitMessages";
 import { agentApi } from "./agentApi";
 import { agentStreamToUiChunks } from "./agentStreamClient";
 
 const CHAT_UNAVAILABLE = "Agent unavailable. You can still use Plans, Live, and alerts.";
 
-export function replyStream(reply: AgentReply): ReadableStream<UIMessageChunk> {
+export function replyStream(reply: AgentReply): ReadableStream<OrbitMessageChunk> {
   return new ReadableStream({
     start(controller) {
       controller.enqueue({ type: "start", messageMetadata: { status: reply.status, receipt: reply.history_receipt, action: reply.action } });

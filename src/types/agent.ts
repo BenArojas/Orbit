@@ -64,8 +64,11 @@ export type AgentReply = {
   content: string;
 };
 export type AgentStreamChunk = {
-  type: "delta" | "done" | "error";
+  type: "delta" | "progress" | "card" | "done" | "error";
+  id?: string;
   delta?: string;
+  progress?: import("./agentInlineCards").AgentStreamProgress;
+  card?: import("./agentInlineCards").AgentInlineCard;
   reply?: AgentReply;
   message?: string;
 };

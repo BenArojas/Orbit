@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_serializer, model_validator
 
 from models.agent_controls import ControlIds, validate_controls
+from models.agent_inline_cards import AgentInlineCard, AgentStreamProgress
 from models.agent_review import ReviewSelection, ReviewSnapshot
 
 ProviderId = Literal["openai", "openrouter", "vercel"]
@@ -234,8 +235,11 @@ class AgentReply(BaseModel):
 
 
 class AgentStreamChunk(BaseModel):
-    type: Literal["delta", "done", "error"]
+    type: Literal["delta", "progress", "card", "done", "error"]
+    id: str | None = None
     delta: str | None = None
+    progress: AgentStreamProgress | None = None
+    card: AgentInlineCard | None = None
     reply: AgentReply | None = None
     message: str | None = None
 

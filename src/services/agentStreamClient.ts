@@ -1,9 +1,8 @@
-import type { UIMessageChunk } from "ai";
 import { sidecarPostStream } from "@/lib/sidecarClient";
 import type { AgentReply, AgentStreamChunk, AgentWorkspace, ProviderSelection } from "@/types/agent";
 import type { AgentControl } from "@/types/agentControls";
 import type { ReviewSelection, ReviewSnapshot } from "@/types/agentReview";
-import type { ChatPair } from "@/types/orbitChat";
+import type { ChatPair, OrbitMessageChunk } from "@/types/orbitChat";
 
 export interface AgentTurnStreamPayload {
   message: string;
@@ -17,6 +16,13 @@ export interface AgentTurnStreamPayload {
   review_id?: string;
 }
 
+interface StreamState {
+  streamStarted: boolean;
+  textStarted: boolean;
+  deltaCount: number;
+  finalReply: AgentReply | undefined;
+}
+
 export function streamAgentTurn(
   payload: AgentTurnStreamPayload,
   signal?: AbortSignal,
@@ -24,29 +30,65 @@ export function streamAgentTurn(
   return sidecarPostStream<AgentStreamChunk>("/agent/turn/stream", payload, signal);
 }
 
+function ensureStreamStart(
+  controller: ReadableStreamDefaultController<OrbitMessageChunk>,
+  state: StreamState,
+) {
+  if (!state.streamStarted) {
+    controller.enqueue({ type: "start" });
+    state.streamStarted = true;
+  }
+}
+
+function enqueueStreamChunk(
+  chunk: AgentStreamChunk,
+  controller: ReadableStreamDefaultController<OrbitMessageChunk>,
+  state: StreamState,
+) {
+  if (chunk.type === "progress" && chunk.progress) {
+    ensureStreamStart(controller, state);
+    controller.enqueue({
+      type: "data-progress",
+      id: chunk.id ?? chunk.progress.id,
+      data: chunk.progress,
+      transient: true,
+    });
+  } else if (chunk.type === "card" && chunk.card) {
+    ensureStreamStart(controller, state);
+    controller.enqueue({
+      type: "data-card",
+      id: chunk.id ?? chunk.card.id,
+      data: chunk.card,
+    });
+  } else if (chunk.type === "delta" && chunk.delta) {
+    ensureStreamStart(controller, state);
+    if (!state.textStarted) {
+      controller.enqueue({ type: "text-start", id: "answer" });
+      state.textStarted = true;
+    }
+    state.deltaCount += 1;
+    controller.enqueue({ type: "text-delta", id: "answer", delta: chunk.delta });
+  } else if (chunk.type === "done" && chunk.reply) {
+    state.finalReply = chunk.reply;
+  }
+}
+
 async function consumeChunks(
   generator: AsyncGenerator<AgentStreamChunk>,
-  controller: ReadableStreamDefaultController<UIMessageChunk>,
+  controller: ReadableStreamDefaultController<OrbitMessageChunk>,
   signal?: AbortSignal,
-) {
-  let started = false;
-  let deltaCount = 0;
-  let finalReply: AgentReply | undefined;
+): Promise<StreamState> {
+  const state: StreamState = {
+    streamStarted: false,
+    textStarted: false,
+    deltaCount: 0,
+    finalReply: undefined,
+  };
   for await (const chunk of generator) {
     signal?.throwIfAborted();
-    if (chunk.type === "delta" && chunk.delta) {
-      if (!started) {
-        controller.enqueue({ type: "start" });
-        controller.enqueue({ type: "text-start", id: "answer" });
-        started = true;
-      }
-      deltaCount += 1;
-      controller.enqueue({ type: "text-delta", id: "answer", delta: chunk.delta });
-    } else if (chunk.type === "done" && chunk.reply) {
-      finalReply = chunk.reply;
-    }
+    enqueueStreamChunk(chunk, controller, state);
   }
-  return { started, deltaCount, finalReply };
+  return state;
 }
 
 export function agentStreamToUiChunks(
@@ -57,18 +99,23 @@ export function agentStreamToUiChunks(
     onChangedReview?: (snapshot: ReviewSnapshot) => void;
     signal?: AbortSignal;
   },
-): ReadableStream<UIMessageChunk> {
+): ReadableStream<OrbitMessageChunk> {
   const { unavailableContent, fallback, onChangedReview, signal } = options;
-  return new ReadableStream<UIMessageChunk>({
+  return new ReadableStream<OrbitMessageChunk>({
     async start(controller) {
-      let state = { started: false, deltaCount: 0, finalReply: undefined as AgentReply | undefined };
+      let state: StreamState = {
+        streamStarted: false,
+        textStarted: false,
+        deltaCount: 0,
+        finalReply: undefined,
+      };
       try {
         state = await consumeChunks(generator, controller, signal);
       } catch (err) {
         if (signal?.aborted) { controller.error(err); return; }
         state.finalReply = await resolveFallbackReply(fallback, unavailableContent, signal);
       }
-      finishUiStream(controller, state.finalReply, state.started, state.deltaCount, unavailableContent, onChangedReview);
+      finishUiStream(controller, state, unavailableContent, onChangedReview);
     },
   });
 }
@@ -89,27 +136,31 @@ async function resolveFallbackReply(
 }
 
 function finishUiStream(
-  controller: ReadableStreamDefaultController<UIMessageChunk>,
-  reply: AgentReply | undefined,
-  started: boolean,
-  deltaCount: number,
+  controller: ReadableStreamDefaultController<OrbitMessageChunk>,
+  state: StreamState,
   unavailableContent: string,
   onChangedReview?: (snapshot: ReviewSnapshot) => void,
 ) {
-  let effective: AgentReply = reply ?? { status: "unavailable", content: unavailableContent };
+  let effective: AgentReply = state.finalReply ?? { status: "unavailable", content: unavailableContent };
   if (effective.review?.status === "changed" && onChangedReview) {
     onChangedReview(effective.review);
     effective = { status: "unavailable", content: unavailableContent };
   }
   const meta = { status: effective.status, receipt: effective.history_receipt, action: effective.action ?? null };
-  if (!started) {
+  if (!state.streamStarted) {
     controller.enqueue({ type: "start", messageMetadata: meta });
-    controller.enqueue({ type: "text-start", id: "answer" });
+    state.streamStarted = true;
   }
-  if (deltaCount === 0 && effective.content) {
+  if (state.deltaCount === 0 && effective.content) {
+    if (!state.textStarted) {
+      controller.enqueue({ type: "text-start", id: "answer" });
+      state.textStarted = true;
+    }
     controller.enqueue({ type: "text-delta", id: "answer", delta: effective.content });
   }
-  controller.enqueue({ type: "text-end", id: "answer" });
+  if (state.textStarted) {
+    controller.enqueue({ type: "text-end", id: "answer" });
+  }
   controller.enqueue({ type: "finish", finishReason: "stop", messageMetadata: meta });
   controller.close();
 }
