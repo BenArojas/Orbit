@@ -124,46 +124,11 @@ class GatewayError(ParallaxError):
     """Base for IBKR Gateway provisioning / lifecycle errors."""
 
 
-class GatewayProvisionError(GatewayError):
-    """Failed to download or extract JRE / Gateway files."""
-
-    def __init__(self, message: str = "Gateway provisioning failed"):
-        super().__init__(message)
-
-
-class GatewayStartError(GatewayError):
-    """Gateway process failed to start or become healthy."""
-
-    def __init__(self, message: str = "Gateway failed to start"):
-        super().__init__(message)
-
-
-class GatewayNotProvisionedError(GatewayError):
-    """Attempted to start Gateway before provisioning."""
-
-    def __init__(self, message: str = "Gateway not provisioned — run provisioning first"):
-        super().__init__(message)
-
-
 # ── Screener Errors ─────────────────────────────────────────
 
 
 class ScreenerError(ParallaxError):
     """Base for screener-related errors."""
-
-
-class ScannerUnavailableError(ScreenerError):
-    """IBKR scanner API returned no results or is unavailable."""
-
-    def __init__(self, message: str = "Scanner returned no results"):
-        super().__init__(message)
-
-
-class ScannerFilterError(ScreenerError):
-    """Invalid filter configuration in a scan request."""
-
-    def __init__(self, message: str = "Invalid screener filter"):
-        super().__init__(message)
 
 
 # ── Drawing Errors ──────────────────────────────────────────

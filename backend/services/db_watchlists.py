@@ -1,6 +1,5 @@
 """SQLite watchlists persistence."""
 import json
-from datetime import datetime
 
 class DbWatchlists:
     async def local_watchlists(self) -> list[dict]:

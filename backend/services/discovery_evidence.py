@@ -402,6 +402,26 @@ class DiscoveryEvidenceService:
         orb_utc, orb_mono = self._orb_spread_deadlines(quote, observed, ev_now)
         return ev, orb_utc, orb_mono
 
+    @staticmethod
+    def _quote_overlay_metrics(
+        quote: Any | None,
+        adv_20d: Decimal | None,
+        filters: ScannerHygieneFilters,
+    ) -> tuple[Any | None, float | None, float | None, Any]:
+        last_px = getattr(quote, "last", None) if quote is not None else None
+        rng_pct = session_range_pct(
+            getattr(quote, "high", None) if quote is not None else None,
+            getattr(quote, "low", None) if quote is not None else None,
+            last_px,
+        )
+        vol = getattr(quote, "volume", None) if quote is not None else None
+        sess_dv = round(float(last_px) * float(vol), 2) if last_px and vol is not None else None
+        decision = filter_eligibility(
+            FilterMetrics(last_price=last_px, avg_dollar_volume_20d=adv_20d, range_pct=rng_pct),
+            filters,
+        )
+        return last_px, rng_pct, sess_dv, decision
+
     def _build_evidence(
         self,
         *,
@@ -417,17 +437,7 @@ class DiscoveryEvidenceService:
         filters: ScannerHygieneFilters,
         now: datetime,
     ) -> Evidence:
-        last_px = getattr(quote, "last", None) if quote is not None else None
-        high_px = getattr(quote, "high", None) if quote is not None else None
-        low_px = getattr(quote, "low", None) if quote is not None else None
-        vol = getattr(quote, "volume", None) if quote is not None else None
-        rng_pct = session_range_pct(high_px, low_px, last_px)
-        sess_dv = round(float(last_px) * float(vol), 2) if last_px and vol is not None else None
-
-        decision = filter_eligibility(
-            FilterMetrics(last_price=last_px, avg_dollar_volume_20d=adv_20d, range_pct=rng_pct),
-            filters,
-        )
+        last_px, rng_pct, sess_dv, decision = self._quote_overlay_metrics(quote, adv_20d, filters)
         missing: list[str] = []
         if not daily:
             missing.append("daily_history")
@@ -467,15 +477,8 @@ class DiscoveryEvidenceService:
         )
 
     def _refresh_quote_overlay(self, ev: Evidence, filters: ScannerHygieneFilters, quote) -> Evidence:
-        last_px = getattr(quote, "last", None)
-        rng_pct = session_range_pct(getattr(quote, "high", None), getattr(quote, "low", None), last_px)
-        vol = getattr(quote, "volume", None)
-        sess_dv = round(float(last_px) * float(vol), 2) if last_px and vol is not None else None
         adv_dec = Decimal(str(ev.avg_dollar_volume_20d)) if ev.avg_dollar_volume_20d is not None else None
-        decision = filter_eligibility(
-            FilterMetrics(last_price=last_px, avg_dollar_volume_20d=adv_dec, range_pct=rng_pct),
-            filters,
-        )
+        last_px, rng_pct, sess_dv, decision = self._quote_overlay_metrics(quote, adv_dec, filters)
         missing = [m for m in ev.missing if m != "quote"]
         if last_px is None:
             missing.append("quote")

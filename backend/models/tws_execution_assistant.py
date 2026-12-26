@@ -3,8 +3,6 @@ from typing import Literal, get_args
 
 from pydantic import BaseModel
 
-from models.tws_order_capabilities import TwsOrderType
-
 # Ports recognized as IBKR paper and live environments. Unknown ports fail closed.
 PAPER_PORTS: frozenset[int] = frozenset({4002, 7497})
 LIVE_PORTS: frozenset[int] = frozenset({4001, 7496})
@@ -74,17 +72,6 @@ class ReconciliationSnapshot(BaseModel):
     package_warnings: list[TwsPackageWarning] = []
 
 
-class InstrumentResult(BaseModel):
-    conid: int
-    symbol: str
-    sec_type: str
-    exchange: str
-    primary_exchange: str
-    currency: str
-    local_symbol: str
-    company_name: str
-
-
 MarketDataType = Literal[
     "unknown",
     "live",
@@ -97,34 +84,6 @@ MarketDataType = Literal[
 
 TwsTimeframe = Literal["1m", "5m", "15m", "30m", "4h", "1D", "1W"]
 TWS_TIMEFRAMES: tuple[TwsTimeframe, ...] = get_args(TwsTimeframe)
-
-
-class PaperOrderPreview(BaseModel):
-    plan_id: str
-    conid: int
-    symbol: str
-    side: Literal["BUY", "SELL"]
-    quantity: float
-    order_type: TwsOrderType
-    limit_price: float | None
-    stop_price: float | None
-    tif: str  # "DAY" for MVP
-    transmit: bool  # False — preview only, no placeOrder
-    paper_only: bool = True
-
-
-class PaperOrderSubmission(BaseModel):
-    order_id: int
-    status: str  # TWS-reported broker status (e.g. "PreSubmitted") or "sent_to_tws" if no callback yet
-    plan_id: str
-    conid: int
-    symbol: str
-    side: Literal["BUY", "SELL"]
-    quantity: float
-    order_type: TwsOrderType
-    limit_price: float | None
-    stop_price: float | None
-    submitted_at: datetime
 
 
 class QuoteSnapshot(BaseModel):
@@ -156,12 +115,6 @@ class BarSnapshot(BaseModel):
     low: float
     close: float
     volume: float
-
-
-class BarsResponse(BaseModel):
-    conid: int
-    timeframe: str
-    bars: list[BarSnapshot] = []
 
 
 TwsStreamAction = Literal["subscribe", "unsubscribe"]
@@ -249,23 +202,6 @@ class TwsDepthUpdateEvent(BaseModel):
     is_smart_depth: bool = False
 
 
-class TwsOrderActionResult(BaseModel):
-    order_id: int
-    status: str
-    action: Literal["cancel", "modify", "override"]
-    message: str | None = None
-
-
-class TwsFlattenResult(BaseModel):
-    conid: int
-    canceled_order_ids: list[int] = []
-    close_order_id: int | None = None
-    closed_quantity: float = 0
-    side: Literal["BUY", "SELL"] | None = None
-    status: str
-    message: str | None = None
-
-
 class TwsModifyOrderRequest(BaseModel):
     quantity: float
     limit_price: float | None = None
@@ -278,16 +214,6 @@ class TwsAdvancedReject(BaseModel):
     override_codes: list[str] = []
     raw: dict[str, object] | str
 
-
-class TwsOverrideRequest(BaseModel):
-    intent: Literal["place", "modify"]
-    order_id: int | None = None
-    plan_id: str | None = None
-    modify: TwsModifyOrderRequest | None = None
-    override_codes: list[str]
-
-
-# ── Advanced order packages (Mission 2) ──────────────────────────────────────
 
 TwsAdvancedOrderKind = Literal[
     "scale_out_ladder", "bracket", "trailing_stop", "gtd", "moc", "loc", "price_condition"
@@ -305,24 +231,6 @@ class TwsScaleOutLotDraft(BaseModel):
     stop_price: float | None = None
     trail: TwsTrailSpec | None = None
     close_fallback: Literal["MOC"] = "MOC"
-
-
-class TwsOrderPackageRequest(BaseModel):
-    kind: TwsAdvancedOrderKind
-    conid: int
-    symbol: str
-    side: Literal["BUY", "SELL"]
-    quantity: float
-    order_type: str
-    limit_price: float | None = None
-    limit_offset: float | None = None
-    stop_price: float | None = None
-    trail: TwsTrailSpec | None = None
-    good_till_date: str | None = None
-    target_price: float | None = None
-    lots: list[TwsScaleOutLotDraft] = []
-    condition_price: float | None = None
-    condition_is_above: bool | None = None
 
 
 class TwsOrderLegPreview(BaseModel):
@@ -343,23 +251,7 @@ class TwsOrderLegPreview(BaseModel):
     condition_is_above: bool | None = None
 
 
-class TwsOrderPackagePreview(BaseModel):
-    package_id: str
-    kind: TwsAdvancedOrderKind
-    conid: int
-    symbol: str
-    warnings: list[str] = []
-    legs: list[TwsOrderLegPreview]
-
-
 class TwsOrderPackageLegSubmission(BaseModel):
     role: str
     order_id: int
     status: str
-
-
-class TwsOrderPackageSubmission(BaseModel):
-    package_id: str
-    status: str
-    order_ids: list[int]
-    legs: list[TwsOrderPackageLegSubmission]

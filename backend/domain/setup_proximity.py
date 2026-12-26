@@ -38,9 +38,7 @@ def _pct_gap(value: Any, required: Any, *, mode: str) -> float | None:
         return abs(float(value))
     if mode == "below_target":
         return max(0.0, ((float(required) - float(value)) / abs(float(required))) * 100.0)
-    if mode == "above_cap":
-        return max(0.0, float(value) - float(required))
-    return abs((float(value) - float(required)) / abs(float(required))) * 100.0
+    return max(0.0, float(value) - float(required))
 
 
 def _rule_distance_pct(rule: dict[str, Any]) -> float | None:

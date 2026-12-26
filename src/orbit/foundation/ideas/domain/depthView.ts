@@ -12,7 +12,7 @@ import type {
 } from "@/types/microstructure";
 
 export const DEPTH_STALE_MS = 5_000;
-export const QUOTE_STALE_MS = 5_000;
+const QUOTE_STALE_MS = 5_000;
 const PRICE_SCALE = 10_000;
 
 export function toPriceUnits(price: number): number {
@@ -25,7 +25,7 @@ export function formatPrice(price: number): string {
   return (units / PRICE_SCALE).toFixed(4).replace(/0+$/, "");
 }
 
-export function formatPriceDelta(absUnits: number): string {
+function formatPriceDelta(absUnits: number): string {
   const cents = absUnits / 100;
   if (cents < 100) {
     const label = Number.isInteger(cents) ? String(cents) : cents.toFixed(2).replace(/\.?0+$/, "");

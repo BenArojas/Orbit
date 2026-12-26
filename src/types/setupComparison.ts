@@ -13,7 +13,7 @@ export type ComparisonReason =
   | "conid_tie"
   | "equal";
 
-export type ComparisonStatus = "current" | "limited" | "changed";
+type ComparisonStatus = "current" | "limited" | "changed";
 export type ComparisonDistanceState = "live" | "delayed" | "unavailable";
 
 export interface RowStamp {

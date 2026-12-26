@@ -50,7 +50,6 @@ def _open_legs_by_role(open_orders, leg_by_ref):
 
 
 def _resolve_current_stop(open_stops, events, draft):
-    # Determine active stop price from live open stop orders, latest stop event, or plan draft.
     current_stop = None
     if open_stops:
         stop_prices = [number(o.stop_price) for o in open_stops if o.stop_price is not None]

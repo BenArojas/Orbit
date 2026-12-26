@@ -14,7 +14,7 @@ export interface FoundationPreferencesState {
   showPortfolioRiskMatrix: boolean;
 }
 
-export type Preferences = FoundationPreferencesState & {
+type Preferences = FoundationPreferencesState & {
   set: (value: Partial<FoundationPreferencesState>) => void;
 };
 

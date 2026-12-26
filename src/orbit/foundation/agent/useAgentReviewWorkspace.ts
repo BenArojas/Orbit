@@ -5,7 +5,7 @@ import type { RegisteredReview, WorkspaceReview } from "@/types/agentReview";
 import { reviewSubjectIdentity } from "./domain/reviewSubject";
 import { useWorkspaceCommands } from "./useWorkspaceCommands";
 
-export interface AgentReviewWorkspaceContext {
+interface AgentReviewWorkspaceContext {
   registerReview: (id: string, target: RegisteredReview | null) => void;
   openReview: (id: string) => void;
 }

@@ -34,7 +34,3 @@ def cached_session_bounds(now: datetime) -> tuple[datetime, datetime] | None:
         _BOUNDS_BY_DAY.clear()
     _BOUNDS_BY_DAY[day] = bounds
     return bounds
-
-
-def clear_session_clock_cache() -> None:
-    _BOUNDS_BY_DAY.clear()

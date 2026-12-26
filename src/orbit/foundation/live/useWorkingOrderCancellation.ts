@@ -25,7 +25,7 @@ function statusKey(status: string | null | undefined): string {
   return (status ?? "").toLowerCase().replace(/[^a-z]/g, "");
 }
 
-export function isCancellationPending(status: string): boolean {
+function isCancellationPending(status: string): boolean {
   return statusKey(status) === "pendingcancel";
 }
 

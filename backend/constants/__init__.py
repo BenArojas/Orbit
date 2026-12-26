@@ -29,7 +29,6 @@ FIELD_OPEN = "7295"
 FIELD_MARKET_CAP = "7289"       # Market cap in $M
 FIELD_MARKET_DATA_AVAIL = "6509" # Real-time, delayed, frozen, or unavailable data
 
-# Default fields for a standard quote snapshot
 DEFAULT_QUOTE_FIELDS = [
     FIELD_LAST_PRICE,
     FIELD_SYMBOL,
@@ -77,13 +76,13 @@ LIVE_STREAM_FIELDS = [
 # Do not add new callers of PERIOD_BAR.
 
 PERIOD_BAR: dict[str, tuple[str, str]] = {
-    "1D": ("1d", "1min"),      # 1 day, 1-minute bars (intraday)
-    "5D": ("5d", "5min"),      # 5 days, 5-minute bars
-    "1M": ("1m", "30min"),     # 1 month, 30-minute bars
-    "3M": ("3m", "1d"),        # 3 months, daily bars
-    "6M": ("6m", "1d"),        # 6 months, daily bars
-    "1Y": ("1y", "1d"),        # 1 year, daily bars
-    "5Y": ("5y", "1w"),        # 5 years, weekly bars
+    "1D": ("1d", "1min"),
+    "5D": ("5d", "5min"),
+    "1M": ("1m", "30min"),
+    "3M": ("3m", "1d"),
+    "6M": ("6m", "1d"),
+    "1Y": ("1y", "1d"),
+    "5Y": ("5y", "1w"),
 }
 
 

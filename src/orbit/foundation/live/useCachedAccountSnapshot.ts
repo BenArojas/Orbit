@@ -5,7 +5,7 @@ import type { LiveSnapshot } from "./api";
 
 const cacheKey = ["last-connected-account-snapshot"] as const;
 
-export interface ScopedAccountSnapshot {
+interface ScopedAccountSnapshot {
   isLive: boolean;
   scope: string;
   snapshot: LiveSnapshot;

@@ -310,7 +310,7 @@ class DepthStreams:
                 self.unsubscribe_quote(websocket, conid)
 
     def unsubscribe_quote(self, websocket, conid) -> None:
-        self._a._remove_stream_ownership(websocket, conid, "depth_quote")
+        self._a._streams._remove_stream_ownership(websocket, conid, "depth_quote")
         subscription = self._quotes.pop((websocket, conid), None)
         if subscription is None:
             return
@@ -481,7 +481,7 @@ class DepthStreams:
             producer.flush_handle = None
 
     def unsubscribe(self, websocket: WebSocket, conid: int) -> None:
-        self._a._remove_stream_ownership(websocket, conid, "depth")
+        self._a._streams._remove_stream_ownership(websocket, conid, "depth")
         for key, producer in list(self._producers.items()):
             if key[1] != conid:
                 continue

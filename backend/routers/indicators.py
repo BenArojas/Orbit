@@ -35,9 +35,6 @@ router = APIRouter(prefix="/indicators", tags=["indicators"])
 _indicator_service = IndicatorService()
 
 
-# ── POST /indicators/compute ─────────────────────────────────
-
-
 @router.post("/compute", response_model=IndicatorComputeResponse)
 async def compute_indicators(
     request: IndicatorRequest,
@@ -61,7 +58,6 @@ async def compute_indicators(
       4. Runs the requested indicators through pandas-ta
       5. Returns everything in one response (candles + indicator values + fibonacci)
     """
-    # Step 1: Resolve IBKR (period, bar) from timeframe
     spec = TIMEFRAME_SPEC[request.timeframe]
 
     ibkr_period = spec.period
@@ -90,12 +86,10 @@ async def compute_indicators(
         ibkr_bar,
     )
 
-    # Step 2: Fetch historical candle data from IBKR
     history = ibkr.history_fresh if request.timeframe in INTRADAY_SECONDS and not request.indicators else ibkr.history
     raw = await history(request.conid, period=ibkr_period, bar=ibkr_bar)
     bars = raw.get("data", [])
 
-    # Step 3: Sanity-check bar count against IBKR hard cap
     if len(bars) > IBKR_BAR_LIMIT:
         raise IBKRBarLimitExceededError(
             timeframe=request.timeframe,
@@ -111,7 +105,6 @@ async def compute_indicators(
             est_max_bars,
         )
 
-    # Step 4: Convert IBKR bars to our CandleData format
     candles: list[CandleData] = []
     for bar in bars:
         if "t" not in bar:
@@ -142,7 +135,6 @@ async def compute_indicators(
             fibonacci=None,
         )
 
-    # Step 5: Compute the requested indicators.
     # Branch 3: preload user-edited fib scoring weights from DB so the
     # composite score reflects whatever the user last saved. Cached for
     # 60s so repeated chart loads don't hammer the settings table.
@@ -154,7 +146,6 @@ async def compute_indicators(
         weights=fib_weights,
     )
 
-    # Step 6: Return everything
     return IndicatorComputeResponse(
         conid=request.conid,
         timeframe=request.timeframe,

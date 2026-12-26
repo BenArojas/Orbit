@@ -18,7 +18,7 @@ import { setupEvidence, setupPlaybookOrder } from "./setupResults";
 type OpenCandidate = (name: Candidate, compare?: boolean) => void;
 type AskAboutSetup = (candidate: Candidate, evidence?: string) => void;
 
-export function outcomeTone(outcome: SetupScanOutcome): "up" | "warn" | "muted" | "off" {
+function outcomeTone(outcome: SetupScanOutcome): "up" | "warn" | "muted" | "off" {
   if (outcome === "matched") return "up";
   if (outcome === "near" || outcome === "needs-data") return "warn";
   if (outcome === "off") return "off";
@@ -111,20 +111,4 @@ export function SetupDetailsPane({ row, active, posture, open, onAskAboutSetup, 
     {evaluation ? <SetupRulesTable rules={evaluation.rules} off={!enabled} />
       : row.analysis ? <p className="setup-inspector-note">No evaluation data returned for {playbookNames[chosen]}.</p> : null}
   </article>;
-}
-
-export function ScanPlaybooksPane({ active, posture }: { active: readonly PlaybookId[]; posture?: Posture | null }) {
-  return <div className="setup-playbooks-pane" aria-label="Playbooks for this scan">
-    <header className="setup-playbooks-header">
-      <h3>Playbooks for this scan</h3>
-      {posture && <span className="setup-pill" data-tone={posture === "selective" ? "warn" : posture === "healthy" ? "up" : "muted"}>{posture}</span>}
-    </header>
-    <ul className="setup-playbooks-list">{setupPlaybookOrder.map((id) => {
-      const isActive = active.includes(id);
-      return <li key={id}>
-        <strong>{playbookNames[id]}</strong>
-        <span data-active={isActive}>{isActive ? "Active" : "Off in this market"}</span>
-      </li>;
-    })}</ul>
-  </div>;
 }

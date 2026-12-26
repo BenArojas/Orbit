@@ -2,12 +2,12 @@ import type { StrengthBar } from "@/types/strengthCompare";
 
 export type CompareScaleMode = "relative" | "price";
 
-export interface NormalizedPoint {
+interface NormalizedPoint {
   time: number;
   value: number;
 }
 
-export interface NormalizedStrengthPair {
+interface NormalizedStrengthPair {
   stock: readonly NormalizedPoint[];
   benchmark: readonly NormalizedPoint[];
   baseTime: number | null;

@@ -8,7 +8,7 @@ export type MarketPosture = "healthy" | "selective" | "defensive";
 export type DisciplineTag = "followed_plan" | "widened_stop" | "early_exit" | "widened_and_early" | "open";
 export type TimeOfDayBucket = "premarket" | "open_drive" | "midday" | "power_hour" | "after_hours" | "unknown";
 
-export type TradeStoryEvent = {
+type TradeStoryEvent = {
   id: string; at: string | null; kind: "revision" | "submission" | "order" | "fill" | "management";
   label: string; detail: string | null;
 };

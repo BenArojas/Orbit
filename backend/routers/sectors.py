@@ -17,7 +17,6 @@ queued behind ~40 sector requests.
 """
 
 import asyncio
-import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -25,8 +24,6 @@ from deps import get_sectors, get_tws_adapter
 from request_cancellation import ClientDisconnected, run_cancelling_on_disconnect
 from services.comparison_registry import extract_scope_guard
 from services.sectors import SectorService
-
-log = logging.getLogger("parallax.routers.sectors")
 
 router = APIRouter(prefix="/sectors", tags=["sectors"])
 

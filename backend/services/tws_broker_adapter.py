@@ -1,55 +1,37 @@
 from __future__ import annotations
 
 import asyncio
-import copy
-import json
 import logging
-import math
-import re
-from datetime import date as date_, datetime, timezone
+from datetime import timezone
 from uuid import uuid4
-from zoneinfo import ZoneInfo
-
-from typing import TYPE_CHECKING, Literal
 
 from fastapi import WebSocket
-from ib_async import IB, Contract, Fill, Order, PnLSingle, PriceCondition, TimeCondition, Trade
+from ib_async import IB, Fill, PnLSingle, Trade
 from starlette.websockets import WebSocketState
 
 from models.broker_connection import BrokerAdapterState, BrokerStatus, ReconciliationSummary
-from exceptions import IBKRConnectionError, IBKRRequestError
-from services.market_data_quality import quote_quality
+from exceptions import IBKRConnectionError
 
 from models.tws_execution_assistant import (
-    BarSnapshot,
     LIVE_PORTS,
     MarketDataType,
-    OrderSnapshot,
     PAPER_PORTS,
-    PositionSnapshot,
     QuoteSnapshot,
     ReconciliationSnapshot,
-    TwsAdvancedReject,
-    TwsBarUpdateEvent,
-    TwsDepthLevel,
-    TwsDepthUpdateEvent,
     TwsFillEvent,
-    TwsQuoteStreamEvent,
-    TwsReconChangedEvent,
-    TwsStreamStatusEvent,
     TwsStreamSubscribeRequest,
 )
 
 from services.tws_reconnect_log import record_reconnected_positions, utc_timestamp
 from services.tws_errors import (
-    TwsPlaceOrderGuardError, TwsAdvancedRejectError,
-    EngineSubmissionInterruptedError, _advanced_reject_from_raw,
+    EngineSubmissionInterruptedError,
+    TwsPlaceOrderGuardError,
 )
 from services.tws_field_values import (
-    _IBKR_UNSET, LIVE_ACCOUNT_PATTERN, PAPER_ACCOUNT_PATTERN, _MDT_MAP, _EXPECTED_MDT_ERRORS,
-    _ib_log, _EXPECTED_MDT_PATTERN, _SuppressExpectedMdtWarnings,
-    _quote_val, _lmt_price, _nan_to_none, _order_stop_price,
-    _order_parent_id, _order_oca_group, _order_ref,
+    LIVE_ACCOUNT_PATTERN,
+    PAPER_ACCOUNT_PATTERN,
+    _MDT_MAP,
+    _quote_val,
 )
 
 from services.tws_stream_hub import TwsStreamHub
@@ -120,7 +102,7 @@ class TwsBrokerAdapter:
                 loop = asyncio.get_running_loop()
             except RuntimeError:
                 return
-            self._recon_changed_task = loop.create_task(self._debounced_recon_broadcast())
+            self._recon_changed_task = loop.create_task(self._streams._debounced_recon_broadcast())
 
         return _on_recon_changed
 
@@ -147,17 +129,17 @@ class TwsBrokerAdapter:
                 loop = asyncio.get_running_loop()
             except RuntimeError:
                 return
-            loop.create_task(self._broadcast_fill(event))
+            loop.create_task(self._streams._broadcast_fill(event))
 
         return _on_exec_details
 
     def _wire_ib_events(self) -> None:
         async def _on_connected(*_args: object) -> None:
-            await self._broadcast_stream_status(True)
+            await self._streams._broadcast_stream_status(True)
 
         async def _on_disconnected(*_args: object) -> None:
-            await self._broadcast_stream_status(False)
-            self._clear_stream_registry()
+            await self._streams._broadcast_stream_status(False)
+            self._streams._clear_stream_registry()
             self._pnl_singles.clear()
             self._pnl_retried.clear()
             self._contract_metadata_cache.clear()
@@ -365,14 +347,6 @@ class TwsBrokerAdapter:
             and websocket.application_state == WebSocketState.CONNECTED
         )
 
-    def _stream_channel_key(self, req: TwsStreamSubscribeRequest) -> str:
-        return self._streams._stream_channel_key(req)
-
-
-    def _stream_has_other_holder(self, websocket: WebSocket, conid: int, channel_key: str) -> bool:
-        return self._streams._stream_has_other_holder(websocket, conid, channel_key)
-
-
     def stream_register_socket(self, websocket: WebSocket) -> None:
         return self._streams.stream_register_socket(websocket)
 
@@ -389,24 +363,6 @@ class TwsBrokerAdapter:
         return self._streams.stream_cleanup(websocket)
 
 
-    def _clear_stream_registry(self) -> None:
-        return self._streams._clear_stream_registry()
-
-
-    def _remove_stream_ownership(self, websocket: WebSocket, conid: int, channel_key: str) -> None:
-        return self._streams._remove_stream_ownership(websocket, conid, channel_key)
-
-
-    def _quote_event_payload(
-        self, conid: int, ticker: object, captured_errors: list[int],
-    ) -> TwsQuoteStreamEvent:
-        return self._streams._quote_event_payload(conid, ticker, captured_errors)
-
-
-    async def _broadcast_quote_event(self, conid: int) -> None:
-        return await self._streams._broadcast_quote_event(conid)
-
-
     async def subscribe_quote(self, websocket: WebSocket, conid: int) -> None:
         return await self._streams.subscribe_quote(websocket, conid)
 
@@ -418,10 +374,6 @@ class TwsBrokerAdapter:
         return self._streams.unsubscribe_quote(websocket, conid)
 
 
-    async def _broadcast_bar_event(self, conid: int, timeframe: str) -> None:
-        return await self._streams._broadcast_bar_event(conid, timeframe)
-
-
     async def subscribe_bars(self, websocket: WebSocket, conid: int, timeframe: str) -> None:
         return await self._streams.subscribe_bars(websocket, conid, timeframe)
 
@@ -430,38 +382,12 @@ class TwsBrokerAdapter:
         return self._streams.unsubscribe_bars(websocket, conid, timeframe)
 
 
-    def _depth_event_payload(
-        self, conid: int, ticker: object, error_msg: str | None,
-    ) -> TwsDepthUpdateEvent:
-        return self._streams._depth_event_payload(conid, ticker, error_msg)
-
-
-    async def _broadcast_depth_event(self, conid: int) -> None:
-        return await self._streams._broadcast_depth_event(conid)
-
-
     async def subscribe_depth(self, websocket: WebSocket, conid: int) -> None:
         return await self._streams.subscribe_depth(websocket, conid)
 
 
     def unsubscribe_depth(self, websocket: WebSocket, conid: int) -> None:
         return self._streams.unsubscribe_depth(websocket, conid)
-
-
-    async def _broadcast_stream_status(self, connected: bool) -> None:
-        return await self._streams._broadcast_stream_status(connected)
-
-
-    async def _debounced_recon_broadcast(self) -> None:
-        return await self._streams._debounced_recon_broadcast()
-
-
-    async def _broadcast_recon_changed(self) -> None:
-        return await self._streams._broadcast_recon_changed()
-
-
-    async def _broadcast_fill(self, event: TwsFillEvent) -> None:
-        return await self._streams._broadcast_fill(event)
 
 
     async def check_api_server(self) -> bool:
@@ -521,7 +447,7 @@ class TwsBrokerAdapter:
 
 
     def _ensure_order_mutation_allowed(
-        self, *, mode: str | None = None, live_policy: object | None = None, reducing: bool = False,
+        self, *, mode: str | None = None, reducing: bool = False,
     ) -> str:
         """Enforce verified paper or live single-account identity and D14/D15 risk guards."""
         account = self.assert_trading_identity()
@@ -627,10 +553,6 @@ class TwsBrokerAdapter:
         return await self._reads.contract_metadata(conid)
 
 
-    async def _sector_etf_overrides(self) -> dict[str, str]:
-        return await self._reads._sector_etf_overrides()
-
-
     async def resolve_us_stock(self, symbol: str) -> dict | None:
         resolver = getattr(self._reads, "resolve_us_stock", None)
         return await resolver(symbol) if callable(resolver) else None
@@ -660,10 +582,6 @@ class TwsBrokerAdapter:
 
     async def extended_intraday_bars(self, conid: int) -> dict:
         return await self._reads.extended_intraday_bars(conid)
-
-
-    async def _earliest_data_at(self, contract: Contract) -> datetime | None:
-        return await self._reads._earliest_data_at(contract)
 
 
     async def refresh_open_orders(self) -> None:

@@ -1,4 +1,3 @@
-/* Agent panel type scale: three sizes, nothing smaller than 13px. */
 .agent-dock {
   --dock-text-body: 15px;
   --dock-text-ui: 14px;

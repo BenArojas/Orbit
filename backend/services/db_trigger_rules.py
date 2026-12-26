@@ -1,7 +1,16 @@
 """SQLite trigger rules persistence."""
-from datetime import datetime
 
 class DbTriggerRules:
+    def _insert_trigger_conditions(self, rule_id: int, conditions: list[dict]) -> None:
+        for idx, c in enumerate(conditions):
+            self._conn.execute(
+                """INSERT INTO trigger_conditions
+                   (rule_id, order_index, indicator, condition, threshold, news_candle_method)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (rule_id, idx, c["indicator"], c["condition"],
+                 c.get("threshold"), c.get("news_candle_method")),
+            )
+
     async def get_trigger_rules(self, enabled_only: bool = False) -> list[dict]:
         def _do():
             assert self._conn is not None
@@ -83,14 +92,7 @@ class DbTriggerRules:
                      ibkr_mirror_target, timeframe, scan_interval_seconds, int(enabled)),
                 )
                 rule_id = cur.lastrowid
-                for idx, c in enumerate(conditions):
-                    self._conn.execute(
-                        """INSERT INTO trigger_conditions
-                           (rule_id, order_index, indicator, condition, threshold, news_candle_method)
-                           VALUES (?, ?, ?, ?, ?, ?)""",
-                        (rule_id, idx, c["indicator"], c["condition"],
-                         c.get("threshold"), c.get("news_candle_method")),
-                    )
+                self._insert_trigger_conditions(rule_id, conditions)
                 self._save_rule_revision(rule_id, 1)
                 return rule_id
         return await self._run_write(_do)
@@ -140,14 +142,7 @@ class DbTriggerRules:
                     if not conditions:
                         raise ValueError("rule must have at least one condition")
                     self._conn.execute("DELETE FROM trigger_conditions WHERE rule_id=?", (rule_id,))
-                    for idx, c in enumerate(conditions):
-                        self._conn.execute(
-                            """INSERT INTO trigger_conditions
-                               (rule_id, order_index, indicator, condition, threshold, news_candle_method)
-                               VALUES (?, ?, ?, ?, ?, ?)""",
-                            (rule_id, idx, c["indicator"], c["condition"],
-                             c.get("threshold"), c.get("news_candle_method")),
-                        )
+                    self._insert_trigger_conditions(rule_id, conditions)
                 self._save_rule_revision(rule_id, revision)
                 return True
         updated = await self._run_write(_do)

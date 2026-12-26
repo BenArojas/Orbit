@@ -13,15 +13,11 @@ Orbit integration: Parallax and MoonMarket write
 to and read from this same cache, keyed by conid.
 """
 
-import logging
-
 from fastapi import APIRouter, Depends, HTTPException
 
 from deps import get_instrument_identity
 from exceptions import InstrumentCacheMissError
 from services.instrument_identity import InstrumentIdentityService
-
-log = logging.getLogger("parallax.routers.instruments")
 
 router = APIRouter(prefix="/instruments", tags=["instruments"])
 

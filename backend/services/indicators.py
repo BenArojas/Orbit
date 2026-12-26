@@ -289,16 +289,6 @@ class IndicatorService:
             values.append(IndicatorValue(**kwargs))
         return values
 
-    # ── Individual Indicator Computations ────────────────────
-    #
-    # Each method below computes one indicator and returns an
-    # IndicatorResult with the computed values.
-    #
-    # The patterns are similar:
-    #   1. Call pandas-ta to compute the indicator
-    #   2. Convert the results to IndicatorValue objects
-    #   3. Wrap in an IndicatorResult with metadata
-
     def _compute_rsi(self, df: pd.DataFrame, period: int = 14) -> IndicatorResult:
         """
         RSI (Relative Strength Index) — measures momentum.
@@ -710,7 +700,6 @@ class IndicatorService:
     def _build_reasoning(
         top: FibonacciCandidate,
         all_candidates: list[FibonacciCandidate],
-        current_price: float,
         tf_clarity: str,
     ) -> str:
         return build_fib_reasoning(top, all_candidates, tf_clarity)

@@ -108,7 +108,6 @@ def _plan_fill_state(plan_id, fills, refs, draft, policies, now_fn, today):
         _apply_fill(fill, refs, filled_by_ref, multiplier, policies, now_fn, acc, is_short=is_short)
     bought, sold, cash, fees = acc["bought"], acc["sold"], acc["cash"], acc["fees"]
     unknown, last = acc["unknown"], acc["last"]
-    is_short = draft.direction == "short"
     entered, exited = (sold, bought) if is_short else (bought, sold)
     if exited > entered:
         unknown = True

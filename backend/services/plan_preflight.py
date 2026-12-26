@@ -1,12 +1,11 @@
 """Send-time plan preflight: contract checks, guardrail blocks, and preview payload."""
 import asyncio
 import hashlib
-import os
 from datetime import datetime, timedelta
 
 from models.plan_engine import PlanDraft
 from services.market_data_quality import quote_quality
-from services.latency_trace import latency_enabled, time_read
+from services.latency_trace import time_read
 from services.plan_packaging import package, session_bounds, sizing
 from services.plan_values import ET, number
 from services.tws_account_scope import verify_trading_identity

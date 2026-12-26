@@ -5,11 +5,8 @@ from __future__ import annotations
 import asyncio
 import csv
 import datetime as dt
-import io
 import json
 import logging
-import math
-import os
 import re
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
@@ -19,7 +16,6 @@ from typing import Any, Awaitable, Callable
 import httpx
 
 from domain.rs_source import (
-    REQUIRED_COLUMNS,
     compute_universe_rs,
     content_revision,
     parse_rs_csv as _parse_csv,
@@ -29,7 +25,7 @@ from domain.rs_source import (
 )
 from exceptions import IBKRAuthError, IBKRError
 from models.rs import RSItem, RSLeadersResponse, RSLeadersSourceResponse, RSRatingItem, RSRatingsResponse, RSSourceKind
-from services.rs_cache import CachedRSState, SCHEMA_VERSION, load_rs_cache, persist_rs_cache
+from services.rs_cache import CachedRSState, load_rs_cache, persist_rs_cache
 from services.tws_data import TwsDataService
 from services.instrument_identity import InstrumentIdentityService
 

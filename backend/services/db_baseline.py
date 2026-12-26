@@ -1,6 +1,5 @@
 """SQLite baseline persistence."""
 import logging
-from datetime import datetime, timezone
 from services.db_migrations import execute_schema
 
 log = logging.getLogger("parallax.db")
@@ -223,9 +222,6 @@ class DbBaseline:
                 PRIMARY KEY (symbol, sec_type)
             );
 
-            -- ─── Indexes ───────────────────────────────────────────
-            -- Indexes are like a book's table of contents — they help
-            -- the database find things faster without reading every row.
             CREATE INDEX IF NOT EXISTS idx_trigger_rules_watchlist
                 ON trigger_rules(watchlist_name) WHERE watchlist_name IS NOT NULL;
             CREATE INDEX IF NOT EXISTS idx_trigger_rules_conid

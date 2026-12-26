@@ -10,7 +10,7 @@ from services.plan_packaging import sizing as _sizing
 from services.plan_preflight import evaluate_plan, prewarm_plan, verify_engine_contract
 from services.plan_store import PlanConflict
 from services.plan_submission import submit_plan
-from services.plan_values import ET as _ET, number as _number
+from services.plan_values import number as _number
 from services.plan_watch import watch_status, watch_updates
 
 

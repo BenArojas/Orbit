@@ -39,18 +39,17 @@ export function StopRail({ trade, onTighten, onOpenWiden }: {
 }
 
 function RailRiskSpan({ shownStop, entryVal, toPct }: { shownStop: number | null; entryVal: number | null; toPct: (price: number) => number }) {
-  return <>
-      {shownStop != null && entryVal != null && (
-        <line
-          x1={toPct(Math.min(shownStop, entryVal)) * 6}
-          y1="36"
-          x2={toPct(Math.max(shownStop, entryVal)) * 6}
-          y2="36"
-          stroke={shownStop >= entryVal ? "var(--up)" : "var(--down)"}
-          strokeWidth="4"
-        />
-      )}
-  </>;
+  if (shownStop == null || entryVal == null) return null;
+  return (
+    <line
+      x1={toPct(Math.min(shownStop, entryVal)) * 6}
+      y1="36"
+      x2={toPct(Math.max(shownStop, entryVal)) * 6}
+      y2="36"
+      stroke={shownStop >= entryVal ? "var(--up)" : "var(--down)"}
+      strokeWidth="4"
+    />
+  );
 }
 
 function RailMarkers({ trade, entryVal, nowVal, toPct }: { trade: LiveOrbitTrade; entryVal: number | null; nowVal: number | null; toPct: (price: number) => number }) {
@@ -78,34 +77,33 @@ function RailMarkers({ trade, entryVal, nowVal, toPct }: { trade: LiveOrbitTrade
 }
 
 function StopHandle({ trade, shownStop, entryVal, stopVal, dragPrice, setDragPrice, clientXToPrice, toPct, onTighten, onOpenWiden }: { trade: LiveOrbitTrade; shownStop: number | null; entryVal: number | null; stopVal: number | null; dragPrice: number | null; setDragPrice: Dispatch<SetStateAction<number | null>>; clientXToPrice: (x: number) => number; toPct: (price: number) => number; onTighten: (stop: string) => void; onOpenWiden: (stop: string) => void }) {
-  return <>
-      {shownStop != null && (
-        <g
-          transform={`translate(${toPct(shownStop) * 6}, 36)`}
-          style={{ cursor: trade.can_modify_stop ? "ew-resize" : "default" }}
-          onPointerDown={(event) => {
-            if (!trade.can_modify_stop || !event.nativeEvent.isTrusted) return;
-            event.currentTarget.setPointerCapture(event.pointerId);
-            setDragPrice(shownStop);
-          }}
-          onPointerMove={(event) => {
-            if (dragPrice == null) return;
-            setDragPrice(clientXToPrice(event.clientX));
-          }}
-          onPointerUp={(event) => {
-            if (dragPrice == null || stopVal == null) return;
-            const dropped = clientXToPrice(event.clientX);
-            setDragPrice(null);
-            if (dropped > stopVal + 0.005) onTighten(dropped.toFixed(2));
-            else if (dropped < stopVal - 0.005) onOpenWiden(dropped.toFixed(2));
-          }}
-          onPointerCancel={() => setDragPrice(null)}
-        >
-          <circle r="8" fill={shownStop >= (entryVal ?? Infinity) ? "var(--up)" : "var(--down)"} />
-          <text y="24" textAnchor="middle" fill="var(--ink)" fontSize="10" fontWeight="600">Stop</text>
-        </g>
-      )}
-  </>;
+  if (shownStop == null) return null;
+  return (
+    <g
+      transform={`translate(${toPct(shownStop) * 6}, 36)`}
+      style={{ cursor: trade.can_modify_stop ? "ew-resize" : "default" }}
+      onPointerDown={(event) => {
+        if (!trade.can_modify_stop || !event.nativeEvent.isTrusted) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setDragPrice(shownStop);
+      }}
+      onPointerMove={(event) => {
+        if (dragPrice == null) return;
+        setDragPrice(clientXToPrice(event.clientX));
+      }}
+      onPointerUp={(event) => {
+        if (dragPrice == null || stopVal == null) return;
+        const dropped = clientXToPrice(event.clientX);
+        setDragPrice(null);
+        if (dropped > stopVal + 0.005) onTighten(dropped.toFixed(2));
+        else if (dropped < stopVal - 0.005) onOpenWiden(dropped.toFixed(2));
+      }}
+      onPointerCancel={() => setDragPrice(null)}
+    >
+      <circle r="8" fill={shownStop >= (entryVal ?? Infinity) ? "var(--up)" : "var(--down)"} />
+      <text y="24" textAnchor="middle" fill="var(--ink)" fontSize="10" fontWeight="600">Stop</text>
+    </g>
+  );
 }
 
 function RailLegend({ trade, shownStop, entryVal, nowVal }: { trade: LiveOrbitTrade; shownStop: number | null; entryVal: number | null; nowVal: number | null }) {

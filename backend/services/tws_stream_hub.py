@@ -19,7 +19,6 @@ from ib_async import Contract
 from models.tws_execution_assistant import (
     BarSnapshot,
     TwsBarUpdateEvent,
-    TwsDepthLevel,
     TwsDepthUpdateEvent,
     TwsFillEvent,
     TwsQuoteStreamEvent,
@@ -110,7 +109,7 @@ class TwsStreamHub:
             channels.add("depth_quote")
             await self._depth.subscribe_quote(websocket, req.conid)
             return
-        channels.add(self._a._stream_channel_key(req))
+        channels.add(self._stream_channel_key(req))
         if req.channel == "quote":
             await self._a.subscribe_quote(websocket, req.conid)
         elif req.channel == "bars":
@@ -119,7 +118,7 @@ class TwsStreamHub:
             await self._a.subscribe_depth(websocket, req.conid)
 
     async def stream_unsubscribe(self, websocket: WebSocket, req: TwsStreamSubscribeRequest) -> None:
-        channel_key = self._a._stream_channel_key(req)
+        channel_key = self._stream_channel_key(req)
         if req.channel == "quote":
             self._depth.unsubscribe_quote(websocket, req.conid)
             self._a.unsubscribe_quote(websocket, req.conid)
@@ -130,7 +129,7 @@ class TwsStreamHub:
         if req.channel == "depth":
             self._a.unsubscribe_depth(websocket, req.conid)
             return
-        self._a._remove_stream_ownership(websocket, req.conid, channel_key)
+        self._remove_stream_ownership(websocket, req.conid, channel_key)
 
     def stream_cleanup(self, websocket: WebSocket) -> None:
         subscriptions = copy.deepcopy(self._a._stream_subscriptions.get(websocket, {}))
@@ -145,7 +144,7 @@ class TwsStreamHub:
                 elif channel_key == "depth":
                     self._a.unsubscribe_depth(websocket, conid)
                 else:
-                    self._a._remove_stream_ownership(websocket, conid, channel_key)
+                    self._remove_stream_ownership(websocket, conid, channel_key)
         self._a._stream_subscriptions.pop(websocket, None)
 
     def _clear_stream_registry(self) -> None:
@@ -175,8 +174,6 @@ class TwsStreamHub:
         channels.discard(channel_key)
         if not channels:
             conids.pop(conid, None)
-        if not conids:
-            self._a._stream_subscriptions[websocket] = {}
 
     def _quote_event_payload(
         self, conid: int, ticker: object, captured_errors: list[int],
@@ -237,7 +234,7 @@ class TwsStreamHub:
         state = self._a._quote_streams.get(conid)
         if not state:
             return
-        event = self._a._quote_event_payload(
+        event = self._quote_event_payload(
             conid,
             state["ticker"],
             state["captured_errors"],  # type: ignore[arg-type]
@@ -290,12 +287,12 @@ class TwsStreamHub:
         received = monotonic_ns()
         state["sequence"] += 1
         if state["readers"]:
-            event = self._a._quote_event_payload(conid, state["ticker"], state["captured_errors"])
+            event = self._quote_event_payload(conid, state["ticker"], state["captured_errors"])
             item = TimedQuote(event, state["sequence"], received)
             for queue in state["readers"]:
                 _offer(queue, item)
-        if self._a._stream_has_other_holder(None, conid, "quote"):
-            asyncio.get_running_loop().create_task(self._a._broadcast_quote_event(conid))
+        if self._stream_has_other_holder(None, conid, "quote"):
+            asyncio.get_running_loop().create_task(self._broadcast_quote_event(conid))
 
     async def watch_quotes(self, conid: int, *, contract_info: dict):
         self._a._require_data_connection()
@@ -318,12 +315,12 @@ class TwsStreamHub:
                 self._release_quote_if_unused(conid)
 
     def unsubscribe_quote(self, websocket: WebSocket, conid: int) -> None:
-        self._a._remove_stream_ownership(websocket, conid, "quote")
+        self._remove_stream_ownership(websocket, conid, "quote")
         self._release_quote_if_unused(conid)
 
     def _release_quote_if_unused(self, conid: int) -> None:
         state = self._a._quote_streams.get(conid)
-        if not state or state["readers"] or self._a._stream_has_other_holder(None, conid, "quote"):
+        if not state or state["readers"] or self._stream_has_other_holder(None, conid, "quote"):
             return
         self._a._quote_streams.pop(conid)
         ticker = state["ticker"]
@@ -384,7 +381,7 @@ class TwsStreamHub:
                 loop = asyncio.get_running_loop()
             except RuntimeError:
                 return
-            loop.create_task(self._a._broadcast_bar_event(conid, timeframe))
+            loop.create_task(self._broadcast_bar_event(conid, timeframe))
 
         bar_data_list.updateEvent += _on_bar_update
         a._bar_streams[key] = {
@@ -394,8 +391,8 @@ class TwsStreamHub:
 
     def unsubscribe_bars(self, websocket: WebSocket, conid: int, timeframe: str) -> None:
         channel_key = f"bars:{timeframe}"
-        self._a._remove_stream_ownership(websocket, conid, channel_key)
-        if self._a._stream_has_other_holder(websocket, conid, channel_key):
+        self._remove_stream_ownership(websocket, conid, channel_key)
+        if self._stream_has_other_holder(websocket, conid, channel_key):
             return
         state = self._a._bar_streams.pop((conid, timeframe), None)
         if not state:
@@ -427,7 +424,7 @@ class TwsStreamHub:
         # ponytail: trailing-edge debounce — a single fill fires orderStatus +
         # execDetails + position events, this coalesces the burst into one push.
         await asyncio.sleep(0.3)
-        await self._a._broadcast_recon_changed()
+        await self._broadcast_recon_changed()
 
     async def _broadcast_recon_changed(self) -> None:
         event = TwsReconChangedEvent().model_dump()

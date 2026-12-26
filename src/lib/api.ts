@@ -1,20 +1,3 @@
-/**
- * Shared Orbit shell API seam for the Python sidecar.
- *
- * Product-module endpoint contracts should live in their owning modules:
- *
- * - MoonMarket: "@/modules/moonmarket/api"
- * - Parallax: "@/modules/parallax/api"
- *
- * This file intentionally remains as a small compatibility/shared-shell layer
- * for Orbit-level concerns such as health, auth, and IBKR Gateway lifecycle.
- * New product endpoints should not be added here.
- *
- * All HTTP transport behavior is owned by "@/lib/sidecarClient".
- */
-
-
-
 import { sidecarRequest } from "@/lib/sidecarClient";
 
 // Re-export the canonical transport error so shell-level callers can catch it

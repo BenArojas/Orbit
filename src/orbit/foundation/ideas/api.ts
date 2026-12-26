@@ -53,14 +53,14 @@ export interface Comparison {
   rs_line?: { date: string; ratio: number; sma_50: number | null }[];
   flag?: string;
 }
-export interface CompareEvidence {
+interface CompareEvidence {
   source: string; sector_symbol: string | null; sector_source: string | null;
   market: Comparison; sector: Comparison; peers: (Comparison & { conid: number })[];
 }
 export const ideasChartKey = (conid: number, timeframe: ChartTimeframe, includeExtended = false) =>
   ["ideas", "chart", conid, timeframe, includeExtended ? "ext" : "rth"] as const;
 
-export interface BatchAnalysisResponse {
+interface BatchAnalysisResponse {
   items: Record<string, Analysis>;
   errors: Record<string, string>;
 }

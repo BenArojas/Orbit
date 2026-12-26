@@ -8,7 +8,7 @@ const easternParts = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/New_York", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false,
 });
 
-export interface MarketIndexReading {
+interface MarketIndexReading {
   value: number | null;
   source: "intraday" | "close" | "pending" | "unavailable";
   timestamp: number | null;

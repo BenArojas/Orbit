@@ -1,7 +1,7 @@
 """Indicator and Fibonacci request and response contracts."""
 from __future__ import annotations
 
-from typing import Any, Literal, Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 from constants.ibkr_history import Timeframe
@@ -199,10 +199,6 @@ class IndicatorComputeResponse(BaseModel):
 # user-editable so traders can emphasize the factors that matter most
 # for their style. Weights are stored in the existing `settings` table
 # under key="fib_weights" as a JSON blob — no new table is needed.
-#
-# A future v2 learning algorithm (`PROJECT_PLAN.md`) will adjust
-# these weights automatically based on subsequent price action. Until
-# then they are purely user-controlled.
 
 
 class FibConfig(BaseModel):
@@ -268,8 +264,3 @@ class LockedFibonacciResponse(BaseModel):
     direction: str
     user_note: Optional[str] = None
     locked_at: str
-
-
-# ═══════════════════════════════════════════════════════════════
-#  Sectors (Phase 3 — tasks 3.3, 3.4)
-# ═══════════════════════════════════════════════════════════════

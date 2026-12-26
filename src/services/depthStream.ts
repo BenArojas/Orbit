@@ -89,7 +89,7 @@ function parseQuoteEvent(msg: Record<string, unknown>, conid: number): QuoteWire
   };
 }
 
-export function parseLiquidityMessage(raw: string, conid: number, connectionId: string, nowMs: number): LiquidityFrame | null {
+function parseLiquidityMessage(raw: string, conid: number, connectionId: string, nowMs: number): LiquidityFrame | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
