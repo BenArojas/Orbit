@@ -32,8 +32,10 @@ async function runHitlResumeStream({ chat, input, setMessages, onConfirmed }: Ap
     thread_id: input.thread_id,
     interrupt_id: input.interrupt_id,
     decision: input.decision,
+    ...(input.graph_kind ? { graph_kind: input.graph_kind } : {}),
     alert_edits: input.alert_edits,
     draft_edits: input.draft_edits,
+    ...(input.thesis_edits ? { thesis_edits: input.thesis_edits } : {}),
   });
   for await (const chunk of stream) {
     if (chunk.type === "progress" && chunk.progress) {
@@ -42,7 +44,9 @@ async function runHitlResumeStream({ chat, input, setMessages, onConfirmed }: Ap
       settledCard = true;
       setMessages((prev) => upsertInlineCard(prev, chunk.card!));
       if (chunk.card.kind === "hitl_alert" && chunk.card.state === "confirmed") onConfirmed?.("hitl_alert");
-      if (chunk.card.kind === "hitl_draft" && chunk.card.state === "confirmed") onConfirmed?.("hitl_draft");
+      if ((chunk.card.kind === "hitl_draft" || chunk.card.kind === "thesis_builder") && chunk.card.state === "confirmed") {
+        onConfirmed?.("hitl_draft");
+      }
     } else if (chunk.type === "delta" && chunk.delta) {
       streamedText += chunk.delta;
       const snapshot = streamedText;
@@ -89,14 +93,15 @@ export function useAgentDockConversation(
     if (resumingCards.current.has(input.cardId)) return;
     resumingCards.current.add(input.cardId);
     setResuming(true);
+    const restoreState = input.fallback_state ?? "pending_confirm";
     setMessages((prev) => setHitlCardState(prev, input.cardId, "submitting"));
     try {
       const settled = await runHitlResumeStream({ chat, input, setMessages, onConfirmed: onHitlConfirmed });
       if (!settled) {
-        setMessages((prev) => setHitlCardState(prev, input.cardId, "pending_confirm", "Could not finish confirmation. Try again."));
+        setMessages((prev) => setHitlCardState(prev, input.cardId, restoreState, "Could not finish confirmation. Try again."));
       }
     } catch {
-      setMessages((prev) => setHitlCardState(prev, input.cardId, "pending_confirm", "Could not reach Orbit backend. Nothing was saved."));
+      setMessages((prev) => setHitlCardState(prev, input.cardId, restoreState, "Could not reach Orbit backend. Nothing was saved."));
     } finally {
       setSessionProgress(chat, null);
       resumingCards.current.delete(input.cardId);

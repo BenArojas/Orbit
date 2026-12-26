@@ -74,9 +74,10 @@ function ProposalReview({ proposal, accept }: { proposal: ThesisProposal; accept
   </section>;
 }
 
-function ThesisNotesPane({ notes, onNotesChange, symbol, busy, parse, inspect }: {
+function ThesisNotesPane({ notes, onNotesChange, symbol, busy, parse, inspect, onBuildInDock }: {
   notes: string; onNotesChange: (v: string) => void; symbol: string; busy: boolean;
   parse: { pending: boolean; data?: ParsedThesis; run: () => void }; inspect: ThesisActions["inspect"];
+  onBuildInDock?: () => void;
 }) {
   const [showUpload, setShowUpload] = useState(false);
   return <div className="thesis-panel">
@@ -88,6 +89,11 @@ function ThesisNotesPane({ notes, onNotesChange, symbol, busy, parse, inspect }:
         <Sparkles aria-hidden="true" size={15} />
         {parse.pending ? "Analyzing notes…" : "Analyze notes with Agent"}
       </button>
+      {onBuildInDock && (
+        <button type="button" className="thesis-attach-btn" disabled={!notes.trim() || busy} onClick={onBuildInDock}>
+          Build in AgentDock
+        </button>
+      )}
       <button type="button" className="thesis-attach-btn" aria-expanded={showUpload} onClick={() => setShowUpload((v) => !v)}>
         <Paperclip aria-hidden="true" size={15} />
         {showUpload ? "Hide chart screenshot" : "Attach chart screenshot"}
@@ -98,7 +104,9 @@ function ThesisNotesPane({ notes, onNotesChange, symbol, busy, parse, inspect }:
   </div>;
 }
 
-export function ThesisPanel({ notes, onNotesChange }: { notes: string; onNotesChange: (notes: string) => void }) {
+export function ThesisPanel({ notes, onNotesChange, onBuildInDock }: {
+  notes: string; onNotesChange: (notes: string) => void; onBuildInDock?: (notes: string, symbol?: string) => void;
+}) {
   const [symbol, setSymbol] = useState("");
   const [risk, setRisk] = useState("");
   const [horizon, setHorizon] = useState<"intraday" | "swing">("intraday");
@@ -113,11 +121,12 @@ export function ThesisPanel({ notes, onNotesChange }: { notes: string; onNotesCh
       onSuccess: (p) => { if (p.symbol) setSymbol(p.symbol); if (p.horizon) setHorizon(p.horizon); if (p.risk_budget) setRisk(p.risk_budget); inspect.reset(); clearProposal(); },
     });
   };
+  const buildInDock = onBuildInDock ? () => onBuildInDock(notes.trim(), symbol || suggested.symbol) : undefined;
   return <section className="foundation-card thesis-card agent-thesis" aria-label="Thesis">
     <header className="thesis-heading"><h2>Start from a thesis</h2><small>Notes stay on this device while Orbit is open.</small></header>
     <div className="thesis-grid">
       <ThesisNotesPane notes={notes} onNotesChange={onNotesChange} symbol={symbol} busy={busy}
-        parse={{ pending: parse.isPending, data: parse.data, run: analyzeNotes }} inspect={inspect} />
+        parse={{ pending: parse.isPending, data: parse.data, run: analyzeNotes }} inspect={inspect} onBuildInDock={buildInDock} />
       <ThesisSetup symbol={symbol} risk={risk} horizon={horizon} busy={busy} propose={propose} accept={accept}
         onSymbol={(v) => { setSymbol(v.toUpperCase()); inspect.reset(); clearProposal(); }}
         onRisk={(v) => { setRisk(v); clearProposal(); }} onHorizon={(v) => { setHorizon(v); clearProposal(); }}

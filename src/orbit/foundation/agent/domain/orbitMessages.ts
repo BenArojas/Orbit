@@ -1,5 +1,5 @@
 import type { AgentWorkspace } from "@/types/agent";
-import type { AgentInlineCard, HitlCardState } from "@/types/agentInlineCards";
+import type { AgentInlineCard, HitlCardState, ThesisBuilderState } from "@/types/agentInlineCards";
 import type { ChatPair, DockExchange, OrbitMessage } from "@/types/orbitChat";
 
 export function messageText(message: OrbitMessage) {
@@ -37,7 +37,7 @@ export function dockExchanges(messages: OrbitMessage[]): DockExchange[] {
 export function setHitlCardState(
   messages: OrbitMessage[],
   cardId: string,
-  state: HitlCardState,
+  state: HitlCardState | ThesisBuilderState,
   errorMessage?: string | null,
 ): OrbitMessage[] {
   return messages.map((message) => {
@@ -45,12 +45,21 @@ export function setHitlCardState(
     let changed = false;
     const parts = message.parts.map((part) => {
       if (part.type !== "data-card" || part.data.id !== cardId) return part;
-      if (part.data.kind !== "hitl_alert" && part.data.kind !== "hitl_draft") return part;
-      changed = true;
-      return {
-        ...part,
-        data: { ...part.data, state, error_message: errorMessage ?? null },
-      };
+      if (part.data.kind === "hitl_alert" || part.data.kind === "hitl_draft") {
+        changed = true;
+        return {
+          ...part,
+          data: { ...part.data, state: state as HitlCardState, error_message: errorMessage ?? null },
+        };
+      }
+      if (part.data.kind === "thesis_builder") {
+        changed = true;
+        return {
+          ...part,
+          data: { ...part.data, state: state as ThesisBuilderState, error_message: errorMessage ?? null },
+        };
+      }
+      return part;
     });
     return changed ? { ...message, parts } : message;
   });

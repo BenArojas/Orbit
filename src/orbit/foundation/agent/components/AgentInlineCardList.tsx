@@ -4,6 +4,7 @@ import { HitlDraftCard } from "./HitlDraftCard";
 import { PlaybookInlineCard } from "./PlaybookInlineCard";
 import { QuoteInlineCard } from "./QuoteInlineCard";
 import { TechnicalsInlineCard } from "./TechnicalsInlineCard";
+import { ThesisBuilderCard } from "./ThesisBuilderCard";
 import "./agentInlineCards.css";
 
 interface AgentInlineCardListProps {
@@ -28,6 +29,8 @@ function renderInlineCard(
       return <HitlAlertCard key={card.id} card={card} onResolveHitl={onResolveHitl} />;
     case "hitl_draft":
       return <HitlDraftCard key={card.id} card={card} onResolveHitl={onResolveHitl} />;
+    case "thesis_builder":
+      return <ThesisBuilderCard key={card.id} card={card} onResolveHitl={onResolveHitl} />;
     default:
       return null;
   }

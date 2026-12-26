@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from models.agent_thesis_builder import ThesisResumeEdits
+
 HitlCardState = Literal["pending_confirm", "confirmed", "cancelled", "unavailable"]
 AlertDirection = Literal["crosses_above", "crosses_below"]
 DraftHorizon = Literal["intraday", "swing"]
@@ -69,5 +71,7 @@ class HitlResumeRequest(BaseModel):
     thread_id: str = Field(min_length=1, max_length=128)
     interrupt_id: str = Field(min_length=1, max_length=128)
     decision: Literal["confirm", "cancel"]
+    graph_kind: Literal["hitl", "thesis"] = "hitl"
     alert_edits: HitlAlertEdits | None = None
     draft_edits: HitlDraftEdits | None = None
+    thesis_edits: ThesisResumeEdits | None = None

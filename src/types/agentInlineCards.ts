@@ -5,7 +5,8 @@ export type InlineToolName =
   | "ticker_technicals"
   | "playbook_evaluation"
   | "propose_price_alert"
-  | "propose_plan_draft";
+  | "propose_plan_draft"
+  | "start_thesis_builder";
 
 export type HitlCardState =
   | "pending_confirm"
@@ -14,8 +15,17 @@ export type HitlCardState =
   | "cancelled"
   | "unavailable";
 
+export type ThesisBuilderState =
+  | "needs_input"
+  | "select_alternatives"
+  | "submitting"
+  | "confirmed"
+  | "cancelled"
+  | "unavailable";
+
 export type AlertDirection = "crosses_above" | "crosses_below";
 export type DraftHorizon = "intraday" | "swing";
+export type ThesisAlternativeName = "Intraday" | "Swing" | "Options";
 
 export interface AgentStreamProgress {
   id: string;
@@ -116,6 +126,51 @@ export interface HitlDraftCard {
   error_message?: string | null;
 }
 
+export interface ThesisMarketSummary {
+  bid?: number | null;
+  ask?: number | null;
+  market_data_type?: string | null;
+  entry_data_eligible: boolean;
+  typical_move?: string | null;
+  max_risk?: string | null;
+  daily_loss_limit?: string | null;
+}
+
+export interface ThesisAlternativeSummary {
+  name: ThesisAlternativeName;
+  available: boolean;
+  instrument?: "stock" | "option" | null;
+  contract?: string | null;
+  quantity?: number | null;
+  entry?: string | null;
+  trigger?: string | null;
+  stop?: string | null;
+  targets: string[];
+  planned_risk?: string | null;
+  reason?: string | null;
+}
+
+export interface ThesisBuilderCard {
+  kind: "thesis_builder";
+  id: string;
+  thread_id: string;
+  interrupt_id?: string | null;
+  state: ThesisBuilderState;
+  notes: string;
+  symbol?: string | null;
+  horizon?: DraftHorizon | null;
+  risk_budget?: string | null;
+  entry_idea?: string | null;
+  invalidation_idea?: string | null;
+  missing_pieces: string[];
+  warnings: string[];
+  market?: ThesisMarketSummary | null;
+  alternatives: ThesisAlternativeSummary[];
+  saved_plan_ids: string[];
+  saved_names: ThesisAlternativeName[];
+  error_message?: string | null;
+}
+
 export interface HitlAlertEdits {
   name?: string;
   price?: number;
@@ -131,13 +186,24 @@ export interface HitlDraftEdits {
   targets?: string[];
 }
 
+export interface ThesisResumeEdits {
+  action: "submit_inputs" | "revise_inputs" | "confirm_selection";
+  symbol?: string;
+  horizon?: DraftHorizon;
+  risk_budget?: string;
+  selected_alternatives?: ThesisAlternativeName[];
+}
+
 export interface HitlResolutionInput {
   cardId: string;
   thread_id: string;
   interrupt_id: string;
   decision: "confirm" | "cancel";
+  graph_kind?: "hitl" | "thesis";
+  fallback_state?: HitlCardState | ThesisBuilderState;
   alert_edits?: HitlAlertEdits;
   draft_edits?: HitlDraftEdits;
+  thesis_edits?: ThesisResumeEdits;
 }
 
 export type AgentInlineCard =
@@ -145,4 +211,5 @@ export type AgentInlineCard =
   | TickerTechnicalsCard
   | PlaybookEvaluationCard
   | HitlAlertCard
-  | HitlDraftCard;
+  | HitlDraftCard
+  | ThesisBuilderCard;

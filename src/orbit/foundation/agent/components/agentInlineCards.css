@@ -526,3 +526,86 @@
     transition: none;
   }
 }
+
+/* Thesis-to-plan builder inline card */
+
+.agent-thesis-card[data-state="needs_input"],
+.agent-thesis-card[data-state="select_alternatives"] {
+  border-color: color-mix(in srgb, var(--warn) 42%, var(--edge));
+}
+
+.agent-thesis-hints {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: var(--dock-text-meta);
+  line-height: 1.4;
+  color: var(--ink2);
+}
+
+.agent-thesis-hints p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-thesis-warning {
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--warn) 38%, var(--edge));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+  color: var(--warn);
+}
+
+.agent-thesis-market {
+  min-width: 0;
+}
+
+.agent-thesis-alts {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.agent-thesis-alt {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.agent-thesis-alt input[type="checkbox"] {
+  margin: 2px 0 0;
+  accent-color: var(--c30);
+}
+
+.agent-thesis-alt[data-available="false"] {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.agent-thesis-alt-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.agent-thesis-alt-title {
+  font-size: var(--dock-text-ui);
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.agent-thesis-alt-meta {
+  font-family: var(--font-mono);
+  font-size: var(--dock-text-meta);
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}

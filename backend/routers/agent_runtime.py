@@ -30,6 +30,7 @@ from services.agent_chat_history import answered_turn, history_scope, prior_dial
 from services.agent_checkins import list_checkins
 from services.agent_coaching import run_devils_advocate, run_eod_debrief
 from services.agent_graph import stream_hitl_proposal, stream_hitl_resume
+from services.agent_thesis_graph import stream_thesis_builder, stream_thesis_resume
 from services.agent_keychain import KeychainUnavailable
 from services.agent_memory import behavioral_memory_preview, memory_preview
 from services.agent_model_catalog import MODEL_POLICY, CatalogChecks, CatalogUnavailable, model_readiness
@@ -102,10 +103,26 @@ PROPOSE_DRAFT_TOOL = {
     },
     "strict": True,
 }
+START_THESIS_TOOL = {
+    "type": "function", "name": "start_thesis_builder",
+    "description": "Start an interactive local thesis-to-plan builder that extracts ticker/horizon/risk, builds up to three PlanEngine alternatives, and asks the human to pick which local draft(s) to save. Never places orders.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "notes": {"type": "string"},
+            "symbol": {"type": ["string", "null"]},
+            "horizon": {"type": ["string", "null"], "enum": ["intraday", "swing", None]},
+            "risk_budget": {"type": ["number", "null"]},
+        },
+        "required": ["notes", "symbol", "horizon", "risk_budget"],
+        "additionalProperties": False,
+    },
+    "strict": True,
+}
 TOOLS = [QUOTE_TOOL, TECHNICALS_TOOL, PLAYBOOK_TOOL]
-STREAM_TOOLS = [*TOOLS, PROPOSE_ALERT_TOOL, PROPOSE_DRAFT_TOOL]
+STREAM_TOOLS = [*TOOLS, PROPOSE_ALERT_TOOL, PROPOSE_DRAFT_TOOL, START_THESIS_TOOL]
 ALLOWED_TOOLS = {"market_quote", "ticker_technicals", "playbook_evaluation"}
-HITL_TOOLS = {"propose_price_alert", "propose_plan_draft"}
+HITL_TOOLS = {"propose_price_alert", "propose_plan_draft", "start_thesis_builder"}
 
 
 @dataclass(frozen=True)
@@ -265,7 +282,8 @@ async def turn_stream(value: AgentTurn, request: Request, db=Depends(get_db)) ->
 @router.post("/turn/resume")
 async def turn_resume(value: HitlResumeRequest, request: Request, db=Depends(get_db)) -> StreamingResponse:
     async def _lines():
-        async for chunk in stream_hitl_resume(state=request.app.state, db=db, request=value):
+        resumer = stream_thesis_resume if value.graph_kind == "thesis" else stream_hitl_resume
+        async for chunk in resumer(state=request.app.state, db=db, request=value):
             yield _ndjson_line(chunk)
     return StreamingResponse(_lines(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
 
@@ -517,6 +535,12 @@ async def _stream_pending_calls(
             yield line
     if hitl_calls:
         name, raw_args = hitl_calls[0]
+        if name == "start_thesis_builder":
+            async for chunk in stream_thesis_builder(
+                state=state, db=db, raw_args=raw_args, thread_id=value.thread_id, connection=prepared.connection,
+            ):
+                yield _ndjson_line(chunk)
+            return
         async for chunk in stream_hitl_proposal(state=state, db=db, tool_name=name, raw_args=raw_args, thread_id=value.thread_id):
             yield _ndjson_line(chunk)
         return
@@ -531,7 +555,7 @@ async def _stream_chat_turn(value: AgentTurn, state: Any, db: Any):
     if isinstance(prepared, AgentReply):
         yield _ndjson_line(AgentStreamChunk(type="done", reply=prepared))
         return
-    tools = STREAM_TOOLS if prepared.mcp else [PROPOSE_ALERT_TOOL, PROPOSE_DRAFT_TOOL]
+    tools = STREAM_TOOLS if prepared.mcp else [PROPOSE_ALERT_TOOL, PROPOSE_DRAFT_TOOL, START_THESIS_TOOL]
     req_data = {**prepared.data, "tools": tools} if prepared.connection.supports_tools else prepared.data
     parts: list[str] = []
     pending_calls: tuple[tuple[str, str], ...] = ()

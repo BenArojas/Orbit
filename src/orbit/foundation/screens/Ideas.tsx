@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
 import { Button } from "@ui-sdk/react/button";
@@ -8,6 +8,7 @@ import type { SetupDraftResponse } from "@/types/agentThesis";
 import type { ChartPlanDraft } from "@/types/chartPlanDraft";
 import type { DiscoveryState } from "@/types/ideasDiscovery";
 import { ThesisPanel } from "../agent/ThesisPanel";
+import type { AgentShellOutletContext } from "../agent/useAgentCoaching";
 import { useAgentWorkspaceTicker } from "../agent/useAgentWorkspaceTicker";
 import { TickerSearch } from "../components/TickerSearch";
 import { Alerts } from "../ideas/Alerts";
@@ -155,6 +156,13 @@ function IdeasWorkspace({ guide, state, market, pool, discovery }: IdeasWorkspac
     () => guide.runtime.isError ? null : challengeAvailability(guide.runtime.data),
     [guide.runtime.data, guide.runtime.isError],
   );
+  const { openAgentPrompt } = useOutletContext<AgentShellOutletContext | undefined>() ?? {};
+  const openThesisInDock = openAgentPrompt
+    ? (notes: string, sym?: string) => openAgentPrompt(
+        `Build a trade plan from my thesis: ${notes}`,
+        { replace: true, ticker: sym ?? null },
+      )
+    : undefined;
   const search = <TickerSearch label={selected ? "Change symbol" : "Search ticker"} candidates={pool.data?.items}
     onSelect={(stock) => { guide.closeDraft(); state.clearSeededDraft(); if (selected) { state.setWatchlistConid(null); setSelected(stock); } else open(stock); }} />;
   function scan() {
@@ -179,7 +187,7 @@ function IdeasWorkspace({ guide, state, market, pool, discovery }: IdeasWorkspac
         {tab === "Leaders" && pool.data && <Leaders pool={pool.data} open={open} onOpenWatchlists={() => setTab("Watchlists")} brokerConnected={market.connection === "connected"} />}
         {tab === "Watchlists" && pool.data && <CandidateLists pool={pool.data} open={open} />}
         {tab === "Alerts" && <Alerts open={open} connection={market.connection} />}{tab === "Playbooks" && <Playbooks />}
-        {tab === "Thesis" && <ThesisPanel notes={state.notes} onNotesChange={state.setNotes} />}
+        {tab === "Thesis" && <ThesisPanel notes={state.notes} onNotesChange={state.setNotes} onBuildInDock={openThesisInDock} />}
       </div></IdeasMarketLayout>}
   </div>;
 }

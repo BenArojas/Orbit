@@ -102,6 +102,7 @@ async def test_streaming_turn_and_expanded_readonly_tools(runtime):  # noqa: F81
                 "playbook_evaluation",
                 "propose_price_alert",
                 "propose_plan_draft",
+                "start_thesis_builder",
             ]
             sse = (
                 'data: {"type":"response.output_item.done","item":{"type":"function_call","name":"ticker_technicals","arguments":"{\\"symbol\\":\\"PRCH\\"}"}}\n\n'

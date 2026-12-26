@@ -1,7 +1,7 @@
 import { sidecarPostStream } from "@/lib/sidecarClient";
 import type { AgentReply, AgentStreamChunk, AgentWorkspace, ProviderSelection } from "@/types/agent";
 import type { AgentControl } from "@/types/agentControls";
-import type { HitlAlertEdits, HitlDraftEdits } from "@/types/agentInlineCards";
+import type { HitlAlertEdits, HitlDraftEdits, ThesisResumeEdits } from "@/types/agentInlineCards";
 import type { ReviewSelection, ReviewSnapshot } from "@/types/agentReview";
 import type { ChatPair, OrbitMessageChunk } from "@/types/orbitChat";
 
@@ -28,8 +28,10 @@ export interface HitlResumeStreamPayload {
   thread_id: string;
   interrupt_id: string;
   decision: "confirm" | "cancel";
+  graph_kind?: "hitl" | "thesis";
   alert_edits?: HitlAlertEdits;
   draft_edits?: HitlDraftEdits;
+  thesis_edits?: ThesisResumeEdits;
 }
 
 export function streamAgentTurn(
