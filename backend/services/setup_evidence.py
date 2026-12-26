@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-import exchange_calendars as xcals
+from domain.xnys_calendar import get_xnys_calendar
 
 from constants.ibkr_history import VALID_TIMEFRAMES
 
@@ -38,7 +38,7 @@ def evidence_is_current(
         if evidence > now:
             return False
         local_now = now.astimezone(EASTERN)
-        calendar = xcals.get_calendar("XNYS")
+        calendar = get_xnys_calendar()
         sessions = calendar.sessions_in_range(
             local_now.date() - timedelta(days=14), local_now.date()
         )

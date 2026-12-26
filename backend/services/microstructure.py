@@ -6,7 +6,7 @@ import math
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 
-import exchange_calendars as xcals
+from domain.xnys_calendar import get_xnys_calendar
 
 from services.plan_values import ET
 
@@ -48,7 +48,7 @@ def _completed_volumes(rows, now):
 
 
 def _window_totals(by_day, now):
-    calendar = xcals.get_calendar("XNYS")
+    calendar = get_xnys_calendar()
     today = now.astimezone(ET).date()
     if today not in by_day or not calendar.is_session(today):
         return []

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-import exchange_calendars as xcals
+from domain.xnys_calendar import get_xnys_calendar
 
 from services.plan_values import ET
 
@@ -51,7 +51,7 @@ def compute_premarket_levels(intraday_bars: list[dict], now: datetime) -> dict[s
     """Return Premarket High/Low (PMH/PML, 04:00-09:30 ET) for the latest available session."""
     if not intraday_bars:
         return {"pmh": None, "pml": None}
-    exchange = xcals.get_calendar("XNYS")
+    exchange = get_xnys_calendar()
     latest_day = datetime.fromtimestamp(intraday_bars[-1]["t"] / 1000, timezone.utc).astimezone(ET).date()
     if not exchange.is_session(latest_day):
         return {"pmh": None, "pml": None}

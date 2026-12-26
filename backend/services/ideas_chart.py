@@ -5,7 +5,7 @@ from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
-import exchange_calendars as xcals
+from domain.xnys_calendar import get_xnys_calendar
 
 from exceptions import IBKRError, SymbolNotFoundError
 from models.chart_timeframe import ChartTimeframe
@@ -57,7 +57,7 @@ def _valid_bar(row):
 
 
 def _intraday_bars(history, now, minutes):
-    exchange = xcals.get_calendar("XNYS")
+    exchange = get_xnys_calendar()
     sessions = {}
     for row in history.get("data", []):
         stamp = datetime.fromtimestamp(row["t"] / 1000, timezone.utc)
@@ -82,7 +82,7 @@ def _completed_session(rows, opens, closes, now, minutes):
 
 
 def _monthly_bars(history, now):
-    exchange = xcals.get_calendar("XNYS")
+    exchange = get_xnys_calendar()
     current = now.astimezone(ET).date().replace(day=1)
     last = date(current.year, current.month, monthrange(current.year, current.month)[1])
     sessions = exchange.sessions_in_range(current, last)
@@ -193,7 +193,7 @@ async def chart_evidence(data, conid, timeframe: ChartTimeframe, *, include_exte
 
 
 def _strength_session(now) -> StrengthSession:
-    calendar = xcals.get_calendar("XNYS")
+    calendar = get_xnys_calendar()
     day = now.astimezone(ET).date()
     session = calendar.date_to_session(day, direction="previous")
     opens = calendar.session_open(session)

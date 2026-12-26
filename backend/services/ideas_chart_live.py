@@ -4,7 +4,7 @@ import asyncio
 from contextlib import aclosing
 from datetime import datetime, timedelta, timezone
 
-import exchange_calendars as xcals
+from domain.xnys_calendar import get_xnys_calendar
 
 from exceptions import IBKRError
 from models.chart_timeframe import ChartTimeframe
@@ -25,7 +25,7 @@ def _status(state, *, retry_at=None):
 
 
 def _market_closed(now):
-    next_open = xcals.get_calendar("XNYS").next_open(now)
+    next_open = get_xnys_calendar().next_open(now)
     return _status("closed", retry_at=int(next_open.timestamp() * 1000))
 
 

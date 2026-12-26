@@ -12,8 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 from zoneinfo import ZoneInfo
 
-import exchange_calendars as xcals
-import pandas as pd
+from domain.xnys_calendar import get_xnys_calendar
 
 from constants import SECTOR_ETFS
 from models.market_assessment import (
@@ -96,12 +95,18 @@ class MarketAssessmentService:
     ) -> None:
         self.ibkr = ibkr
         self._now = now or (lambda: dt.datetime.now(EASTERN))
-        self._calendar = calendar or xcals.get_calendar("XNYS")
+        self._custom_calendar = calendar
         self._cache: dict[str, tuple[float, MarketAssessmentResponse]] = {}
         self._extended_cache: tuple[float, dict[str, Any]] | None = None
         self._extended_task: asyncio.Task[None] | None = None
         self._inflight: dict[str, _AssessmentFlight] = {}
         self._previous: PreviousMarketAssessment | None = None
+
+    @property
+    def _calendar(self) -> Any:
+        if self._custom_calendar is None:
+            self._custom_calendar = get_xnys_calendar()
+        return self._custom_calendar
 
     def _session_context(self) -> tuple[dt.date, list[dt.date], bool, dt.datetime]:
         now = self._now().astimezone(EASTERN)
@@ -109,7 +114,7 @@ class MarketAssessmentService:
         start = today - dt.timedelta(days=370)
         end = today + dt.timedelta(days=20)
         sessions = list(self._calendar.sessions_in_range(
-            pd.Timestamp(start), pd.Timestamp(end)
+            start.isoformat(), end.isoformat()
         ))
         session_dates = [session.date() for session in sessions]
         closes = {

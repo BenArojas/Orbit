@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-import exchange_calendars as xcals
+from domain.xnys_calendar import get_xnys_calendar
 
 _ET = ZoneInfo("America/New_York")
 _BOUNDS_BY_DAY: dict[date, tuple[datetime, datetime] | None] = {}
@@ -14,7 +14,7 @@ _CALENDAR = None
 def _calendar():
     global _CALENDAR
     if _CALENDAR is None:
-        _CALENDAR = xcals.get_calendar("XNYS")
+        _CALENDAR = get_xnys_calendar()
     return _CALENDAR
 
 
