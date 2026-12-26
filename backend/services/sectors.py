@@ -212,25 +212,19 @@ class SectorService:
             log.error("Cannot compute RRG — benchmark %s not resolved", SECTOR_BENCHMARK)
             return []
 
-        # Fetch benchmark + all sector daily data concurrently
         all_symbols = [SECTOR_BENCHMARK] + [etf["symbol"] for etf in SECTOR_ETFS]
-        all_conids = [conids.get(s) for s in all_symbols]
-        valid_pairs = [(s, c) for s, c in zip(all_symbols, all_conids) if c is not None]
+        valid_pairs = [(s, conids[s]) for s in all_symbols if conids.get(s) is not None]
+        results = await asyncio.gather(
+            *(self.ibkr.history(conid, period="1y", bar="1d") for _, conid in valid_pairs),
+            return_exceptions=True,
+        )
 
-        tasks = [
-            self.ibkr.history(conid, period="1y", bar="1d")
-            for _, conid in valid_pairs
-        ]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-
-        # Parse close prices into {symbol: [close1, close2, ...]}
         close_data: dict[str, list[float]] = {}
         for (symbol, _), raw in zip(valid_pairs, results):
             if isinstance(raw, Exception):
                 log.warning("RRG: failed to fetch %s: %s", symbol, raw)
                 continue
-            bars = raw.get("data", [])
-            closes = [b["c"] for b in bars if "c" in b]
+            closes = [b["c"] for b in raw.get("data", []) if "c" in b]
             if closes:
                 close_data[symbol] = closes
 
@@ -239,86 +233,15 @@ class SectorService:
             log.error("RRG: no benchmark data for %s", SECTOR_BENCHMARK)
             return []
 
-        # Compute RRG for each sector
         rrg_points = []
-        name_map = {etf["symbol"]: etf["name"] for etf in SECTOR_ETFS}
-
         for etf in SECTOR_ETFS:
             sym = etf["symbol"]
             sector_closes = close_data.get(sym)
             if not sector_closes:
                 continue
-
-            # Align lengths (use the shorter series)
-            min_len = min(len(sector_closes), len(benchmark_closes))
-            if min_len < RRG_RS_EMA_PERIOD + RRG_MOMENTUM_PERIOD + 5:
-                continue  # Not enough data
-
-            sector = sector_closes[-min_len:]
-            bench = benchmark_closes[-min_len:]
-
-            # Step 1: Raw relative strength ratio
-            raw_rs = [s / b if b != 0 else 0 for s, b in zip(sector, bench)]
-
-            # Step 2: EMA-smooth the RS → RS-Ratio
-            rs_ratio_series = IndicatorService.ema_series(raw_rs, RRG_RS_EMA_PERIOD)
-
-            # Step 3: Rate of change of RS-Ratio
-            roc = _rate_of_change(rs_ratio_series, RRG_MOMENTUM_PERIOD)
-
-            # Step 4: EMA-smooth the ROC → RS-Momentum
-            rs_momentum_series = IndicatorService.ema_series(roc, RRG_RS_EMA_PERIOD)
-
-            if not rs_ratio_series or not rs_momentum_series:
-                continue
-
-            # Normalize both series to center at 100 using the standard JdK method:
-            # normalized = (value / series_mean) * 100
-            # This makes 100 the neutral point — above 100 = above average, below = below average
-            rs_ratio_mean = sum(rs_ratio_series) / len(rs_ratio_series) if rs_ratio_series else 1
-            if rs_ratio_mean == 0:
-                rs_ratio_mean = 1
-            normalized_ratio = [(v / rs_ratio_mean) * 100 for v in rs_ratio_series]
-
-            rs_momentum_mean = sum(rs_momentum_series) / len(rs_momentum_series) if rs_momentum_series else 1
-            if rs_momentum_mean == 0:
-                rs_momentum_mean = 1
-            normalized_momentum = [(v / rs_momentum_mean) * 100 for v in rs_momentum_series]
-
-            # Align the two series (momentum is shorter due to ROC calculation)
-            trim = len(normalized_ratio) - len(normalized_momentum)
-            if trim > 0:
-                normalized_ratio = normalized_ratio[trim:]
-
-            if not normalized_ratio or not normalized_momentum:
-                continue
-
-            # Current values (latest point)
-            current_ratio = normalized_ratio[-1]
-            current_momentum = normalized_momentum[-1]
-
-            # Build trail (last 5 data points for animation)
-            trail_len = min(5, len(normalized_ratio))
-            trail = [
-                {
-                    "rs_ratio": round(normalized_ratio[-(trail_len - i)], 2),
-                    "rs_momentum": round(normalized_momentum[-(trail_len - i)], 2),
-                }
-                for i in range(trail_len)
-            ]
-
-            # Assign quadrant
-            quadrant = _get_quadrant(current_ratio, current_momentum)
-
-            rrg_points.append({
-                "symbol": sym,
-                "name": name_map.get(sym, sym),
-                "rs_ratio": round(current_ratio, 2),
-                "rs_momentum": round(current_momentum, 2),
-                "quadrant": quadrant,
-                "trail": trail,
-            })
-
+            point = _compute_sector_rrg_point(sym, etf.get("name", sym), sector_closes, benchmark_closes)
+            if point is not None:
+                rrg_points.append(point)
         return rrg_points
 
     # ── Phase 8.9: Dashboard arc-gauge feeds ───────────────────
@@ -608,6 +531,43 @@ class SectorService:
 # EMA is provided by `IndicatorService.ema_series` — we reuse the
 # pandas-ta bridge in services/indicators.py instead of rolling a
 # parallel implementation here (CLAUDE.md rule 2).
+
+
+def _compute_sector_rrg_point(
+    sym: str, name: str, sector_closes: list[float], benchmark_closes: list[float],
+) -> dict | None:
+    min_len = min(len(sector_closes), len(benchmark_closes))
+    if min_len < RRG_RS_EMA_PERIOD + RRG_MOMENTUM_PERIOD + 5:
+        return None
+    raw_rs = [s / b if b != 0 else 0 for s, b in zip(sector_closes[-min_len:], benchmark_closes[-min_len:])]
+    rs_ratio_series = IndicatorService.ema_series(raw_rs, RRG_RS_EMA_PERIOD)
+    roc = _rate_of_change(rs_ratio_series, RRG_MOMENTUM_PERIOD)
+    rs_momentum_series = IndicatorService.ema_series(roc, RRG_RS_EMA_PERIOD)
+    if not rs_ratio_series or not rs_momentum_series:
+        return None
+
+    rs_ratio_mean = sum(rs_ratio_series) / len(rs_ratio_series) or 1.0
+    normalized_ratio = [(v / rs_ratio_mean) * 100.0 for v in rs_ratio_series]
+    # ROC is a signed fractional change centered at 0; 1 + ROC is the neutral-1.0 ratio scaled to 100.
+    normalized_momentum = [(1.0 + v) * 100.0 for v in rs_momentum_series]
+    trim = len(normalized_ratio) - len(normalized_momentum)
+    if trim > 0:
+        normalized_ratio = normalized_ratio[trim:]
+    if not normalized_ratio or not normalized_momentum:
+        return None
+
+    current_ratio, current_momentum = normalized_ratio[-1], normalized_momentum[-1]
+    trail_len = min(5, len(normalized_ratio))
+    trail = [
+        {"rs_ratio": round(normalized_ratio[-(trail_len - i)], 2),
+         "rs_momentum": round(normalized_momentum[-(trail_len - i)], 2)}
+        for i in range(trail_len)
+    ]
+    return {
+        "symbol": sym, "name": name, "rs_ratio": round(current_ratio, 2),
+        "rs_momentum": round(current_momentum, 2),
+        "quadrant": _get_quadrant(current_ratio, current_momentum), "trail": trail,
+    }
 
 
 def _rate_of_change(data: list[float], period: int) -> list[float]:

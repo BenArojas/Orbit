@@ -71,6 +71,35 @@ def _check_trade_option(scope, draft, plan_id, open_qty, metadata):
         raise PlanConflict(position.attention_reason or "The option position could not be verified.")
 
 
+def _resolve_tighten_target(draft, current_stop, avg_entry, current_px, tick, new_stop: Decimal | None) -> Decimal:
+    is_short = draft.direction == "short"
+    if new_stop is None:
+        step = max(tick, Decimal("0.20"))
+        if is_short:
+            jump = current_px is not None and avg_entry is not None and avg_entry - current_px >= Decimal("0.30") and current_stop > avg_entry
+            target_stop = qtick(avg_entry, tick) if jump else qtick(current_stop - step, tick)
+        else:
+            jump = current_px is not None and avg_entry is not None and current_px - avg_entry >= Decimal("0.30") and current_stop < avg_entry
+            target_stop = qtick(avg_entry, tick) if jump else qtick(current_stop + step, tick)
+    else:
+        if new_stop % tick:
+            raise ValueError("Stop price must align to the broker tick size")
+        target_stop = new_stop
+    if target_stop <= 0:
+        raise PlanConflict("Stop price must remain positive")
+    if is_short:
+        if target_stop >= current_stop:
+            raise PlanConflict("Tightening must lower the stop below its current price")
+        if current_px is not None and target_stop <= current_px:
+            raise PlanConflict("Too close to current market price to tighten there")
+    else:
+        if target_stop <= current_stop:
+            raise PlanConflict("Tightening must raise the stop above its current price")
+        if current_px is not None and target_stop >= current_px:
+            raise PlanConflict("Too close to current market price to tighten there")
+    return target_stop
+
+
 class LiveTradeService:
     def __init__(self, db, adapter, engine: PlanEngine, data=None) -> None:
         self.db = db
@@ -113,23 +142,10 @@ class LiveTradeService:
                 raise PlanConflict(ctx["stop_modify_reason"] or "Stop cannot be modified")
             metadata, tick = await self._tick_for(ctx["draft"].conid)
             current_stop = ctx["current_stop"]
-            avg_entry = ctx["avg_entry"]
             current_px, _ = await self._live_price(ctx["draft"].conid, metadata)
-
-            if new_stop is None:
-                if current_px is not None and avg_entry is not None and current_px - avg_entry >= Decimal("0.30") and current_stop < avg_entry:
-                    target_stop = qtick(avg_entry, tick)
-                else:
-                    target_stop = qtick(current_stop + max(tick, Decimal("0.20")), tick)
-            else:
-                if new_stop % tick:
-                    raise ValueError("Stop price must align to the broker tick size")
-                target_stop = new_stop
-
-            if target_stop <= current_stop:
-                raise PlanConflict("Tightening must raise the stop above its current price")
-            if current_px is not None and target_stop >= current_px:
-                raise PlanConflict("Too close to current market price to tighten there")
+            target_stop = _resolve_tighten_target(
+                ctx["draft"], current_stop, ctx["avg_entry"], current_px, tick, new_stop,
+            )
 
             modified = [
                 self.adapter.modify_engine_stop(
@@ -151,12 +167,17 @@ class LiveTradeService:
                 raise PlanConflict(ctx["stop_modify_reason"] or "Stop cannot be modified")
             if ctx["avg_entry"] is None:
                 raise PlanConflict("No filled entry price yet")
+            is_short = ctx["draft"].direction == "short"
             metadata, tick = await self._tick_for(ctx["draft"].conid)
             entry_stop = qtick(ctx["avg_entry"], tick)
-            if ctx["current_stop"] >= entry_stop:
+            if is_short and ctx["current_stop"] <= entry_stop:
+                raise PlanConflict("Stop is already at or below entry")
+            if not is_short and ctx["current_stop"] >= entry_stop:
                 raise PlanConflict("Stop is already at or above entry")
             current_px, _ = await self._live_price(ctx["draft"].conid, metadata)
-            if current_px is not None and current_px <= entry_stop:
+            if current_px is not None and is_short and current_px >= entry_stop:
+                raise PlanConflict("Current price is at or above entry; cannot move stop to entry")
+            if current_px is not None and not is_short and current_px <= entry_stop:
                 raise PlanConflict("Current price is at or below entry; cannot move stop to entry")
 
             modified = [
@@ -179,8 +200,11 @@ class LiveTradeService:
         _, tick = await self._tick_for(ctx["draft"].conid)
         if new_stop % tick:
             raise ValueError("Stop price must align to the broker tick size")
+        is_short = ctx["draft"].direction == "short"
         current_stop = ctx["current_stop"]
-        if new_stop >= current_stop:
+        if is_short and new_stop <= current_stop:
+            raise ValueError("Widening must place the stop above its current price")
+        if not is_short and new_stop >= current_stop:
             raise ValueError("Widening must place the stop below its current price")
 
         policy = await self.engine.settings()
@@ -190,8 +214,10 @@ class LiveTradeService:
         open_qty = ctx["open_qty"]
         realized = ctx["realized_pnl"]
 
-        current_loss = max(Decimal(0), (avg_entry - current_stop) * open_qty - realized)
-        new_loss = max(Decimal(0), (avg_entry - new_stop) * open_qty - realized)
+        cur_unit = (current_stop - avg_entry) if is_short else (avg_entry - current_stop)
+        new_unit = (new_stop - avg_entry) if is_short else (avg_entry - new_stop)
+        current_loss = max(Decimal(0), cur_unit * open_qty - realized)
+        new_loss = max(Decimal(0), new_unit * open_qty - realized)
         blocks = _widen_blocks(self.adapter, new_loss, policy, ledger, now)
 
         return {
@@ -270,9 +296,10 @@ class LiveTradeService:
         prior_exits = sum(1 for ref in ctx["all_refs"] if ":exit" in ref)
         suffix = "exit" if prior_exits == 0 else f"exit{prior_exits + 1}"
         order_ref = f"ORBIT:P2:{plan_id}:{ctx['plan']['revision']}:{suffix}"
+        exit_action = "BUY" if ctx["draft"].direction == "short" else "SELL"
         await self.db.register_engine_exit_order(plan_id, ctx["plan"]["revision"], {
             "order_ref": order_ref, "role": "exit", "conid": ctx["draft"].conid,
-            "action": "SELL", "quantity": int(ctx["open_qty"]), "order_type": "MKT",
+            "action": exit_action, "quantity": int(ctx["open_qty"]), "order_type": "MKT",
         })
         _check_exit_account(self.adapter, scope.account)
         result = await self.adapter.exit_engine_position(
@@ -281,6 +308,7 @@ class LiveTradeService:
             quantity=float(ctx["open_qty"]),
             order_ref=order_ref,
             cancel_order_ids=cancel_ids,
+            action=exit_action,
         )
         await self.db.record_engine_event(
             f"exit:{plan_id}:{uuid4().hex}", plan_id, "trade_exited",
