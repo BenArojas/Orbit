@@ -9,6 +9,7 @@ Endpoints:
   POST /indicators/compute  — Compute indicators for a stock
 """
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends
@@ -146,7 +147,8 @@ async def compute_indicators(
     # composite score reflects whatever the user last saved. Cached for
     # 60s so repeated chart loads don't hammer the settings table.
     fib_weights = await get_active_fib_weights(db)
-    indicator_results, fibonacci = _indicator_service.compute(
+    indicator_results, fibonacci = await asyncio.to_thread(
+        _indicator_service.compute,
         candles=candles,
         indicators=request.indicators,
         weights=fib_weights,

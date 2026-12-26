@@ -104,3 +104,56 @@ class TestPrimaryRangeSelection:
         closest_b = min(fib_b.candidates, key=dist)
         if abs(closest_b.swing_low - target_lo) < 5.0 and abs(closest_b.swing_high - target_hi) < 5.0:
             assert closest_b.status == "broken"
+
+
+class TestVectorizedFibonacciEngine:
+    """Parity, edge-case, and lazy-import guarantees for the vectorized engine."""
+
+    def test_custom_weights_and_global_fallback_no_pivots(self):
+        svc = IndicatorService()
+        # Monotonic ramp has no strict interior fractal pivots -> global extreme fallback
+        candles = [
+            make_candle(t=1_700_000_000 + i * 86400, o=100.0 + i, h=101.0 + i, l=99.5 + i, c=100.5 + i)
+            for i in range(30)
+        ]
+        custom = {
+            "swing_clarity": 0.40,
+            "recency": 0.20,
+            "multi_touch": 0.15,
+            "rejection_intensity": 0.15,
+            "stretched_penalty": 0.10,
+        }
+        _, fib = svc.compute(candles, indicators=["fibonacci"], weights=custom)
+        assert fib is not None
+        assert len(fib.candidates) == 1
+        assert fib.direction == "up"
+        assert fib.swing_low == pytest.approx(99.5)
+        assert fib.swing_high == pytest.approx(130.0)
+
+    def test_large_choppy_series_fast_and_bounded_candidates(self):
+        import math
+
+        svc = IndicatorService()
+        candles = [
+            make_candle(
+                t=1_700_000_000 + i * 3600,
+                o=150.0 + 18.0 * math.sin(i * 2.0 * math.pi / 28.0),
+                h=152.0 + 18.0 * math.sin(i * 2.0 * math.pi / 28.0) + (2.0 if i % 28 == 7 else 0.0),
+                l=148.0 + 18.0 * math.sin(i * 2.0 * math.pi / 28.0) - (2.0 if i % 28 == 21 else 0.0),
+                c=150.0 + 18.0 * math.sin(i * 2.0 * math.pi / 28.0),
+            )
+            for i in range(2000)
+        ]
+        results, fib = svc.compute(candles, indicators=["fibonacci"])
+        assert results == []
+        assert fib is not None
+        assert len(fib.candidates) == 6
+        assert [c.score for c in fib.candidates] == sorted((c.score for c in fib.candidates), reverse=True)
+
+    def test_ema_series_pure_python_accuracy(self):
+        values = [100.0 + i * 0.5 for i in range(50)]
+        ema = IndicatorService.ema_series(values, 10)
+        assert len(ema) == 41
+        assert ema[0] == pytest.approx(sum(values[:10]) / 10.0)
+        assert IndicatorService.ema_series(values[:5], 10) == []
+        assert IndicatorService.ema_series(values, 0) == []
