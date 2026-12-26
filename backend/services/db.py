@@ -178,12 +178,16 @@ class DatabaseService(
             with self._conn:
                 self._conn.execute(query, params)
         await self._run_write(_do)
+        lowered = query.lower()
+        if "trigger_match_state" in lowered or "trigger_rules" in lowered:
+            self._invalidate_trigger_match_cache()
 
     async def close(self) -> None:
         """Close the database connection. Called during app shutdown."""
         if self._conn:
             await asyncio.to_thread(self._conn.close)
             self._conn = None
+            self._invalidate_trigger_match_cache()
             log.info("SQLite connection closed.")
 
     def _connect(self) -> sqlite3.Connection:
