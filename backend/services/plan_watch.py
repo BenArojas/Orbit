@@ -74,7 +74,7 @@ async def watch_updates(engine, plan_id: str, revision: int) -> AsyncIterator[di
             chase = (await engine.settings()).chase
             await watch_plan(engine, plan_id, revision)
             quote = QuoteSnapshot()
-            if tick is not None and watch_conid == draft.conid:
+            if tick is not None and watch_conid == draft.conid and draft.instrument != "option_spread":
                 event = tick.event
                 quote = QuoteSnapshot(received_at=event.received_at, market_data_type=event.entitlement,
                                       bid=event.bid, ask=event.ask)
