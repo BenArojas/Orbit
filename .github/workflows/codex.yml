@@ -11,6 +11,11 @@ on:
   issue_comment:
     types: [created]
 
+# Cancel superseded agent runs on the same issue/PR if re-invoked.
+concurrency:
+  group: codex-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
   pull-requests: write
@@ -22,32 +27,24 @@ jobs:
   # ===================================================================
   planner:
     if: |
+      github.event.comment.user.type != 'Bot' &&
       (contains(github.event.comment.body, '/codex') || contains(github.event.comment.body, '@codex')) &&
-      github.event.issue.pull_request == null
+      github.event.issue.pull_request == null &&
+      contains(github.event.issue.labels.*.name, 'agent:needs-planning')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
-      - name: Check if issue needs planning
-        id: check
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const { owner, repo } = context.repo;
-            const issue_number = context.payload.issue.number;
-            const { data: labels } = await github.rest.issues.listLabelsOnIssue({ owner, repo, issue_number });
-            core.setOutput("needs_planning", labels.some(l => l.name === "agent:needs-planning") ? "true" : "false");
-
-      - name: Capture parent issue body
-        if: steps.check.outputs.needs_planning == 'true'
+      - name: Capture parent issue body from webhook payload
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh issue view "${{ github.event.issue.number }}" --json title,body --jq '"# " + .title + "\n\n" + .body' > /tmp/parent-issue.md
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: printf '# %s\n\n%s\n' "$ISSUE_TITLE" "$ISSUE_BODY" > /tmp/parent-issue.md
 
       - uses: openai/codex-action@v1
-        if: steps.check.outputs.needs_planning == 'true'
         with:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           sandbox: read-only
@@ -64,7 +61,7 @@ jobs:
             Do not write code or run git/gh.
 
       - name: Create sub-issues from plan
-        if: steps.check.outputs.needs_planning == 'true' && success()
+        if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -80,7 +77,7 @@ jobs:
           done
 
       - name: Move parent to ready for coding
-        if: steps.check.outputs.needs_planning == 'true' && success()
+        if: success()
         uses: ./.github/actions/board-sync
         with:
           project-pat: ${{ secrets.PROJECT_PAT }}
@@ -94,26 +91,18 @@ jobs:
   # ===================================================================
   coder:
     if: |
+      github.event.comment.user.type != 'Bot' &&
       (contains(github.event.comment.body, '/codex') || contains(github.event.comment.body, '@codex')) &&
-      github.event.issue.pull_request == null
+      github.event.issue.pull_request == null &&
+      !contains(github.event.issue.labels.*.name, 'agent:needs-planning')
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-
-      - name: Check if issue needs planning (skip coder if so)
-        id: check
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const { owner, repo } = context.repo;
-            const issue_number = context.payload.issue.number;
-            const { data: labels } = await github.rest.issues.listLabelsOnIssue({ owner, repo, issue_number });
-            core.setOutput("needs_planning", labels.some(l => l.name === "agent:needs-planning") ? "true" : "false");
+          fetch-depth: 1
 
       - name: Mark issue in progress + move board
-        if: steps.check.outputs.needs_planning == 'false'
         uses: ./.github/actions/board-sync
         with:
           project-pat: ${{ secrets.PROJECT_PAT }}
@@ -122,14 +111,13 @@ jobs:
           add-labels: "agent:in-progress"
           status: "in-progress"
 
-      - name: Capture issue body
-        if: steps.check.outputs.needs_planning == 'false'
+      - name: Capture issue body from webhook payload
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh issue view "${{ github.event.issue.number }}" --json title,body --jq '"# " + .title + "\n\n" + .body' > /tmp/issue.md
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: printf '# %s\n\n%s\n' "$ISSUE_TITLE" "$ISSUE_BODY" > /tmp/issue.md
 
       - uses: openai/codex-action@v1
-        if: steps.check.outputs.needs_planning == 'false'
         with:
           openai-api-key: ${{ secrets.OPENAI_API_KEY }}
           sandbox: workspace-write
@@ -147,7 +135,7 @@ jobs:
 
       - name: Commit, push, and open PR
         id: pr
-        if: steps.check.outputs.needs_planning == 'false' && success()
+        if: success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
@@ -178,7 +166,7 @@ jobs:
           echo "opened=true" >> "$GITHUB_OUTPUT"
 
       - name: Mark PR open + move board
-        if: steps.check.outputs.needs_planning == 'false' && steps.pr.outputs.opened == 'true'
+        if: steps.pr.outputs.opened == 'true'
         uses: ./.github/actions/board-sync
         with:
           project-pat: ${{ secrets.PROJECT_PAT }}
@@ -192,23 +180,25 @@ jobs:
   # ===================================================================
   reviewer:
     if: |
+      github.event.comment.user.type != 'Bot' &&
       (contains(github.event.comment.body, '/codex') || contains(github.event.comment.body, '@codex')) &&
       github.event.issue.pull_request != null
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
 
       - name: Extract linked issue + checkout PR diff
         id: extract
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_BODY: ${{ github.event.issue.body }}
         run: |
           set -euo pipefail
           PR_NUMBER="${{ github.event.issue.number }}"
-          BODY=$(gh pr view "$PR_NUMBER" --json body --jq '.body')
-          ISSUE=$(printf '%s' "$BODY" | grep -oiE 'closes #([0-9]+)' | grep -oE '[0-9]+' | head -1 || true)
+          ISSUE=$(printf '%s' "$PR_BODY" | grep -oiE 'closes #([0-9]+)' | grep -oE '[0-9]+' | head -1 || true)
           echo "pr_number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
           echo "issue_number=$ISSUE" >> "$GITHUB_OUTPUT"
           gh pr diff "$PR_NUMBER" > /tmp/pr.diff || true
