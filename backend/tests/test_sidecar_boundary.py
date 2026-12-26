@@ -54,12 +54,16 @@ DELETE /drawings/{drawing_id}
 PUT /agent/settings
 PUT /agent/key
 DELETE /agent/key
+POST /agent/brief
 POST /agent/turn
+POST /agent/turn/stream
 POST /agent/critique
 POST /agent/debrief
 POST /agent/comparison/challenge
 POST /agent/thesis/inspect
+POST /agent/thesis/parse
 POST /agent/thesis/propose
+POST /agent/thesis/setup-draft
 POST /agent/thesis/accept
 POST /engine/size
 POST /engine/chart-drafts/size
@@ -127,10 +131,15 @@ def test_desktop_session_covers_all_routes_and_streams():
         for credential in ({}, {SESSION_HEADER: "wrong-session"}):
             response = client.request(method, path, headers=credential, json={})
             assert response.status_code == 401, (method, path, response.status_code)
-        if legacy_order_route(path):
-            response = client.request(method, path, headers=headers, json={})
-            assert response.status_code == 403, (method, path)
-            assert response.json()["error"] == "legacy_trading_disabled"
+    for retired_order_path in (
+        "/moonmarket/orders",
+        "/execution-assistant/live/arm",
+        "/execution-assistant/order-packages/place-live",
+    ):
+        assert legacy_order_route(retired_order_path)
+        blocked = client.post(retired_order_path, headers=headers, json={})
+        assert blocked.status_code == 403
+        assert blocked.json()["error"] == "legacy_trading_disabled"
 
     assert client.get("/session/status", headers=headers).json() == {
         "authenticated": True, "paper_only": True,

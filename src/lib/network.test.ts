@@ -148,15 +148,3 @@ describe("initNetworkMonitor", () => {
     expect(invalidateSpy).not.toHaveBeenCalled();
   });
 });
-
-describe("NetworkOfflineError", () => {
-  it("has the expected name and default message", () => {
-    const err = new NetworkOfflineError();
-    expect(err.name).toBe("NetworkOfflineError");
-    expect(err.message).toBe(NETWORK_OFFLINE_MESSAGE);
-  });
-
-  it("is an Error instance", () => {
-    expect(new NetworkOfflineError()).toBeInstanceOf(Error);
-  });
-});

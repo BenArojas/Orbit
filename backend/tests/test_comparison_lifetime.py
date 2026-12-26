@@ -23,7 +23,6 @@ from tests.test_market_scanner import FakeClock, FakeScanList, _make_adapter, _m
 @pytest.mark.asyncio
 async def test_orb_spread_5s_cap_board_removal_reentry_and_sector_120s_no_slide():
     clock = FakeClock()
-    now = clock.now_utc()
     items = [_make_item(0, 101, "NVDA"), _make_item(1, 202, "MSFT")]
     current_items = {"rows": list(items)}
     adapter, _ = _make_adapter(

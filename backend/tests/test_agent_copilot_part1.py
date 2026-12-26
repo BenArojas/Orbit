@@ -14,7 +14,6 @@ from services.agent_model_catalog import CatalogChecks
 from services.agent_provider import Provider
 from services.agent_review_context import ForegroundReview, local_review
 from services.agent_setup_review import resolve_setup
-from services.comparison_registry import SECTOR_TTL_SEC
 from services.plan_engine import PlanEngine
 from tests.test_agent_runtime import CANARY, OPENAI_CONNECTION, runtime  # noqa: F401
 

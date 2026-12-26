@@ -71,6 +71,11 @@ async def test_numbered_migration_preserves_data_backup_and_restart(tmp_path):
             "idx_engine_bindings_account",
             "idx_chart_plan_drafts_open",
         } <= indexes
+        with pytest.raises(sqlite3.IntegrityError):
+            await svc.execute(
+                "INSERT INTO trigger_rules (name, timeframe, scan_interval_seconds) VALUES (?, ?, ?)",
+                ("unscoped rule", "1D", 300),
+            )
         await svc.close()
     reopened = DatabaseService(str(path))
     await reopened.initialize()

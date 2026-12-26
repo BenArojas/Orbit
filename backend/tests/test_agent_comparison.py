@@ -1,7 +1,6 @@
 """Unit, provenance, lifetime, race, privacy, and FastAPI end-to-end tests for Phase 2A."""
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -35,7 +34,7 @@ from models.agent_comparison import (
     VerifiedPlaybookRecord,
     VerifiedRuleObservation,
 )
-from models.discovery import Evidence, EvidenceBatch, EvidenceRequest, RowError
+from models.discovery import Evidence, EvidenceBatch, EvidenceRequest
 from models.market_scanner import BoardRequest, BoardSnapshot, BrokerCandidate, ScannerHygieneFilters
 from models.plan_engine import PlaybookSettings
 from routers import market_scanner as scanner_router
@@ -142,7 +141,7 @@ def _make_strip(
 
 def _bor_analysis(
     *, conid: int = 101, posture: str = "selective", rs: float | None = 97.0,
-    also_lpb: bool = False, catalyst_text: str = "SECRET_CATALYST_DO_NOT_LEAK",
+    catalyst_text: str = "SECRET_CATALYST_DO_NOT_LEAK",
 ) -> dict:
     playbooks = [
         {
@@ -157,20 +156,6 @@ def _bor_analysis(
             ],
         },
     ]
-    if also_lpb:
-        playbooks.append({
-            "id": "lpb",
-            "match": True,
-            "rules": [
-                {"rule": "market_posture", "value": posture, "required": ["healthy", "selective"], "pass": True, "coverage": "known"},
-                {"rule": "published_rs", "value": rs, "required": 90, "pass": True, "coverage": "known"},
-                {"rule": "above_sma_50", "value": 105.0, "required": 100.0, "pass": True, "coverage": "known"},
-                {"rule": "above_sma_200", "value": 105.0, "required": 90.0, "pass": True, "coverage": "known"},
-                {"rule": "sma_50_above_200", "value": 100.0, "required": 90.0, "pass": True, "coverage": "known"},
-                {"rule": "weekly_ema_zone_percent", "value": 0.5, "required": 2.0, "pass": True, "coverage": "known"},
-                {"rule": "close_above_prior_high", "value": 105.0, "required": 104.0, "pass": True, "coverage": "known"},
-            ],
-        })
     playbooks.append({
         "id": "orb",
         "match": False,
