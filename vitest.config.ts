@@ -8,6 +8,13 @@ const sharedAliases = {
 
 const sharedExclude = [...configDefaults.exclude, "**/*.browser.spec.ts"];
 
+const domTsTests = [
+  "src/lib/network.test.ts",
+  "src/lib/sidecarClient.test.ts",
+  "src/lib/sidecarSession.test.ts",
+  "src/orbit/foundation/agent/useAgentContext.test.ts",
+];
+
 export default defineConfig({
   test: {
     pool: "threads",
@@ -17,8 +24,8 @@ export default defineConfig({
         extends: true,
         test: {
           name: "domain",
-          include: ["src/**/domain/**/*.test.ts"],
-          exclude: sharedExclude,
+          include: ["src/**/*.test.ts"],
+          exclude: [...sharedExclude, ...domTsTests],
           environment: "node",
           globals: true,
         },
@@ -27,7 +34,8 @@ export default defineConfig({
         extends: true,
         test: {
           name: "ui",
-          exclude: [...sharedExclude, "src/**/domain/**/*.test.ts"],
+          include: ["src/**/*.test.tsx", ...domTsTests],
+          exclude: sharedExclude,
           environment: "jsdom",
           globals: true,
           setupFiles: ["./src/test-setup.ts"],

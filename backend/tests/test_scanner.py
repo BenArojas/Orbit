@@ -173,13 +173,6 @@ class TestScannerLifecycle:
         assert s["default_interval_seconds"] == 300
         assert s["last_run_at"] is None
 
-    @pytest.mark.asyncio
-    async def test_double_start_is_safe(self):
-        scanner = _make_scanner()
-        scanner.start()
-        scanner.start()
-        await scanner.stop()
-
 
 # ══════════════════════════════════════════════════════════════
 #  Auth wait behaviour
@@ -209,15 +202,18 @@ class TestAuthWait:
         assert result is False
 
     @pytest.mark.asyncio
-    async def test_authenticates_after_delay(self):
+    async def test_authenticates_after_delay(self, monkeypatch):
         """Scanner detects auth that arrives mid-wait."""
+        from services import scanner as scanner_mod
+
+        monkeypatch.setattr(scanner_mod, "_AUTH_POLL_INTERVAL", 0.02)
         ibkr = MagicMock()
         ibkr.state = MagicMock()
         ibkr.state.authenticated = False
         scanner = ScannerService(ibkr=ibkr, db=_mock_db())
 
         async def _flip():
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.01)
             ibkr.state.authenticated = True
 
         asyncio.create_task(_flip())

@@ -28,8 +28,12 @@ async def test_read_only_listener_does_not_accept_sidecar_or_browser_calls():
         transport = StreamableHttpTransport(runtime.url, headers={"Authorization": f"Bearer {runtime.token}"})
         async with Client(transport) as client:
             tools = await client.list_tools()
-            assert [tool.name for tool in tools] == ["market_quote"]
-            assert tools[0].annotations.readOnlyHint is True
+            assert [tool.name for tool in tools] == [
+                "market_quote",
+                "ticker_technicals",
+                "playbook_evaluation",
+            ]
+            assert all(tool.annotations.readOnlyHint is True for tool in tools)
             assert await client.list_resources() == []
             with pytest.raises(ToolError):
                 await client.call_tool("market_quote", {"symbol": "http://localhost:8000"})

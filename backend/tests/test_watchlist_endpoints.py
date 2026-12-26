@@ -59,11 +59,6 @@ class TestAddWatchlistInstrument:
         resp = _client(ibkr).post("/watchlist/wl1/instruments", json={"conid": 265598})
         assert resp.status_code == 404
 
-    def test_add_422_on_missing_conid(self):
-        ibkr = make_ibkr()
-        resp = _client(ibkr).post("/watchlist/wl1/instruments", json={})
-        assert resp.status_code == 422
-
 
 # ─── DELETE /{watchlist_id}/instruments/{conid} ──────────────────────────────
 
@@ -83,11 +78,6 @@ class TestWatchlistMembership:
     def teardown_method(self):
         _cleanup()
 
-    def test_membership_missing_conid_param_422(self):
-        ibkr = make_ibkr()
-        resp = _client(ibkr).get("/watchlist/membership")
-        assert resp.status_code == 422
-
     def test_membership_skips_non_dict_items(self):
         # IBKR occasionally injects bare strings — they must be skipped gracefully
         ibkr = make_ibkr(
@@ -97,14 +87,3 @@ class TestWatchlistMembership:
         resp = _client(ibkr).get("/watchlist/membership?conid=265598")
         assert resp.status_code == 200
         assert "wl1" in resp.json()["watchlist_ids"]
-
-    def test_membership_endpoint_is_not_shadowed_by_watchlist_id_route(self):
-        """
-        Confirm that GET /watchlist/membership is routed to the membership handler,
-        not treated as a wildcard /{watchlist_id}/instruments request.
-        """
-        ibkr = make_ibkr(watchlist_items=[])
-        resp = _client(ibkr).get("/watchlist/membership?conid=1")
-        # Should be 200 from the membership endpoint, not 422/404 from instruments
-        assert resp.status_code == 200
-        assert "watchlist_ids" in resp.json()

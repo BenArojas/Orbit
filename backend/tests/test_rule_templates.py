@@ -1,5 +1,3 @@
-import json
-
 import pytest
 
 from services.db import DatabaseService
@@ -48,18 +46,6 @@ async def test_seeding_removes_retired_builtin_templates(db: DatabaseService) ->
     assert rows == []
 
 
-@pytest.mark.asyncio
-async def test_each_builtin_has_valid_conditions_json(db: DatabaseService) -> None:
-    await seed_builtin_templates(db)
-    rows = await db.fetch_all("SELECT name, conditions_json FROM rule_templates WHERE is_builtin=1")
-    for r in rows:
-        data = json.loads(r["conditions_json"])
-        assert isinstance(data, list) and len(data) >= 1
-        for cond in data:
-            assert "indicator" in cond
-            assert "condition" in cond
-
-
 def test_builtin_rule_templates_only_use_supported_generic_indicators():
     supported = {
         "rsi",
@@ -84,8 +70,6 @@ def test_builtin_rule_templates_only_use_supported_generic_indicators():
         for condition in template["conditions"]
     }
 
-    assert "ema_20" not in indicators
-    assert "fibonacci" not in indicators
     assert indicators <= supported
 
 

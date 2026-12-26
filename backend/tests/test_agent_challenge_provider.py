@@ -1,7 +1,6 @@
 """Offline protocol, strict JSON, error-mapping, and budget tests for the three simulated providers."""
 from __future__ import annotations
 
-import asyncio
 import json
 import time
 
@@ -9,7 +8,7 @@ import httpx
 import pytest
 
 from models.agent_challenge import ReviewPacket, ReviewPacketOption
-from models.agent_comparison import ComparisonFact, ComparisonLimitation
+from models.agent_comparison import ComparisonFact
 from services.agent_challenge_policy import ApprovedRoute
 from services.agent_provider import (
     MAX_REVIEW_RESPONSE_BYTES,
@@ -224,7 +223,11 @@ async def test_vercel_gateway_wire_contract_and_strict_json_guards():
 
     # Expired deadline raises StructuredReviewTimeout without calling transport
     called = False
-    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: (_ for _ in ()).throw(AssertionError("should not call")))) as client:
+    def _unexpected_call(_r):
+        nonlocal called
+        called = True
+        return httpx.Response(200, json={})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_unexpected_call)) as client:
         with pytest.raises(StructuredReviewTimeout):
             await provider.structured_review(
                 _sample_packet(), route=route, key="vc-dummy", client=client, deadline=time.monotonic() - 0.1,
