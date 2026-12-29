@@ -19,7 +19,10 @@ _DENIED_FUNCTIONS = frozenset({
     "sqlite_compileoption_get",
     "randomblob",
     "zeroblob",
+    "printf",
+    "format",
 })
+_MAX_CELL_CHARS = 256
 
 
 @dataclass(frozen=True)
@@ -54,11 +57,13 @@ def _readonly_authorizer(
 
 
 def _clean_cell(val: Any) -> AnalyticsCellValue:
-    if val is None or isinstance(val, (bool, int, str)):
+    if val is None or isinstance(val, (bool, int)):
         return val
+    if isinstance(val, str):
+        return val[:_MAX_CELL_CHARS]
     if isinstance(val, float):
         return round(val, 4)
-    return str(val)
+    return str(val)[:_MAX_CELL_CHARS]
 
 
 def _execute_sync(

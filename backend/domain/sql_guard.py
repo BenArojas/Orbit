@@ -26,6 +26,8 @@ _FORBIDDEN_FUNCTIONS = frozenset({
     "sqlite_compileoption_get",
     "randomblob",
     "zeroblob",
+    "printf",
+    "format",
     "fts5",
 })
 _FORBIDDEN_NODES = (
@@ -49,11 +51,15 @@ class SqlGuardError(ValueError):
 
 
 def _collect_cte_names(tree: exp.Expression) -> set[str]:
-    return {
-        cte.alias_or_name.lower()
-        for cte in tree.find_all(exp.CTE)
-        if cte.alias_or_name
-    }
+    names: set[str] = set()
+    for cte in tree.find_all(exp.CTE):
+        alias = (cte.alias_or_name or "").strip().lower()
+        if not alias:
+            continue
+        if alias.startswith("sqlite_"):
+            raise SqlGuardError(f"CTE name '{alias}' is not allowed.")
+        names.add(alias)
+    return names
 
 
 def _check_tables(tree: exp.Expression, cte_names: set[str]) -> None:

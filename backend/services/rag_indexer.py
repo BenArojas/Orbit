@@ -1,6 +1,7 @@
 """Lazy-automatic incremental indexer syncing Orbit SQLite sources into RagStore."""
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from typing import Any
 
@@ -34,6 +35,8 @@ class RagLazyIndexer:
         self.store = store
         self.embeddings = embeddings or RagEmbeddingClient()
         self._last_sig: tuple[int, bool] | None = None
+        self._last_embed_sig: tuple[int, bool, str] | None = None
+        self._lock = asyncio.Lock()
 
     async def sync_if_needed(
         self,
@@ -45,24 +48,31 @@ class RagLazyIndexer:
         key: str | None = None,
     ) -> int:
         """Sync changed chunks into RagStore and embed missing/changed chunks if allowed."""
-        write_seq = int(getattr(db, "_write_seq", -1))
-        sig = (write_seq, include_usd)
-        all_chunks: list[RagChunk] | None = None
-        if write_seq < 0 or self._last_sig != sig:
-            all_chunks = await _collect_source_chunks(db, include_usd=include_usd)
-            await self.store.sync_chunks(all_chunks)
-            self._last_sig = sig
-        if not allow_embeddings or not provider or not key:
-            return 0
-        embedded = await self.store.embedded_hashes()
-        candidates = all_chunks if all_chunks is not None else await _collect_source_chunks(db, include_usd=include_usd)
-        missing = [c for c in candidates if embedded.get(c.chunk_id) != c.content_hash]
-        if not missing:
-            return 0
-        texts = [f"{c.title}\n{c.content}" for c in missing]
-        vectors = await self.embeddings.embed_texts(texts, provider=provider, key=key)
-        if not vectors:
-            return 0
-        payload = [(c.chunk_id, c.content_hash, vec) for c, vec in zip(missing, vectors)]
-        await self.store.upsert_embeddings(payload)
-        return len(payload)
+        async with self._lock:
+            write_seq = int(getattr(db, "_write_seq", -1))
+            sig = (write_seq, include_usd)
+            all_chunks: list[RagChunk] | None = None
+            if write_seq < 0 or self._last_sig != sig:
+                all_chunks = await _collect_source_chunks(db, include_usd=include_usd)
+                await self.store.sync_chunks(all_chunks)
+                self._last_sig = sig
+                self._last_embed_sig = None
+            if not allow_embeddings or not provider or not key:
+                return 0
+            embed_sig = (write_seq, include_usd, provider)
+            if write_seq >= 0 and self._last_embed_sig == embed_sig:
+                return 0
+            embedded = await self.store.embedded_hashes()
+            candidates = all_chunks if all_chunks is not None else await _collect_source_chunks(db, include_usd=include_usd)
+            missing = [c for c in candidates if embedded.get(c.chunk_id) != c.content_hash]
+            if not missing:
+                self._last_embed_sig = embed_sig
+                return 0
+            texts = [f"{c.title}\n{c.content}" for c in missing]
+            vectors = await self.embeddings.embed_texts(texts, provider=provider, key=key)
+            if not vectors:
+                return 0
+            payload = [(c.chunk_id, c.content_hash, vec) for c, vec in zip(missing, vectors)]
+            await self.store.upsert_embeddings(payload)
+            self._last_embed_sig = embed_sig
+            return len(payload)

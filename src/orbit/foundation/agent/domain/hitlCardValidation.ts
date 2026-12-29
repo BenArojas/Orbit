@@ -83,7 +83,7 @@ export function validateDraftEdits(
   const edits: HitlDraftEdits = {
     horizon: values.horizon,
     risk_budget: values.riskBudget.trim(),
-    ...(triggerTrimmed ? { trigger: triggerTrimmed } : {}),
+    trigger: triggerTrimmed,
     entry: values.entry.trim(),
     stop: values.stop.trim(),
     targets: targetResult.targets,

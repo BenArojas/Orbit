@@ -34,17 +34,26 @@ def _try_load_sqlite_vec(conn: sqlite3.Connection) -> bool:
     """Probe whether `sqlite-vec` can load in the current runtime (handles frozen binaries)."""
     if not hasattr(conn, "enable_load_extension"):
         return False
+    enabled = False
     try:
         import sqlite_vec
 
         conn.enable_load_extension(True)
+        enabled = True
         sqlite_vec.load(conn)
         conn.enable_load_extension(False)
+        enabled = False
         conn.execute("SELECT vec_version()").fetchone()
         return True
     except Exception as exc:  # noqa: BLE001
         log.info("sqlite-vec unavailable (%s); using Polars BLOB cosine fallback.", type(exc).__name__)
         return False
+    finally:
+        if enabled:
+            try:
+                conn.enable_load_extension(False)
+            except sqlite3.Error:
+                pass
 
 
 class RagStore:
@@ -305,16 +314,23 @@ class RagStore:
     def _fts_search_sync(self, query: str, allowed: set[str], *, limit: int) -> list[str]:
         assert self._conn is not None
         expr = build_fts_query(query)
-        if not expr:
+        if not expr or not allowed:
             return []
         try:
             rows = self._conn.execute(
-                "SELECT chunk_id FROM rag_chunks_fts WHERE rag_chunks_fts MATCH ? ORDER BY bm25(rag_chunks_fts) LIMIT ?",
-                (expr, limit * 2),
+                "SELECT chunk_id FROM rag_chunks_fts WHERE rag_chunks_fts MATCH ? ORDER BY bm25(rag_chunks_fts)",
+                (expr,),
             ).fetchall()
         except sqlite3.OperationalError:
             return []
-        return [str(r["chunk_id"]) for r in rows if str(r["chunk_id"]) in allowed][:limit]
+        out: list[str] = []
+        for r in rows:
+            cid = str(r["chunk_id"])
+            if cid in allowed:
+                out.append(cid)
+                if len(out) >= limit:
+                    break
+        return out
 
     def _vec_search_sync(
         self,
@@ -324,26 +340,28 @@ class RagStore:
         limit: int,
     ) -> tuple[list[tuple[str, float]], RagVectorBackend]:
         assert self._conn is not None
-        if not query_vector or len(query_vector) != self.dim:
+        if not query_vector or len(query_vector) != self.dim or not allowed:
             return [], "fts_only"
         if self._vec_loaded:
             blob = pack_vector_f32(query_vector)
             rows = self._conn.execute(
                 "SELECT chunk_id, distance FROM rag_vec0 WHERE embedding MATCH ? AND k = ?",
-                (blob, max(limit * 2, 16)),
+                (blob, max(limit * 4, 32)),
             ).fetchall()
             ranked = [
                 (str(r["chunk_id"]), max(0.0, 1.0 - float(r["distance"])))
                 for r in rows
                 if str(r["chunk_id"]) in allowed
             ][:limit]
-            return ranked, "sqlite_vec"
+            if len(ranked) >= min(limit, len(allowed)):
+                return ranked, "sqlite_vec"
         vec_rows = self._conn.execute(
             "SELECT chunk_id, embedding FROM rag_vectors WHERE dim = ?",
             (self.dim,),
         ).fetchall()
         filtered = [(str(r["chunk_id"]), bytes(r["embedding"])) for r in vec_rows if str(r["chunk_id"]) in allowed]
-        return polars_cosine_top_k(query_vector, filtered, limit=limit), "polars_blob"
+        backend: RagVectorBackend = "sqlite_vec" if self._vec_loaded else "polars_blob"
+        return polars_cosine_top_k(query_vector, filtered, limit=limit), backend
 
     def _fetch_chunks_by_ids(self, chunk_ids: list[str]) -> dict[str, dict[str, Any]]:
         assert self._conn is not None

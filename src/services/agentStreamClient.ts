@@ -94,19 +94,13 @@ function enqueueStreamChunk(
 async function consumeChunks(
   generator: AsyncGenerator<AgentStreamChunk>,
   controller: ReadableStreamDefaultController<OrbitMessageChunk>,
+  state: StreamState,
   signal?: AbortSignal,
-): Promise<StreamState> {
-  const state: StreamState = {
-    streamStarted: false,
-    textStarted: false,
-    deltaCount: 0,
-    finalReply: undefined,
-  };
+): Promise<void> {
   for await (const chunk of generator) {
     signal?.throwIfAborted();
     enqueueStreamChunk(chunk, controller, state);
   }
-  return state;
 }
 
 export function agentStreamToUiChunks(
@@ -121,17 +115,19 @@ export function agentStreamToUiChunks(
   const { unavailableContent, fallback, onChangedReview, signal } = options;
   return new ReadableStream<OrbitMessageChunk>({
     async start(controller) {
-      let state: StreamState = {
+      const state: StreamState = {
         streamStarted: false,
         textStarted: false,
         deltaCount: 0,
         finalReply: undefined,
       };
       try {
-        state = await consumeChunks(generator, controller, signal);
+        await consumeChunks(generator, controller, state, signal);
       } catch (err) {
         if (signal?.aborted) { controller.error(err); return; }
-        state.finalReply = await resolveFallbackReply(fallback, unavailableContent, signal);
+        state.finalReply = state.streamStarted
+          ? { status: "unavailable", content: unavailableContent }
+          : await resolveFallbackReply(fallback, unavailableContent, signal);
       }
       finishUiStream(controller, state, unavailableContent, onChangedReview);
     },

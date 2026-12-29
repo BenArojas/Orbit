@@ -9,6 +9,7 @@ type ProgressListener = (progress: AgentStreamProgress | null) => void;
 
 interface ProgressChannel {
   current: AgentStreamProgress | null;
+  active: Map<string, AgentStreamProgress>;
   listeners: Set<ProgressListener>;
 }
 
@@ -28,19 +29,35 @@ function publishProgress(channel: ProgressChannel, next: AgentStreamProgress | n
   }
 }
 
+function applyProgressEvent(channel: ProgressChannel, event: AgentStreamProgress) {
+  if (event.state === "running") {
+    channel.active.set(event.id, event);
+    publishProgress(channel, event);
+    return;
+  }
+  channel.active.delete(event.id);
+  const remaining = Array.from(channel.active.values());
+  publishProgress(channel, remaining.length > 0 ? remaining[remaining.length - 1] : null);
+}
+
+function clearProgress(channel: ProgressChannel) {
+  channel.active.clear();
+  publishProgress(channel, null);
+}
+
 function createSessionChat(): Chat<OrbitMessage> {
-  const channel: ProgressChannel = { current: null, listeners: new Set() };
+  const channel: ProgressChannel = { current: null, active: new Map(), listeners: new Set() };
   const created = new Chat<OrbitMessage>({
     transport: orbitChatTransport,
     onData(part) {
       if (part.type !== "data-progress") return;
-      publishProgress(channel, part.data.state === "running" ? part.data : null);
+      applyProgressEvent(channel, part.data);
     },
     onFinish() {
-      publishProgress(channel, null);
+      clearProgress(channel);
     },
     onError() {
-      publishProgress(channel, null);
+      clearProgress(channel);
     },
   });
   progressChannels.set(created, channel);
@@ -50,7 +67,7 @@ function createSessionChat(): Chat<OrbitMessage> {
 function stopSessionChat(chat: Chat<OrbitMessage> | undefined) {
   if (!chat) return;
   const channel = progressChannels.get(chat);
-  if (channel) publishProgress(channel, null);
+  if (channel) clearProgress(channel);
   void chat.stop();
 }
 
@@ -59,7 +76,12 @@ export function setSessionProgress(
   progress: AgentStreamProgress | null,
 ): void {
   const channel = progressChannels.get(chat);
-  if (channel) publishProgress(channel, progress);
+  if (!channel) return;
+  if (progress === null) {
+    clearProgress(channel);
+  } else {
+    applyProgressEvent(channel, progress);
+  }
 }
 
 export function subscribeSessionProgress(

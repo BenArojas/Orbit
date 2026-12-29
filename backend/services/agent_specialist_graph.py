@@ -167,6 +167,17 @@ def build_specialist_graph(deps: SpecialistRuntimeDeps):
     return builder.compile()
 
 
+def _initial_specialist_state(index: int, query: SpecialistQueryInput) -> SpecialistGraphState:
+    return {
+        "index": index,
+        "card_id": f"card-{index}-spec-{uuid4().hex[:8]}",
+        "query_input": query.model_dump(mode="json"),
+        "sections": [],
+        "citations": [],
+        "as_of_values": [],
+    }
+
+
 async def stream_specialist_investigation(
     *,
     state: Any,
@@ -185,25 +196,14 @@ async def stream_specialist_investigation(
         yield ("result", {"status": "unavailable", "reason": "invalid_symbol"})
         return
     deps = SpecialistRuntimeDeps(
-        state=state,
-        db=db,
-        mcp=mcp,
-        share_positions=share_positions,
-        memory_level=memory_level,
-        provider=provider,
-        key=key,
+        state=state, db=db, mcp=mcp, share_positions=share_positions,
+        memory_level=memory_level, provider=provider, key=key,
     )
     graph = build_specialist_graph(deps)
-    initial: SpecialistGraphState = {
-        "index": index,
-        "card_id": f"card-{index}-spec-{uuid4().hex[:8]}",
-        "query_input": query.model_dump(mode="json"),
-        "sections": [],
-        "citations": [],
-        "as_of_values": [],
-    }
     final_payload: dict[str, Any] = {"status": "unavailable"}
-    async for mode, chunk in graph.astream(initial, stream_mode=["custom", "updates"]):
+    async for mode, chunk in graph.astream(
+        _initial_specialist_state(index, query), stream_mode=["custom", "updates"],
+    ):
         if mode == "custom" and isinstance(chunk, AgentStreamChunk):
             yield ("chunk", chunk)
         elif mode == "updates" and isinstance(chunk, dict):

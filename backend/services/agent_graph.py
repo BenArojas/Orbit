@@ -24,7 +24,7 @@ from models.agent_hitl import (
     HitlResumeRequest,
 )
 from models.agent_runtime import AgentReply, AgentStreamChunk
-from services.agent_checkpoint_store import ensure_checkpoint_saver
+from services.agent_checkpoint_store import checkpoint_thread_lock, ensure_checkpoint_saver
 from services.agent_hitl_actions import (
     commit_plan_draft,
     commit_price_alert,
@@ -274,32 +274,33 @@ async def stream_hitl_proposal(
 
 
 async def stream_hitl_resume(*, state: Any, db: Any, request: HitlResumeRequest):
-    saver = await ensure_checkpoint_saver(state)
-    graph = build_hitl_graph(saver, _hitl_deps(state, db))
-    config = {"configurable": {"thread_id": request.thread_id}}
-    snap = await graph.aget_state(config)
-    values = snap.values or {}
-    if not snap.interrupts or values.get("interrupt_id") != request.interrupt_id:
+    async with checkpoint_thread_lock(state, request.thread_id):
+        saver = await ensure_checkpoint_saver(state)
+        graph = build_hitl_graph(saver, _hitl_deps(state, db))
+        config = {"configurable": {"thread_id": request.thread_id}}
+        snap = await graph.aget_state(config)
+        values = snap.values or {}
+        if not snap.interrupts or values.get("interrupt_id") != request.interrupt_id:
+            yield AgentStreamChunk(type="done", reply=AgentReply(
+                status="unavailable",
+                content="This confirmation expired or was already completed. Nothing was saved.",
+                thread_id=request.thread_id,
+            ))
+            return
+        resume_payload = {
+            "decision": request.decision,
+            "alert_edits": request.alert_edits.model_dump(exclude_none=True) if request.alert_edits else None,
+            "draft_edits": request.draft_edits.model_dump(exclude_none=True) if request.draft_edits else None,
+        }
+        interrupted = False
+        async for mode, chunk in graph.astream(Command(resume=resume_payload), config=config, stream_mode=["custom", "updates"]):
+            if mode == "custom" and isinstance(chunk, AgentStreamChunk):
+                yield chunk
+            elif mode == "updates" and isinstance(chunk, dict) and "__interrupt__" in chunk:
+                interrupted = True
+        final_values = (await graph.aget_state(config)).values or {}
+        summary = str(final_values.get("summary") or "Completed.")
+        status: Literal["awaiting_confirmation", "answered"] = "awaiting_confirmation" if interrupted else "answered"
         yield AgentStreamChunk(type="done", reply=AgentReply(
-            status="unavailable",
-            content="This confirmation expired or was already completed. Nothing was saved.",
-            thread_id=request.thread_id,
+            status=status, content=summary, thread_id=request.thread_id, interrupt_id=final_values.get("interrupt_id"),
         ))
-        return
-    resume_payload = {
-        "decision": request.decision,
-        "alert_edits": request.alert_edits.model_dump(exclude_none=True) if request.alert_edits else None,
-        "draft_edits": request.draft_edits.model_dump(exclude_none=True) if request.draft_edits else None,
-    }
-    interrupted = False
-    async for mode, chunk in graph.astream(Command(resume=resume_payload), config=config, stream_mode=["custom", "updates"]):
-        if mode == "custom" and isinstance(chunk, AgentStreamChunk):
-            yield chunk
-        elif mode == "updates" and isinstance(chunk, dict) and "__interrupt__" in chunk:
-            interrupted = True
-    final_values = (await graph.aget_state(config)).values or {}
-    summary = str(final_values.get("summary") or "Completed.")
-    status: Literal["awaiting_confirmation", "answered"] = "awaiting_confirmation" if interrupted else "answered"
-    yield AgentStreamChunk(type="done", reply=AgentReply(
-        status=status, content=summary, thread_id=request.thread_id, interrupt_id=final_values.get("interrupt_id"),
-    ))

@@ -268,6 +268,14 @@ async def save_selected_thesis_drafts(
         (str(uuid4()), PlanDraft.model_validate(drafts_by_name[name]))
         for name in selected
     ]
+    policy = await db.guardrails_policy() if hasattr(db, "guardrails_policy") else None
+    max_risk = getattr(policy, "max_risk", None)
+    if max_risk is not None:
+        for _, draft in rows:
+            if draft.risk_budget > max_risk:
+                raise ValueError(
+                    f"Risk budget (${draft.risk_budget}) exceeds your current max risk guardrail (${max_risk})."
+                )
     await db.save_engine_plans_atomic(
         [(pid, None, draft.model_dump(mode="json")) for pid, draft in rows]
     )

@@ -35,6 +35,7 @@ export function extractChartSeries(
   const out: ChartDatum[] = [];
   for (const row of rows) {
     const rawY = row[chart.y_key];
+    if (rawY === null || rawY === undefined || rawY === "" || typeof rawY === "boolean") continue;
     const numY = typeof rawY === "number" ? rawY : Number(rawY);
     if (!Number.isFinite(numY)) continue;
     const rawX = row[chart.x_key];

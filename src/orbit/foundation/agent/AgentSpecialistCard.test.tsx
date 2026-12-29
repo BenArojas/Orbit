@@ -104,4 +104,48 @@ describe("SpecialistInvestigationCard", () => {
     expect(screen.getByText("Read-only · Positions private · Memory off")).toBeInTheDocument();
     expect(screen.queryByText("Cited local history")).not.toBeInTheDocument();
   });
+
+  it("keeps active specialist progress visible until all concurrent workers finish", async () => {
+    const { getOrCreateSessionChat, setSessionProgress, subscribeSessionProgress } = await import(
+      "./domain/conversationStore"
+    );
+    const chat = getOrCreateSessionChat("spec-progress-test", "NVDA");
+    const observed: Array<string | null> = [];
+    const unsub = subscribeSessionProgress(chat, (p) => observed.push(p ? p.id : null));
+
+    setSessionProgress(chat, {
+      id: "progress-0-spec-playbooks",
+      tool: "run_specialist_investigation",
+      symbol: "NVDA",
+      label: "Checking NVDA playbooks",
+      state: "running",
+    });
+    setSessionProgress(chat, {
+      id: "progress-0-spec-memory",
+      tool: "run_specialist_investigation",
+      symbol: "NVDA",
+      label: "Searching NVDA trade memory",
+      state: "running",
+    });
+    // Fast worker finishes first — slower playbooks worker must stay visible!
+    setSessionProgress(chat, {
+      id: "progress-0-spec-memory",
+      tool: "run_specialist_investigation",
+      symbol: "NVDA",
+      label: "Searched NVDA trade memory",
+      state: "done",
+    });
+    expect(observed[observed.length - 1]).toBe("progress-0-spec-playbooks");
+
+    // Once the last worker finishes, progress clears cleanly to null.
+    setSessionProgress(chat, {
+      id: "progress-0-spec-playbooks",
+      tool: "run_specialist_investigation",
+      symbol: "NVDA",
+      label: "Checked NVDA playbooks",
+      state: "done",
+    });
+    expect(observed[observed.length - 1]).toBeNull();
+    unsub();
+  });
 });

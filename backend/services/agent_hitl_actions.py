@@ -106,13 +106,16 @@ async def _resolve_conid(symbol: str, reads: Any, db: Any) -> int | None:
 
 
 async def _refresh_stream_alerts(scanner: Any) -> None:
+    import logging
+    import sqlite3
+
     stream = getattr(scanner, "stream_alerts", None)
     refresh = getattr(stream, "refresh_rules", None)
     if callable(refresh):
         try:
             await refresh()
-        except Exception:
-            pass
+        except (RuntimeError, ValueError, TypeError, OSError, TimeoutError, sqlite3.Error) as exc:
+            logging.getLogger(__name__).warning("Failed to refresh stream alerts after save: %s", exc)
 
 
 def _unavailable_alert(

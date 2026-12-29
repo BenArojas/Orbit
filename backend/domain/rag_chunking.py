@@ -8,14 +8,17 @@ from typing import Any
 
 from models.agent_rag import RagChunk, RagSourceKind
 
-_ACCOUNT_ID_RE = re.compile(r"\b(?:D?[UF]|I)\d{5,}\b")
+_ACCOUNT_ID_RE = re.compile(r"\b(?:D?[UF]|I)\d{5,}\b", re.IGNORECASE)
+_USD_AMOUNT_RE = re.compile(r"[+-]?\$[0-9][0-9,]*(?:\.[0-9]+)?")
 _MAX_CHUNK_CHARS = 650
 _CHUNK_OVERLAP = 80
 
 
-def redact_rag_text(text: str) -> str:
-    """Strip broker account identifiers and normalize whitespace."""
+def redact_rag_text(text: str, *, include_usd: bool = True) -> str:
+    """Strip broker account identifiers, optional USD figures, and normalize whitespace."""
     cleaned = _ACCOUNT_ID_RE.sub("[account]", text or "")
+    if not include_usd:
+        cleaned = _USD_AMOUNT_RE.sub("[usd]", cleaned)
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
@@ -147,7 +150,8 @@ def chunks_from_debriefs(debriefs: list[dict[str, Any]], *, include_usd: bool = 
             if isinstance(chk, dict) and chk.get("title"):
                 parts.append(f"Check ({chk.get('category', 'note')}): {chk['title']} — {chk.get('detail', '')}")
         if row.get("content"):
-            parts.append(f"Coaching summary: {row['content']}")
+            summary_text = redact_rag_text(str(row["content"]), include_usd=include_usd)
+            parts.append(f"Coaching summary: {summary_text}")
         chunks.extend(_make_chunks(
             source_kind="debrief",
             source_id=session_date,

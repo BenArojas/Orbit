@@ -188,3 +188,71 @@ async def test_stream_turn_dispatches_specialist_investigation_end_to_end(runtim
     done = next(e["reply"] for e in events if e.get("type") == "done")
     assert done["status"] == "answered"
     assert "AAPL checks completed" in done["content"]
+
+
+@pytest.mark.asyncio
+async def test_live_product_data_and_catalysts_wiring_plus_worker_isolation(runtime):  # noqa: F811
+    from exceptions import IBKRConnectionError
+    from models.catalysts import CatalystSnapshot
+
+    _, app, _, _ = runtime
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+
+    class StubProductData:
+        async def get_conid(self, symbol: str, sec_type: str = "STK") -> int:
+            assert symbol == "MSFT" and sec_type == "STK"
+            return 272093
+
+    class StubCatalysts:
+        async def get_catalyst(self, conid: int, *, symbol: str | None = None) -> CatalystSnapshot:
+            assert conid == 272093 and symbol == "MSFT"
+            return CatalystSnapshot(
+                conid=272093,
+                symbol="MSFT",
+                earnings_date=tomorrow,
+                days_to_earnings=1,
+                earnings_status="available",
+                recent_news_count_24h=2,
+                latest_headline="MSFT cloud revenue beats estimates",
+                source="ibkr_wsh",
+                as_of="2026-12-29T18:00:00+00:00",
+            )
+
+    class FailingMcp:
+        async def call(self, name: str, args: dict):
+            raise IBKRConnectionError("TWS disconnected")
+
+    app.state.product_data = StubProductData()
+    app.state.catalysts = StubCatalysts()
+    app.state.tws_adapter = SimpleNamespace(
+        is_connected=lambda: True,
+        get_reconciliation=lambda: SimpleNamespace(
+            positions=[SimpleNamespace(symbol="MSFT", conid=272093, position=10, market_value=4200)]
+        ),
+    )
+
+    chunks = []
+    async for kind, val in stream_specialist_investigation(
+        state=app.state,
+        db=app.state.db,
+        mcp=FailingMcp(),
+        raw_args=json.dumps({"symbol": "MSFT", "playbook_id": None, "focus": "full"}),
+        share_positions=True,
+        memory_level=0,
+        index=0,
+    ):
+        if kind == "chunk":
+            chunks.append(val)
+
+    card = next(c.card for c in chunks if c.type == "card" and c.card)
+    by_spec = {s.specialist: s for s in card.sections}
+    # Failing playbook worker degrades cleanly instead of crashing the stream.
+    assert by_spec["playbooks"].severity == "unavailable"
+    # Live product_data.get_conid + catalysts.get_catalyst populate earnings & 24h news.
+    assert by_spec["catalysts"].severity == "risk"
+    assert any("MSFT cloud revenue beats estimates" in line for line in by_spec["catalysts"].details)
+    # Opt-in share_positions=True flags existing MSFT exposure.
+    assert by_spec["portfolio_risk"].severity == "risk"
+    assert "Already holding MSFT" in by_spec["portfolio_risk"].headline
+    assert card.verdict == "high_risk"
+
