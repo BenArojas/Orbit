@@ -6,7 +6,11 @@ export type InlineToolName =
   | "playbook_evaluation"
   | "propose_price_alert"
   | "propose_plan_draft"
-  | "start_thesis_builder";
+  | "start_thesis_builder"
+  | "search_trading_memory";
+
+export type RagSourceKind = "trade" | "debrief" | "playbook";
+export type RagVectorBackend = "sqlite_vec" | "polars_blob" | "fts_only";
 
 export type HitlCardState =
   | "pending_confirm"
@@ -206,10 +210,41 @@ export interface HitlResolutionInput {
   thesis_edits?: ThesisResumeEdits;
 }
 
+export interface RagCitationTarget {
+  kind: RagSourceKind;
+  source_id: string;
+  symbol?: string | null;
+  session_date?: string | null;
+  playbook_id?: string | null;
+}
+
+export interface RagCitationItem {
+  ref: number;
+  chunk_id: string;
+  source_kind: RagSourceKind;
+  title: string;
+  symbol?: string | null;
+  as_of?: string | null;
+  excerpt: string;
+  relevance: "high" | "medium";
+  target: RagCitationTarget;
+}
+
+export interface RagCitationsCard {
+  kind: "rag_citations";
+  id: string;
+  query: string;
+  status: InlineCardStatus;
+  backend: RagVectorBackend;
+  citations: RagCitationItem[];
+  note?: string | null;
+}
+
 export type AgentInlineCard =
   | MarketQuoteCard
   | TickerTechnicalsCard
   | PlaybookEvaluationCard
   | HitlAlertCard
   | HitlDraftCard
-  | ThesisBuilderCard;
+  | ThesisBuilderCard
+  | RagCitationsCard;

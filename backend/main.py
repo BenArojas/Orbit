@@ -30,6 +30,9 @@ from exceptions import (
 )
 from services.agent_keychain import KeyStore
 from services.agent_checkpoint_store import AgentCheckpointStore
+from services.rag_embeddings import RagEmbeddingClient
+from services.rag_indexer import RagLazyIndexer
+from services.rag_store import RagStore
 from services.agent_checkins import CheckIns
 from services.agent_mcp_reads import MarketReads
 from services.agent_mcp_transport import start_mcp, stop_mcp
@@ -139,6 +142,10 @@ async def lifespan(app: FastAPI):
     app.state.agent_checkins = CheckIns()
     app.state.agent_checkpoints = AgentCheckpointStore()
     await app.state.agent_checkpoints.open()
+    app.state.rag_store = RagStore()
+    await app.state.rag_store.open()
+    app.state.rag_embeddings = RagEmbeddingClient()
+    app.state.rag_indexer = RagLazyIndexer(app.state.rag_store, app.state.rag_embeddings)
     try:
         app.state.agent_mcp = await start_mcp(app.state.agent_market)
     except (OSError, ValueError):
@@ -150,6 +157,7 @@ async def lifespan(app: FastAPI):
     finally:
         await app.state.agent_comparison_challenge.aclose()
         await app.state.agent_checkpoints.close()
+        await app.state.rag_store.close()
         if app.state.agent_mcp:
             await stop_mcp(app.state.agent_mcp)
 

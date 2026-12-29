@@ -20,6 +20,7 @@ from models.agent_challenge import (
     ChallengeRequest,
 )
 from models.agent_hitl import HitlResumeRequest
+from models.agent_rag import RagIndexStatus
 from models.agent_runtime import (
     AgentModelCatalog, AgentReply, AgentSettings, AgentStatus, AgentStreamChunk, AgentTurn, CheckInPage,
     CritiqueRequest, CritiqueResponse, DebriefRequest, DebriefResponse, KeyInput, ProviderId, ProviderSelection,
@@ -30,7 +31,9 @@ from services.agent_chat_history import answered_turn, history_scope, prior_dial
 from services.agent_checkins import list_checkins
 from services.agent_coaching import run_devils_advocate, run_eod_debrief
 from services.agent_graph import stream_hitl_proposal, stream_hitl_resume
+from services.agent_rag_graph import stream_rag_search
 from services.agent_thesis_graph import stream_thesis_builder, stream_thesis_resume
+from services.rag_store import ensure_rag_store
 from services.agent_keychain import KeychainUnavailable
 from services.agent_memory import behavioral_memory_preview, memory_preview
 from services.agent_model_catalog import MODEL_POLICY, CatalogChecks, CatalogUnavailable, model_readiness
@@ -119,9 +122,32 @@ START_THESIS_TOOL = {
     },
     "strict": True,
 }
+SEARCH_MEMORY_TOOL = {
+    "type": "function",
+    "name": "search_trading_memory",
+    "description": "Search the user's local Orbit trade history, journal notes, end-of-day debriefs, and playbook notes with clickable citations.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string"},
+            "source_kinds": {
+                "type": ["array", "null"],
+                "items": {"type": "string", "enum": ["trade", "debrief", "playbook"]},
+            },
+            "symbol": {"type": ["string", "null"]},
+            "playbook_id": {"type": ["string", "null"], "enum": ["lpb", "bo", "bor", "ath", "orb", None]},
+            "limit": {"type": ["integer", "null"]},
+        },
+        "required": ["query", "source_kinds", "symbol", "playbook_id", "limit"],
+        "additionalProperties": False,
+    },
+    "strict": True,
+}
 TOOLS = [QUOTE_TOOL, TECHNICALS_TOOL, PLAYBOOK_TOOL]
-STREAM_TOOLS = [*TOOLS, PROPOSE_ALERT_TOOL, PROPOSE_DRAFT_TOOL, START_THESIS_TOOL]
+LOCAL_STREAM_TOOLS = [SEARCH_MEMORY_TOOL, PROPOSE_ALERT_TOOL, PROPOSE_DRAFT_TOOL, START_THESIS_TOOL]
+STREAM_TOOLS = [*TOOLS, *LOCAL_STREAM_TOOLS]
 ALLOWED_TOOLS = {"market_quote", "ticker_technicals", "playbook_evaluation"}
+RAG_TOOLS = {"search_trading_memory"}
 HITL_TOOLS = {"propose_price_alert", "propose_plan_draft", "start_thesis_builder"}
 
 
@@ -247,6 +273,12 @@ async def key_delete(request: Request, provider: ProviderId = "openai"):
 @router.get("/check-ins")
 async def checkins(request: Request) -> CheckInPage:
     return CheckInPage(items=await list_checkins(request.app.state))
+
+
+@router.get("/rag/status", response_model=RagIndexStatus)
+async def rag_status(request: Request) -> RagIndexStatus:
+    store = await ensure_rag_store(request.app.state)
+    return await store.status()
 
 
 @router.post("/turn", response_model_exclude_none=True)
@@ -412,7 +444,8 @@ def _valid_stream_tool_calls(calls: tuple[tuple[str, str], ...], mcp: Any) -> bo
     if len(hitl) > 1:
         return False
     reads = [name for name, _ in calls if name in ALLOWED_TOOLS]
-    if len(hitl) + len(reads) != len(calls):
+    rags = [name for name, _ in calls if name in RAG_TOOLS]
+    if len(hitl) + len(reads) + len(rags) != len(calls):
         return False
     return not reads or mcp is not None
 
@@ -528,11 +561,27 @@ async def _stream_pending_calls(
         yield _ndjson_line(AgentStreamChunk(type="done", reply=AgentReply(status="blocked", content=BLOCKED)))
         return
     read_calls = tuple(c for c in pending_calls if c[0] in ALLOWED_TOOLS)
+    rag_calls = tuple(c for c in pending_calls if c[0] in RAG_TOOLS)
     hitl_calls = tuple(c for c in pending_calls if c[0] in HITL_TOOLS)
     tool_results: list[tuple[str, Any]] = []
     if read_calls:
         async for line in _stream_tool_calls(prepared.mcp, read_calls, tool_results):
             yield line
+    for offset, (name, raw_args) in enumerate(rag_calls, start=len(read_calls)):
+        async for event_kind, event_val in stream_rag_search(
+            state=state,
+            db=db,
+            raw_args=raw_args,
+            memory_level=prepared.settings.memory_level,
+            index=offset,
+            provider=prepared.connection.provider,
+            key=prepared.key,
+            include_usd=prepared.settings.share_positions,
+        ):
+            if event_kind == "chunk":
+                yield _ndjson_line(event_val)
+            else:
+                tool_results.append((name, event_val))
     if hitl_calls:
         name, raw_args = hitl_calls[0]
         if name == "start_thesis_builder":
@@ -555,7 +604,7 @@ async def _stream_chat_turn(value: AgentTurn, state: Any, db: Any):
     if isinstance(prepared, AgentReply):
         yield _ndjson_line(AgentStreamChunk(type="done", reply=prepared))
         return
-    tools = STREAM_TOOLS if prepared.mcp else [PROPOSE_ALERT_TOOL, PROPOSE_DRAFT_TOOL, START_THESIS_TOOL]
+    tools = STREAM_TOOLS if prepared.mcp else LOCAL_STREAM_TOOLS
     req_data = {**prepared.data, "tools": tools} if prepared.connection.supports_tools else prepared.data
     parts: list[str] = []
     pending_calls: tuple[tuple[str, str], ...] = ()

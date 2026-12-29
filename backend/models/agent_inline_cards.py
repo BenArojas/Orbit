@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 from models.agent_hitl import HitlAlertCard, HitlDraftCard
+from models.agent_rag import RagCitationsCard
 from models.agent_thesis_builder import ThesisBuilderCard
 
 CardStatus = Literal["available", "partial", "unavailable"]
@@ -17,6 +18,7 @@ InlineToolName = Literal[
     "propose_price_alert",
     "propose_plan_draft",
     "start_thesis_builder",
+    "search_trading_memory",
 ]
 
 
@@ -95,6 +97,12 @@ class PlaybookEvaluationCard(BaseModel):
 
 
 AgentInlineCard = Annotated[
-    MarketQuoteCard | TickerTechnicalsCard | PlaybookEvaluationCard | HitlAlertCard | HitlDraftCard | ThesisBuilderCard,
+    MarketQuoteCard
+    | TickerTechnicalsCard
+    | PlaybookEvaluationCard
+    | HitlAlertCard
+    | HitlDraftCard
+    | ThesisBuilderCard
+    | RagCitationsCard,
     Field(discriminator="kind"),
 ]

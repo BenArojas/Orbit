@@ -310,7 +310,17 @@ async def run_eod_debrief(state, db, *, session_date: str | None, include_ai: bo
             shared, used_mem = bool(final_share and positions is not None), bool(final_mem and memory is not None)
         except (KeychainUnavailable, ProviderUnavailable, TimeoutError, RuntimeError):
             status, content = "unavailable", f"AI provider unavailable. {fallback}"
-    return DebriefResponse(
+    response = DebriefResponse(
         status=status, metrics=metrics, content=content, checks=checks,
         shared_positions=shared, used_memory=used_mem,
     )
+    if account_hash and hasattr(db, "upsert_agent_debrief"):
+        await db.upsert_agent_debrief(
+            account_hash=account_hash,
+            session_date=target_day,
+            status=status,
+            content=content,
+            metrics=metrics.model_dump(mode="json"),
+            checks=[c.model_dump(mode="json") for c in checks],
+        )
+    return response

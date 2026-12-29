@@ -191,6 +191,25 @@ def plan_engine_indexes(conn: sqlite3.Connection) -> None:
     """)
 
 
+def agent_debriefs(conn: sqlite3.Connection) -> None:
+    execute_schema(conn, """
+        CREATE TABLE agent_debriefs (
+            id TEXT PRIMARY KEY,
+            account_hash TEXT NOT NULL,
+            session_date TEXT NOT NULL,
+            status TEXT NOT NULL,
+            content TEXT NOT NULL,
+            metrics_json TEXT NOT NULL,
+            checks_json TEXT NOT NULL DEFAULT '[]',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (account_hash, session_date)
+        );
+        CREATE INDEX IF NOT EXISTS idx_agent_debriefs_date
+            ON agent_debriefs (session_date DESC);
+    """)
+
+
 def _check(conn: sqlite3.Connection) -> None:
     if [row[0] for row in conn.execute("PRAGMA integrity_check")] != ["ok"]:
         raise sqlite3.DatabaseError("Migration integrity check failed")

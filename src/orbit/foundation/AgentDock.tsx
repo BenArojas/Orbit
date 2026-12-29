@@ -5,7 +5,7 @@ import { Pin, X } from "lucide-react";
 import type { WorkspaceAction } from "@/types/agentActions";
 import type { NativeControl } from "@/types/agentControls";
 import type { AgentDockTab } from "@/types/agentDock";
-import type { AgentStreamProgress, HitlResolutionInput } from "@/types/agentInlineCards";
+import type { AgentStreamProgress, HitlResolutionInput, RagCitationTarget } from "@/types/agentInlineCards";
 import type { RegisteredReview, ReviewFinding } from "@/types/agentReview";
 import type { DockExchange } from "@/types/orbitChat";
 import { AgentCoachingCard } from "./agent/AgentCoachingCard";
@@ -48,6 +48,7 @@ interface AgentDockProps {
   onClose: () => void;
   onTogglePin: () => void;
   onRestoreFocus: () => void;
+  onOpenCitation?: (target: RagCitationTarget) => void;
 }
 
 function useOverlayDialog(open: boolean, overlay: boolean, restoreFocus: () => void) {
@@ -128,26 +129,28 @@ function CompactReviewBanner({ target, review, onInspectRules, onClear }: {
   </section>;
 }
 
-function CopilotThreadItem({ item, showProgress, progress, onDraftPrompt, onResolveHitl }: {
+function CopilotThreadItem({ item, showProgress, progress, onDraftPrompt, onResolveHitl, onOpenCitation }: {
   item: DockExchange; showProgress: boolean; progress: AgentStreamProgress | null;
   onDraftPrompt: (prompt: string) => void; onResolveHitl: (input: HitlResolutionInput) => void;
+  onOpenCitation?: (target: RagCitationTarget) => void;
 }) {
   const answerText = item.reply?.content ?? item.streamingText;
   const cards = item.cards ?? [];
   const showPending = !answerText && !item.reply && cards.length === 0 && !showProgress;
   return <li>
     <p className="dock-message dock-question"><span className="sr-only">You: </span>{item.question}</p>
-    {cards.length > 0 && <AgentInlineCardList cards={cards} onDraftPrompt={onDraftPrompt} onResolveHitl={onResolveHitl} />}
+    {cards.length > 0 && <AgentInlineCardList cards={cards} onDraftPrompt={onDraftPrompt} onResolveHitl={onResolveHitl} onOpenCitation={onOpenCitation} />}
     {showProgress && progress && <AgentProgressPill progress={progress} />}
     {answerText ? <AgentAnswer content={answerText} /> : (showPending ? <p className="dock-pending">Thinking…</p> : null)}
   </li>;
 }
 
-function CopilotTabPanel({ reviewTarget, review, thread, progress, progressTargetCardId, sending, starters, onInspectRules, onClear, onDraftPrompt, onResolveHitl }: {
+function CopilotTabPanel({ reviewTarget, review, thread, progress, progressTargetCardId, sending, starters, onInspectRules, onClear, onDraftPrompt, onResolveHitl, onOpenCitation }: {
   reviewTarget?: RegisteredReview; review: ReturnType<typeof useAgentReview>;
   thread: readonly DockExchange[]; progress: AgentStreamProgress | null; progressTargetCardId: string | null;
   sending: boolean; starters: ReactNode; onInspectRules: () => void; onClear: () => void;
   onDraftPrompt: (prompt: string) => void; onResolveHitl: (input: HitlResolutionInput) => void;
+  onOpenCitation?: (target: RagCitationTarget) => void;
 }) {
   const reviewExchanges = reviewTarget ? review.dialogue.exchanges : [];
   return <div className="dock-tabpanel-stack" role="log" aria-label="Conversation">
@@ -155,7 +158,7 @@ function CopilotTabPanel({ reviewTarget, review, thread, progress, progressTarge
     {thread.length > 0 && <ol className="dock-thread-list" aria-busy={sending}>{thread.map((item, idx) => {
       const hasTarget = progressTargetCardId ? (item.cards ?? []).some((c) => c.id === progressTargetCardId) : idx === thread.length - 1;
       return <CopilotThreadItem key={item.id} item={item} showProgress={Boolean(progress) && hasTarget} progress={progress}
-        onDraftPrompt={onDraftPrompt} onResolveHitl={onResolveHitl} />;
+        onDraftPrompt={onDraftPrompt} onResolveHitl={onResolveHitl} onOpenCitation={onOpenCitation} />;
     })}</ol>}
     {reviewExchanges.length > 0 && <ol className="dock-thread-list agent-review-exchanges">{reviewExchanges.map(({ id, question, reply }) => <li key={id}>
       <p className="dock-message dock-question"><span className="sr-only">You: </span>{question}</p>
@@ -261,6 +264,7 @@ function DockBody(props: {
   occupied: boolean; brokerScope?: string; coaching: ReturnType<typeof useAgentCoaching>;
   includeHistory: boolean; controls?: ReturnType<typeof useAgentContext>["controls"];
   onClear: () => void; onDraftPrompt: (prompt: string) => void; onResolveHitl: (input: HitlResolutionInput) => void;
+  onOpenCitation?: (target: RagCitationTarget) => void;
   onFocus: (f: ReviewFinding) => void; onOpen: (a: WorkspaceAction) => void;
   onMorningBrief: () => void; onDebrief: () => void;
   scroll: React.RefObject<HTMLDivElement | null>; onScroll: () => void;
@@ -271,7 +275,7 @@ function DockBody(props: {
     {activeTab === "copilot" && <CopilotTabPanel reviewTarget={reviewTarget} review={review} thread={thread} progress={progress}
       progressTargetCardId={progressTargetCardId} sending={sending}
       starters={starters} onInspectRules={() => setActiveTab("audit")} onClear={props.onClear}
-      onDraftPrompt={props.onDraftPrompt} onResolveHitl={props.onResolveHitl} />}
+      onDraftPrompt={props.onDraftPrompt} onResolveHitl={props.onResolveHitl} onOpenCitation={props.onOpenCitation} />}
     {activeTab === "audit" && (reviewTarget
       ? <AgentReviewCard target={reviewTarget} review={review} connected={connected} provider={provider} occupied={occupied}
           onClear={props.onClear} onFocus={props.onFocus} onOpen={props.onOpen} starters={starters}
@@ -341,7 +345,7 @@ export function AgentDock(props: AgentDockProps) {
   return <DockFrame open={open} overlay={overlay} onClose={onClose} onRestoreFocus={nav.restoreFocus} resizeHandle={!overlay ? <AgentDockResizeHandle resize={resize} /> : undefined}>
     <DockHeading ticker={ticker} pinned={pinned} overlay={overlay} onClose={onClose} onTogglePin={onTogglePin} />
     <AgentDockTabs activeTab={activeTab} onSelectTab={setActiveTab} auditCount={review.current?.findings.length ?? 0} />
-    <DockBody activeTab={activeTab} setActiveTab={setActiveTab} reviewTarget={reviewTarget} review={review} thread={thread} progress={progress} progressTargetCardId={progressTargetCardId} sending={sending} starters={starters} connected={connected} provider={provider} occupied={occupied} brokerScope={brokerScope} coaching={coaching} includeHistory={context.includeHistory} controls={context.controls} onClear={clearCtx} onDraftPrompt={draftPrompt} onResolveHitl={resolveHitl} onFocus={nav.focusEvidence} onOpen={nav.openedWorkspace} onMorningBrief={runMorning} onDebrief={runEod} scroll={scroll} onScroll={onConversationScroll} />
+    <DockBody activeTab={activeTab} setActiveTab={setActiveTab} reviewTarget={reviewTarget} review={review} thread={thread} progress={progress} progressTargetCardId={progressTargetCardId} sending={sending} starters={starters} connected={connected} provider={provider} occupied={occupied} brokerScope={brokerScope} coaching={coaching} includeHistory={context.includeHistory} controls={context.controls} onClear={clearCtx} onDraftPrompt={draftPrompt} onResolveHitl={resolveHitl} onOpenCitation={props.onOpenCitation} onFocus={nav.focusEvidence} onOpen={nav.openedWorkspace} onMorningBrief={runMorning} onDebrief={runEod} scroll={scroll} onScroll={onConversationScroll} />
     <AgentComposerPod context={context} onClearChat={clearChat} placeholder={placeholder} message={message} setMessage={setMessage} input={input} sending={sending || review.pending === "explanation"} connected={connected && !coaching.pending && review.pending !== "explanation"} onSubmit={submit} />
     <DockFooterBar provider={provider} occupied={occupied} reviewPending={!!review.pending} brokerScope={brokerScope} coachingPending={coaching.pending} onMorningBrief={runMorning} onDebrief={runEod} />
   </DockFrame>;

@@ -2,7 +2,7 @@ import { useControlRegistry } from "./agent/useVisibleControls";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useShellShortcuts } from "./useShellShortcuts";
 import { ShellHeader } from "./ShellHeader";
-import { Outlet } from "react-router-dom";
+import { Outlet, useNavigate } from "react-router-dom";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "@/lib/query";
 import { Toaster } from "@/components/ui/Toaster";
@@ -14,6 +14,8 @@ import { clampDockWidth } from "./agent/domain/dockBentoMetrics";
 import { useFoundationPreferences } from "./preferences";
 import type { CoachingTrigger } from "./agent/useAgentCoaching";
 import type { AgentPromptRequest } from "./agent/useAgentPromptDraft";
+import type { RagCitationTarget } from "@/types/agentInlineCards";
+import { citationRoute } from "./agent/domain/citationNavigation";
 import { AgentDock } from "./AgentDock";
 import { useAgentReviewWorkspace } from "./agent/useAgentReviewWorkspace";
 import { DailyRoutineDrawer } from "./routine/DailyRoutineDrawer";
@@ -26,6 +28,7 @@ import "./foundation.css";
 export { destinations } from "./destinations";
 
 function ShellWorkspace() {
+  const navigate = useNavigate();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [routineOpen, setRoutineOpen] = useState(false);
   const [agentTicker, setAgentTicker] = useState<string | null>(null);
@@ -76,7 +79,8 @@ function ShellWorkspace() {
         registerControls: controls.registerControls, registerReview: review.registerReview, openReview: review.openReview }} /></main>
       <AgentDock visibleControls={controls.visible} open={agent.open} overlay={agent.overlay} pinned={agent.pinned} ticker={agentTicker} brokerScope={brokerScope}
         reviewTarget={review.current} reviewRun={review.run} onClearReview={review.clear}
-        coachingRequest={coachingRequest} promptRequest={promptRequest} onClose={agent.close} onTogglePin={agent.togglePin} onRestoreFocus={agent.restoreFocus} />
+        coachingRequest={coachingRequest} promptRequest={promptRequest} onClose={agent.close} onTogglePin={agent.togglePin} onRestoreFocus={agent.restoreFocus}
+        onOpenCitation={(target: RagCitationTarget) => { navigate(citationRoute(target)); if (agent.overlay) agent.close(); }} />
     </div>
     <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
     <Toaster theme={theme} style={{

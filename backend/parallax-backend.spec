@@ -22,6 +22,9 @@ pandas_ta_datas, pandas_ta_binaries, pandas_ta_hiddenimports = collect_all("pand
 # pandas optional extensions / data files
 pandas_datas, pandas_binaries, pandas_hiddenimports = collect_all("pandas")
 
+# sqlite-vec native loadable extension for local RAG vector search
+sqlite_vec_datas, sqlite_vec_binaries, sqlite_vec_hiddenimports = collect_all("sqlite_vec")
+
 # The separate MCP listener uses the library only, not its CLI.
 
 a = Analysis(
@@ -30,10 +33,12 @@ a = Analysis(
     binaries=[
         *pandas_ta_binaries,
         *pandas_binaries,
+        *sqlite_vec_binaries,
     ],
     datas=[
         *pandas_ta_datas,
         *pandas_datas,
+        *sqlite_vec_datas,
     ],
     hiddenimports=[
         # ── Uvicorn (most submodules resolved via string at runtime) ──────
@@ -86,6 +91,7 @@ a = Analysis(
         # ── Third-party ───────────────────────────────────────────────────
         *pandas_ta_hiddenimports,
         *pandas_hiddenimports,
+        *sqlite_vec_hiddenimports,
 
 
 
