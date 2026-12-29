@@ -349,3 +349,9 @@ actually run.
 - PUT /agent/settings rejects a change to a known retired or incompatible model
   before persistence. An unchanged legacy connection can still edit privacy
   preferences. A missing catalog alone does not prohibit custom IDs.
+
+
+## Agent Local RAG & Read-Only Review Analytics (Thread 2)
+
+- **Local Hybrid RAG (`search_trading_memory`):** Runs a standalone LangGraph `retrieve → grade → cite` workflow (`LANGSMITH_TRACING=false`) against a dedicated sibling SQLite WAL index (`agent_rag.db`, FTS5 + `sqlite-vec` with automatic Polars `BLOB` cosine fallback). Syncing is lazy-automatic (no new mutation routes). Account IDs are stripped, raw USD figures are excluded unless `share_positions=True`, and `memory_level == 0` disables both external embeddings and memory search.
+- **Safe Read-Only NL-to-SQL (`analyze_review_sql`):** Runs a standalone LangGraph `generate_sql → execute_sql → render_card` workflow (max 1 bounded retry) against a lazily materialized flat read-only snapshot (`agent_analytics.db`) exposing only `review_trades`, `review_debriefs`, and `review_playbooks`. Every query is enforced by a 4-layer read-only defense: (1) `sqlglot` AST single-`SELECT` + table/function allowlist + `LIMIT <= 200`, (2) SQLite `mode=ro` URI + `PRAGMA query_only = ON`, (3) `sqlite3.Connection.set_authorizer` allowing only `SQLITE_SELECT`, `SQLITE_READ` on the 3 allowlisted tables, and safe scalar/aggregate functions, and (4) `set_progress_handler` step/timeout abort + 200-row cap. `memory_level == 0` blocks execution, and USD columns remain `NULL` unless `share_positions=True`.

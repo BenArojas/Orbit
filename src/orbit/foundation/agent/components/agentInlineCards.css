@@ -730,3 +730,145 @@
   font-size: var(--dock-text-meta);
   color: var(--ink2);
 }
+
+/* Read-only Review NL-to-SQL analytics card */
+.agent-analytics-toggle {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.agent-analytics-bars {
+  display: grid;
+  gap: 6px;
+}
+
+.agent-analytics-bar-row {
+  display: grid;
+  grid-template-columns: minmax(60px, 96px) 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--dock-text-meta);
+}
+
+.agent-analytics-bar-label {
+  color: var(--ink2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-analytics-bar-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.agent-analytics-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--c30);
+}
+
+.agent-analytics-bar-fill[data-tone="up"] {
+  background: var(--up);
+}
+
+.agent-analytics-bar-fill[data-tone="down"] {
+  background: var(--down);
+}
+
+.agent-analytics-bar-val {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.agent-analytics-line-wrap {
+  display: grid;
+  gap: 4px;
+}
+
+.agent-analytics-line-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.agent-analytics-axis {
+  stroke: var(--edge);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.agent-analytics-line-path {
+  stroke: var(--c30);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.agent-analytics-line-dot {
+  fill: var(--c30);
+}
+
+.agent-analytics-line-labels {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink2);
+}
+
+.agent-analytics-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+}
+
+.agent-analytics-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--dock-text-meta);
+}
+
+.agent-analytics-table th,
+.agent-analytics-table td {
+  padding: 5px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--edge);
+  white-space: nowrap;
+}
+
+.agent-analytics-table th[data-numeric],
+.agent-analytics-table td[data-numeric] {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-analytics-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.agent-analytics-sql {
+  font-size: 11px;
+  color: var(--ink2);
+}
+
+.agent-analytics-sql summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.agent-analytics-sql pre {
+  margin: 6px 0 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--bg);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink);
+}

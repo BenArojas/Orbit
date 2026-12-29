@@ -30,6 +30,7 @@ from services.agent_challenge import ComparisonChallengeService
 from services.agent_chat_history import answered_turn, history_scope, prior_dialogue
 from services.agent_checkins import list_checkins
 from services.agent_coaching import run_devils_advocate, run_eod_debrief
+from services.agent_analytics_graph import stream_analytics_query
 from services.agent_graph import stream_hitl_proposal, stream_hitl_resume
 from services.agent_rag_graph import stream_rag_search
 from services.agent_thesis_graph import stream_thesis_builder, stream_thesis_resume
@@ -143,11 +144,27 @@ SEARCH_MEMORY_TOOL = {
     },
     "strict": True,
 }
+ANALYZE_REVIEW_TOOL = {
+    "type": "function",
+    "name": "analyze_review_sql",
+    "description": "Run a safe read-only SQL analytics query over the user's Orbit trade history, debriefs, and playbooks to render an inline table or chart card.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "question": {"type": "string"},
+            "preferred_view": {"type": ["string", "null"], "enum": ["table", "bar", "line", None]},
+        },
+        "required": ["question", "preferred_view"],
+        "additionalProperties": False,
+    },
+    "strict": True,
+}
 TOOLS = [QUOTE_TOOL, TECHNICALS_TOOL, PLAYBOOK_TOOL]
-LOCAL_STREAM_TOOLS = [SEARCH_MEMORY_TOOL, PROPOSE_ALERT_TOOL, PROPOSE_DRAFT_TOOL, START_THESIS_TOOL]
+LOCAL_STREAM_TOOLS = [SEARCH_MEMORY_TOOL, ANALYZE_REVIEW_TOOL, PROPOSE_ALERT_TOOL, PROPOSE_DRAFT_TOOL, START_THESIS_TOOL]
 STREAM_TOOLS = [*TOOLS, *LOCAL_STREAM_TOOLS]
 ALLOWED_TOOLS = {"market_quote", "ticker_technicals", "playbook_evaluation"}
 RAG_TOOLS = {"search_trading_memory"}
+ANALYTICS_TOOLS = {"analyze_review_sql"}
 HITL_TOOLS = {"propose_price_alert", "propose_plan_draft", "start_thesis_builder"}
 
 
@@ -445,7 +462,8 @@ def _valid_stream_tool_calls(calls: tuple[tuple[str, str], ...], mcp: Any) -> bo
         return False
     reads = [name for name, _ in calls if name in ALLOWED_TOOLS]
     rags = [name for name, _ in calls if name in RAG_TOOLS]
-    if len(hitl) + len(reads) + len(rags) != len(calls):
+    analytics = [name for name, _ in calls if name in ANALYTICS_TOOLS]
+    if len(hitl) + len(reads) + len(rags) + len(analytics) != len(calls):
         return False
     return not reads or mcp is not None
 
@@ -562,6 +580,7 @@ async def _stream_pending_calls(
         return
     read_calls = tuple(c for c in pending_calls if c[0] in ALLOWED_TOOLS)
     rag_calls = tuple(c for c in pending_calls if c[0] in RAG_TOOLS)
+    analytics_calls = tuple(c for c in pending_calls if c[0] in ANALYTICS_TOOLS)
     hitl_calls = tuple(c for c in pending_calls if c[0] in HITL_TOOLS)
     tool_results: list[tuple[str, Any]] = []
     if read_calls:
@@ -575,6 +594,21 @@ async def _stream_pending_calls(
             memory_level=prepared.settings.memory_level,
             index=offset,
             provider=prepared.connection.provider,
+            key=prepared.key,
+            include_usd=prepared.settings.share_positions,
+        ):
+            if event_kind == "chunk":
+                yield _ndjson_line(event_val)
+            else:
+                tool_results.append((name, event_val))
+    for offset, (name, raw_args) in enumerate(analytics_calls, start=len(read_calls) + len(rag_calls)):
+        async for event_kind, event_val in stream_analytics_query(
+            state=state,
+            db=db,
+            raw_args=raw_args,
+            memory_level=prepared.settings.memory_level,
+            index=offset,
+            connection=prepared.connection,
             key=prepared.key,
             include_usd=prepared.settings.share_positions,
         ):

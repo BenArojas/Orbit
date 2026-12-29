@@ -7,10 +7,14 @@ export type InlineToolName =
   | "propose_price_alert"
   | "propose_plan_draft"
   | "start_thesis_builder"
-  | "search_trading_memory";
+  | "search_trading_memory"
+  | "analyze_review_sql";
 
 export type RagSourceKind = "trade" | "debrief" | "playbook";
 export type RagVectorBackend = "sqlite_vec" | "polars_blob" | "fts_only";
+export type AnalyticsViewKind = "table" | "bar" | "line";
+export type AnalyticsColumnFormat = "text" | "number" | "r_multiple" | "percent" | "usd" | "date";
+export type AnalyticsCellValue = string | number | boolean | null;
 
 export type HitlCardState =
   | "pending_confirm"
@@ -240,6 +244,36 @@ export interface RagCitationsCard {
   note?: string | null;
 }
 
+export interface AnalyticsColumn {
+  key: string;
+  label: string;
+  format: AnalyticsColumnFormat;
+}
+
+export interface AnalyticsChartSpec {
+  kind: "bar" | "line";
+  x_key: string;
+  y_key: string;
+  y_label: string;
+  y_format: AnalyticsColumnFormat;
+}
+
+export interface ReviewAnalyticsCard {
+  kind: "review_analytics";
+  id: string;
+  title: string;
+  question: string;
+  status: InlineCardStatus;
+  view: AnalyticsViewKind;
+  sql?: string | null;
+  columns: AnalyticsColumn[];
+  rows: Record<string, AnalyticsCellValue>[];
+  chart?: AnalyticsChartSpec | null;
+  row_count: number;
+  truncated: boolean;
+  note?: string | null;
+}
+
 export type AgentInlineCard =
   | MarketQuoteCard
   | TickerTechnicalsCard
@@ -247,4 +281,5 @@ export type AgentInlineCard =
   | HitlAlertCard
   | HitlDraftCard
   | ThesisBuilderCard
-  | RagCitationsCard;
+  | RagCitationsCard
+  | ReviewAnalyticsCard;

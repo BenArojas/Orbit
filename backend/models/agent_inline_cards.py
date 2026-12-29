@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+from models.agent_analytics import ReviewAnalyticsCard
 from models.agent_hitl import HitlAlertCard, HitlDraftCard
 from models.agent_rag import RagCitationsCard
 from models.agent_thesis_builder import ThesisBuilderCard
@@ -19,6 +20,7 @@ InlineToolName = Literal[
     "propose_plan_draft",
     "start_thesis_builder",
     "search_trading_memory",
+    "analyze_review_sql",
 ]
 
 
@@ -103,6 +105,7 @@ AgentInlineCard = Annotated[
     | HitlAlertCard
     | HitlDraftCard
     | ThesisBuilderCard
-    | RagCitationsCard,
+    | RagCitationsCard
+    | ReviewAnalyticsCard,
     Field(discriminator="kind"),
 ]

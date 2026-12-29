@@ -1,4 +1,5 @@
 import type { AgentInlineCard, HitlResolutionInput, RagCitationTarget } from "@/types/agentInlineCards";
+import { AnalyticsInlineCard } from "./AnalyticsInlineCard";
 import { HitlAlertCard } from "./HitlAlertCard";
 import { HitlDraftCard } from "./HitlDraftCard";
 import { PlaybookInlineCard } from "./PlaybookInlineCard";
@@ -36,6 +37,8 @@ function renderInlineCard(
       return <ThesisBuilderCard key={card.id} card={card} onResolveHitl={onResolveHitl} />;
     case "rag_citations":
       return <RagCitationsCard key={card.id} card={card} onOpenCitation={onOpenCitation} />;
+    case "review_analytics":
+      return <AnalyticsInlineCard key={card.id} card={card} />;
     default:
       return null;
   }

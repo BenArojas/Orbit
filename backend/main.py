@@ -30,6 +30,7 @@ from exceptions import (
 )
 from services.agent_keychain import KeyStore
 from services.agent_checkpoint_store import AgentCheckpointStore
+from services.analytics_snapshot import AnalyticsSnapshotStore
 from services.rag_embeddings import RagEmbeddingClient
 from services.rag_indexer import RagLazyIndexer
 from services.rag_store import RagStore
@@ -146,6 +147,7 @@ async def lifespan(app: FastAPI):
     await app.state.rag_store.open()
     app.state.rag_embeddings = RagEmbeddingClient()
     app.state.rag_indexer = RagLazyIndexer(app.state.rag_store, app.state.rag_embeddings)
+    app.state.analytics_snapshot = AnalyticsSnapshotStore()
     try:
         app.state.agent_mcp = await start_mcp(app.state.agent_market)
     except (OSError, ValueError):
