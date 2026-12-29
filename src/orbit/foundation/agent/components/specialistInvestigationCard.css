@@ -1,0 +1,99 @@
+/* Parallel specialist investigation inline card */
+.agent-specialist-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agent-dock .agent-specialist-summary {
+  margin: 0;
+  font-size: var(--dock-text-body, 13px);
+  line-height: 1.4;
+}
+
+.agent-dock .agent-specialist-privacy {
+  margin: 0;
+  font-size: var(--dock-text-meta, 11px);
+  color: var(--muted, #6b7280);
+}
+
+.agent-specialist-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-specialist-row {
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.22));
+  border-radius: 8px;
+  padding: 7px 9px;
+  background: var(--surface-subtle, rgba(128, 128, 128, 0.05));
+}
+
+.agent-specialist-row-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.agent-specialist-row-summary::-webkit-details-marker {
+  display: none;
+}
+
+.agent-specialist-row-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.agent-specialist-row-label {
+  font-size: var(--dock-text-meta, 11px);
+  font-weight: 600;
+  color: var(--muted, #6b7280);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.agent-specialist-row-headline {
+  font-size: var(--dock-text-body, 12.5px);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.agent-specialist-details {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: var(--dock-text-meta, 12px);
+  color: var(--muted, #6b7280);
+}
+
+.agent-specialist-citations {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border, rgba(128, 128, 128, 0.2));
+}
+
+.agent-specialist-citations-title {
+  font-size: var(--dock-text-meta, 11px);
+  font-weight: 600;
+  color: var(--muted, #6b7280);
+}
+
+.agent-specialist-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}

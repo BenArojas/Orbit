@@ -102,6 +102,7 @@ async def test_streaming_turn_and_expanded_readonly_tools(runtime):  # noqa: F81
                 "playbook_evaluation",
                 "search_trading_memory",
                 "analyze_review_sql",
+                "run_specialist_investigation",
                 "propose_price_alert",
                 "propose_plan_draft",
                 "start_thesis_builder",

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from models.agent_analytics import ReviewAnalyticsCard
 from models.agent_hitl import HitlAlertCard, HitlDraftCard
 from models.agent_rag import RagCitationsCard
+from models.agent_specialists import SpecialistInvestigationCard
 from models.agent_thesis_builder import ThesisBuilderCard
 
 CardStatus = Literal["available", "partial", "unavailable"]
@@ -21,6 +22,7 @@ InlineToolName = Literal[
     "start_thesis_builder",
     "search_trading_memory",
     "analyze_review_sql",
+    "run_specialist_investigation",
 ]
 
 
@@ -106,6 +108,7 @@ AgentInlineCard = Annotated[
     | HitlDraftCard
     | ThesisBuilderCard
     | RagCitationsCard
-    | ReviewAnalyticsCard,
+    | ReviewAnalyticsCard
+    | SpecialistInvestigationCard,
     Field(discriminator="kind"),
 ]

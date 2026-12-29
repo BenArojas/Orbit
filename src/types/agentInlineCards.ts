@@ -8,7 +8,12 @@ export type InlineToolName =
   | "propose_plan_draft"
   | "start_thesis_builder"
   | "search_trading_memory"
-  | "analyze_review_sql";
+  | "analyze_review_sql"
+  | "run_specialist_investigation";
+
+export type SpecialistId = "playbooks" | "catalysts" | "portfolio_risk" | "memory";
+export type SpecialistSeverity = "clear" | "info" | "warn" | "risk" | "private" | "unavailable";
+export type SpecialistVerdict = "clear" | "caution" | "high_risk" | "partial";
 
 export type RagSourceKind = "trade" | "debrief" | "playbook";
 export type RagVectorBackend = "sqlite_vec" | "polars_blob" | "fts_only";
@@ -274,6 +279,30 @@ export interface ReviewAnalyticsCard {
   note?: string | null;
 }
 
+export interface SpecialistSection {
+  specialist: SpecialistId;
+  label: string;
+  severity: SpecialistSeverity;
+  headline: string;
+  details: string[];
+  privacy_gated: boolean;
+}
+
+export interface SpecialistInvestigationCard {
+  kind: "specialist_investigation";
+  id: string;
+  symbol: string;
+  playbook_id?: string | null;
+  status: InlineCardStatus;
+  verdict: SpecialistVerdict;
+  summary: string;
+  sections: SpecialistSection[];
+  citations: RagCitationItem[];
+  shared_positions: boolean;
+  used_memory: boolean;
+  as_of?: string | null;
+}
+
 export type AgentInlineCard =
   | MarketQuoteCard
   | TickerTechnicalsCard
@@ -282,4 +311,5 @@ export type AgentInlineCard =
   | HitlDraftCard
   | ThesisBuilderCard
   | RagCitationsCard
-  | ReviewAnalyticsCard;
+  | ReviewAnalyticsCard
+  | SpecialistInvestigationCard;

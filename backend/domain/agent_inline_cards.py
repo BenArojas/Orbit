@@ -30,6 +30,7 @@ _PROGRESS_COPY: dict[InlineToolName, tuple[str, str, str]] = {
     "start_thesis_builder": ("Analyzing", "Analyzed", "thesis"),
     "search_trading_memory": ("Searching", "Searched", "trading memory"),
     "analyze_review_sql": ("Analyzing", "Analyzed", "Review analytics"),
+    "run_specialist_investigation": ("Investigating", "Investigated", "setup specialists"),
 }
 
 

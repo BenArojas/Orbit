@@ -5,6 +5,7 @@ import { HitlDraftCard } from "./HitlDraftCard";
 import { PlaybookInlineCard } from "./PlaybookInlineCard";
 import { QuoteInlineCard } from "./QuoteInlineCard";
 import { RagCitationsCard } from "./RagCitationsCard";
+import { SpecialistInvestigationCard } from "./SpecialistInvestigationCard";
 import { TechnicalsInlineCard } from "./TechnicalsInlineCard";
 import { ThesisBuilderCard } from "./ThesisBuilderCard";
 import "./agentInlineCards.css";
@@ -39,6 +40,15 @@ function renderInlineCard(
       return <RagCitationsCard key={card.id} card={card} onOpenCitation={onOpenCitation} />;
     case "review_analytics":
       return <AnalyticsInlineCard key={card.id} card={card} />;
+    case "specialist_investigation":
+      return (
+        <SpecialistInvestigationCard
+          key={card.id}
+          card={card}
+          onDraftPrompt={onDraftPrompt}
+          onOpenCitation={onOpenCitation}
+        />
+      );
     default:
       return null;
   }

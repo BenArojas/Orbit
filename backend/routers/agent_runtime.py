@@ -33,6 +33,7 @@ from services.agent_coaching import run_devils_advocate, run_eod_debrief
 from services.agent_analytics_graph import stream_analytics_query
 from services.agent_graph import stream_hitl_proposal, stream_hitl_resume
 from services.agent_rag_graph import stream_rag_search
+from services.agent_specialist_graph import stream_specialist_investigation
 from services.agent_thesis_graph import stream_thesis_builder, stream_thesis_resume
 from services.rag_store import ensure_rag_store
 from services.agent_keychain import KeychainUnavailable
@@ -159,12 +160,32 @@ ANALYZE_REVIEW_TOOL = {
     },
     "strict": True,
 }
+SPECIALIST_INVESTIGATION_TOOL = {
+    "type": "function",
+    "name": "run_specialist_investigation",
+    "description": "Run parallel read-only specialist checks (playbooks, catalysts, opt-in portfolio risk, and local trade memory) for a US stock and render an inline investigation card.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "symbol": {"type": "string"},
+            "playbook_id": {"type": ["string", "null"], "enum": ["lpb", "bo", "bor", "ath", "orb", None]},
+            "focus": {"type": ["string", "null"], "enum": ["full", "catalysts", "risk", None]},
+        },
+        "required": ["symbol", "playbook_id", "focus"],
+        "additionalProperties": False,
+    },
+    "strict": True,
+}
 TOOLS = [QUOTE_TOOL, TECHNICALS_TOOL, PLAYBOOK_TOOL]
-LOCAL_STREAM_TOOLS = [SEARCH_MEMORY_TOOL, ANALYZE_REVIEW_TOOL, PROPOSE_ALERT_TOOL, PROPOSE_DRAFT_TOOL, START_THESIS_TOOL]
+LOCAL_STREAM_TOOLS = [
+    SEARCH_MEMORY_TOOL, ANALYZE_REVIEW_TOOL, SPECIALIST_INVESTIGATION_TOOL,
+    PROPOSE_ALERT_TOOL, PROPOSE_DRAFT_TOOL, START_THESIS_TOOL,
+]
 STREAM_TOOLS = [*TOOLS, *LOCAL_STREAM_TOOLS]
 ALLOWED_TOOLS = {"market_quote", "ticker_technicals", "playbook_evaluation"}
 RAG_TOOLS = {"search_trading_memory"}
 ANALYTICS_TOOLS = {"analyze_review_sql"}
+SPECIALIST_TOOLS = {"run_specialist_investigation"}
 HITL_TOOLS = {"propose_price_alert", "propose_plan_draft", "start_thesis_builder"}
 
 
@@ -463,7 +484,8 @@ def _valid_stream_tool_calls(calls: tuple[tuple[str, str], ...], mcp: Any) -> bo
     reads = [name for name, _ in calls if name in ALLOWED_TOOLS]
     rags = [name for name, _ in calls if name in RAG_TOOLS]
     analytics = [name for name, _ in calls if name in ANALYTICS_TOOLS]
-    if len(hitl) + len(reads) + len(rags) + len(analytics) != len(calls):
+    specialists = [name for name, _ in calls if name in SPECIALIST_TOOLS]
+    if len(hitl) + len(reads) + len(rags) + len(analytics) + len(specialists) != len(calls):
         return False
     return not reads or mcp is not None
 
@@ -567,6 +589,32 @@ async def _stream_followup_deltas(
         yield _ndjson_line(AgentStreamChunk(type="delta", delta=clean))
 
 
+async def _stream_specialist_calls(
+    specialist_calls: tuple[tuple[str, str], ...],
+    start_offset: int,
+    prepared: _PreparedChat,
+    state: Any,
+    db: Any,
+    tool_results: list[tuple[str, Any]],
+):
+    for offset, (name, raw_args) in enumerate(specialist_calls, start=start_offset):
+        async for event_kind, event_val in stream_specialist_investigation(
+            state=state,
+            db=db,
+            mcp=prepared.mcp,
+            raw_args=raw_args,
+            share_positions=prepared.settings.share_positions,
+            memory_level=prepared.settings.memory_level,
+            index=offset,
+            provider=prepared.connection.provider,
+            key=prepared.key,
+        ):
+            if event_kind == "chunk":
+                yield _ndjson_line(event_val)
+            else:
+                tool_results.append((name, event_val))
+
+
 async def _stream_pending_calls(
     pending_calls: tuple[tuple[str, str], ...],
     prepared: _PreparedChat,
@@ -581,6 +629,7 @@ async def _stream_pending_calls(
     read_calls = tuple(c for c in pending_calls if c[0] in ALLOWED_TOOLS)
     rag_calls = tuple(c for c in pending_calls if c[0] in RAG_TOOLS)
     analytics_calls = tuple(c for c in pending_calls if c[0] in ANALYTICS_TOOLS)
+    specialist_calls = tuple(c for c in pending_calls if c[0] in SPECIALIST_TOOLS)
     hitl_calls = tuple(c for c in pending_calls if c[0] in HITL_TOOLS)
     tool_results: list[tuple[str, Any]] = []
     if read_calls:
@@ -616,6 +665,10 @@ async def _stream_pending_calls(
                 yield _ndjson_line(event_val)
             else:
                 tool_results.append((name, event_val))
+    if specialist_calls:
+        start_offset = len(read_calls) + len(rag_calls) + len(analytics_calls)
+        async for line in _stream_specialist_calls(specialist_calls, start_offset, prepared, state, db, tool_results):
+            yield line
     if hitl_calls:
         name, raw_args = hitl_calls[0]
         if name == "start_thesis_builder":
