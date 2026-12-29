@@ -77,11 +77,12 @@ function ThesisMarketBar({ market }: { market?: ThesisMarketSummary | null }) {
     market.entry_data_eligible && market.bid != null && market.ask != null
       ? `$${market.bid.toFixed(2)} / $${market.ask.toFixed(2)}`
       : "Fresh quote unavailable";
+  const typicalMove = formatMarketDollar(market.typical_move);
   const maxRisk = formatMarketDollar(market.max_risk);
   return (
     <dl className="agent-hitl-sizing agent-thesis-market" aria-label="Verified market summary">
       <div className="agent-hitl-sizing-item"><dt>IBKR bid / ask</dt><dd>{quote}</dd></div>
-      {market.typical_move && <div className="agent-hitl-sizing-item"><dt>Typical move</dt><dd>{market.typical_move}</dd></div>}
+      {typicalMove && <div className="agent-hitl-sizing-item"><dt>Typical move</dt><dd>{typicalMove}</dd></div>}
       {maxRisk && <div className="agent-hitl-sizing-item"><dt>Max risk</dt><dd>{maxRisk}</dd></div>}
     </dl>
   );

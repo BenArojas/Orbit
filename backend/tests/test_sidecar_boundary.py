@@ -57,6 +57,7 @@ DELETE /agent/key
 POST /agent/brief
 POST /agent/turn
 POST /agent/turn/stream
+POST /agent/turn/resume
 POST /agent/critique
 POST /agent/debrief
 POST /agent/comparison/challenge
