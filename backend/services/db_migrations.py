@@ -210,6 +210,48 @@ def agent_debriefs(conn: sqlite3.Connection) -> None:
     """)
 
 
+def themes_workspace(conn: sqlite3.Connection) -> None:
+    execute_schema(conn, """
+        CREATE TABLE custom_themes (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            benchmark_symbol TEXT,
+            symbols_json TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE theme_thresholds (
+            id INTEGER PRIMARY KEY CHECK(id = 1),
+            entry_max_atr REAL NOT NULL,
+            trim_min_atr REAL NOT NULL,
+            breadth_floor_pct REAL NOT NULL,
+            min_price_usd REAL NOT NULL,
+            min_avg_dollar_vol REAL NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE theme_trim_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol TEXT NOT NULL,
+            theme_id TEXT,
+            trimmed_pct REAL NOT NULL,
+            price REAL NOT NULL,
+            atr_from_sma50 REAL,
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_theme_trims_symbol ON theme_trim_events (symbol, created_at DESC);
+        CREATE TABLE theme_weekly_snapshots (
+            iso_week TEXT NOT NULL,
+            theme_id TEXT NOT NULL,
+            rank INTEGER NOT NULL,
+            rs_score INTEGER NOT NULL,
+            above_sma50 INTEGER NOT NULL CHECK(above_sma50 IN (0, 1)),
+            recorded_at TEXT NOT NULL,
+            PRIMARY KEY (iso_week, theme_id)
+        );
+    """)
+
+
 def _check(conn: sqlite3.Connection) -> None:
     if [row[0] for row in conn.execute("PRAGMA integrity_check")] != ["ok"]:
         raise sqlite3.DatabaseError("Migration integrity check failed")

@@ -16,6 +16,7 @@ from services.market_assessment import MarketAssessmentService
 from services.instrument_identity import InstrumentIdentityService
 from services.scanner import ScannerService
 from services.rs_leaders import RSLeadersService
+from services.themes_service import ThemesService
 
 
 def get_product_data(request: Request):
@@ -70,3 +71,8 @@ def get_tws_adapter(request: Request) -> TwsBrokerAdapter:
 def get_catalysts(request: Request):
     """Get the catalyst service singleton stashed on app.state during lifespan."""
     return request.app.state.catalysts
+
+
+def get_themes(request: Request) -> ThemesService:
+    """Get the Themes leadership service singleton stashed on app.state."""
+    return request.app.state.themes

@@ -32,6 +32,9 @@ async def test_read_only_listener_does_not_accept_sidecar_or_browser_calls():
                 "market_quote",
                 "ticker_technicals",
                 "playbook_evaluation",
+                "themes_board",
+                "theme_detail",
+                "theme_holds",
             ]
             assert all(tool.annotations.readOnlyHint is True for tool in tools)
             assert await client.list_resources() == []

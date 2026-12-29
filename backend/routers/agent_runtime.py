@@ -42,6 +42,7 @@ from services.agent_model_catalog import MODEL_POLICY, CatalogChecks, CatalogUna
 from services.agent_privacy import build_model_context, load_settings, save_settings
 from services.agent_provider import ProviderOutputLimit, ProviderUnavailable
 from services.agent_review_context import ForegroundReview, local_review
+from domain.agent_theme_tools import THEME_TOOL_NAMES, THEME_TOOLS, execute_theme_tool
 from services.agent_session_brief import run_session_brief
 
 router = APIRouter(prefix="/agent", tags=["agent"])
@@ -176,13 +177,13 @@ SPECIALIST_INVESTIGATION_TOOL = {
     },
     "strict": True,
 }
-TOOLS = [QUOTE_TOOL, TECHNICALS_TOOL, PLAYBOOK_TOOL]
+TOOLS = [QUOTE_TOOL, TECHNICALS_TOOL, PLAYBOOK_TOOL, *THEME_TOOLS]
 LOCAL_STREAM_TOOLS = [
     SEARCH_MEMORY_TOOL, ANALYZE_REVIEW_TOOL, SPECIALIST_INVESTIGATION_TOOL,
     PROPOSE_ALERT_TOOL, PROPOSE_DRAFT_TOOL, START_THESIS_TOOL,
 ]
 STREAM_TOOLS = [*TOOLS, *LOCAL_STREAM_TOOLS]
-ALLOWED_TOOLS = {"market_quote", "ticker_technicals", "playbook_evaluation"}
+ALLOWED_TOOLS = {"market_quote", "ticker_technicals", "playbook_evaluation", *THEME_TOOL_NAMES}
 RAG_TOOLS = {"search_trading_memory"}
 ANALYTICS_TOOLS = {"analyze_review_sql"}
 SPECIALIST_TOOLS = {"run_specialist_investigation"}
@@ -498,6 +499,8 @@ async def _execute_tool_calls(mcp: Any, calls: tuple[tuple[str, str], ...]) -> l
 
 
 async def _execute_single_tool(mcp: Any, name: str, raw_args: str) -> Any:
+    if name in THEME_TOOL_NAMES:
+        return await execute_theme_tool(mcp, name, raw_args)
     try:
         values = json.loads(raw_args)
         if not isinstance(values, dict) or "symbol" not in values:

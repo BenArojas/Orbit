@@ -4,6 +4,7 @@ import { PlanAgentShell } from "./foundation/PlanAgentShell";
 import { ScreenLoading } from "./foundation/ScreenLoading";
 
 const screens = [
+  ["themes", lazy(() => import("./foundation/screens/Themes"))],
   ["ideas", lazy(() => import("./foundation/screens/Ideas"))],
   ["plans", lazy(() => import("./foundation/screens/Plans"))],
   ["live", lazy(() => import("./foundation/screens/Live"))],

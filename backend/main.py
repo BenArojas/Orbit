@@ -48,6 +48,7 @@ from services.sectors import SectorService
 from services.market_assessment import MarketAssessmentService
 from services.scanner import ScannerService
 from services.rs_leaders import RSLeadersService
+from services.themes_service import ThemesService
 from services.instrument_identity import InstrumentIdentityService
 from sidecar_security import SidecarSecurityMiddleware, launch_secret
 
@@ -95,6 +96,7 @@ async def lifespan(app: FastAPI):
     app.state.sectors = SectorService(data)
     app.state.market_assessment = MarketAssessmentService(data)
     app.state.rs_leaders = RSLeadersService(data, InstrumentIdentityService(db), db=db)
+    app.state.themes = ThemesService(data, db, app.state.rs_leaders)
 
     # Background trigger scanner (Phase 6.1 / 6.2)
     # Evaluates active trigger rules every N minutes while the app is open.
@@ -138,7 +140,10 @@ async def lifespan(app: FastAPI):
     app.state.agent_keys = {provider: KeyStore(provider) for provider in DEFAULT_MODELS}
     app.state.agent_provider = Provider()
     app.state.agent_comparison_challenge = ComparisonChallengeService(provider=app.state.agent_provider)
-    app.state.agent_market = MarketReads(data, tws_adapter, db=db, rs=app.state.rs_leaders, assessment=app.state.market_assessment)
+    app.state.agent_market = MarketReads(
+        data, tws_adapter, db=db, rs=app.state.rs_leaders,
+        assessment=app.state.market_assessment, themes=app.state.themes,
+    )
     app.state.agent_proposals = Proposals()
     app.state.agent_checkins = CheckIns()
     app.state.agent_checkpoints = AgentCheckpointStore()
@@ -413,6 +418,8 @@ app.include_router(review_router)
 
 from routers.broker_connection import router as broker_router
 app.include_router(broker_router)
+from routers.themes import router as themes_router
+app.include_router(themes_router)
 
 # ── Health endpoint ──────────────────────────────────────────
 

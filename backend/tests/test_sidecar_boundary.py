@@ -115,7 +115,13 @@ POST /engine/playbooks/presets/{preset_id}/activate
 DELETE /engine/playbooks/presets/{preset_id}
 PUT /engine/review/trades/{plan_id}/journal
 POST /broker/connect
-POST /broker/disconnect"""
+POST /broker/disconnect
+POST /themes/refresh
+POST /themes/custom
+PUT /themes/custom/{theme_id}
+DELETE /themes/custom/{theme_id}
+POST /themes/trims
+PUT /themes/thresholds"""
 
 
 def test_desktop_session_covers_all_routes_and_streams():

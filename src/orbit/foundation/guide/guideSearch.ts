@@ -7,6 +7,7 @@ import type {
 } from "@/types/guide";
 
 const ROUTE_SECTION_MAP: ReadonlyArray<readonly [string, GuideSectionId]> = [
+  ["/themes", "ideas"],
   ["/ideas", "ideas"],
   ["/plans", "plans"],
   ["/live", "live"],

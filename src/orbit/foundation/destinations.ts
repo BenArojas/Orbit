@@ -1,1 +1,1 @@
-export const destinations = ["Ideas", "Plans", "Live", "Review", "Settings"] as const;
+export const destinations = ["Themes", "Ideas", "Plans", "Live", "Review", "Settings"] as const;
