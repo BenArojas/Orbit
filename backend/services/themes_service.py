@@ -388,7 +388,7 @@ class ThemesService:
             entry_max_atr=thresholds.entry_max_atr, trim_min_atr=thresholds.trim_min_atr,
         )
         held = HeldStockSummary(
-            shares=float(pos["shares"]), trims_logged=trim_count,
+            shares=float(pos["shares"]), plan_id=pos.get("plan_id"), trims_logged=trim_count,
             remaining_pct_estimate=max(20.0, 100.0 - trim_count * 30.0) if trim_count else 100.0,
         ) if pos else None
         return ThemeStockRow(
@@ -465,7 +465,7 @@ class ThemesService:
         )
         fallback = ThemeSummary(id="none", name="Unassigned", source="custom", rank=99, rs_score=0)
         return ThemeHoldItem(
-            symbol=sym, conid=conid,
+            symbol=sym, conid=conid, plan_id=pos.get("plan_id"),
             theme_id=theme.id if theme else None,
             theme_name=theme.name if theme else "Unassigned",
             theme_rank=theme.rank if theme else None,
@@ -493,6 +493,7 @@ class ThemesService:
 
     async def _positions_by_symbol(self) -> dict[str, dict[str, Any]]:
         rows = await self.db.list_latest_broker_positions()
+        plans = await self.db.active_orbit_plan_by_symbol()
         out: dict[str, dict[str, Any]] = {}
         for row in rows:
             sym = str(row.get("symbol") or row.get("ticker") or "").strip().upper()
@@ -503,17 +504,13 @@ class ThemesService:
             out[sym] = {
                 "shares": float(qty),
                 "conid": row.get("conid"),
+                "plan_id": plans.get(sym),
                 "avg_cost": float(row["avgCost"]) if isinstance(row.get("avgCost"), (int, float)) else None,
             }
         return out
 
     async def _trim_counts_by_symbol(self) -> dict[str, int]:
-        counts: dict[str, int] = {}
-        for row in await self.db.list_theme_trims():
-            sym = str(row.get("symbol") or "").upper()
-            if sym:
-                counts[sym] = counts.get(sym, 0) + 1
-        return counts
+        return await self.db.count_real_sell_trims_by_symbol()
 
     async def _refresh_bars(self, *, theme_id: str | None = None) -> None:
         specs = await self._all_specs()

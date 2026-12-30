@@ -3,8 +3,15 @@ import { themesApi } from "@/services/themesApi";
 import type {
   CustomThemePayload,
   ThemeThresholds,
-  TrimEventPayload,
 } from "@/types/themes";
+import { liveApi } from "../live/api";
+
+export interface LiveTrimRequest {
+  symbol: string;
+  conid: number | null;
+  planId: string | null;
+  fraction: "0.25" | "0.30" | "0.50";
+}
 
 export const themesQueryKeys = {
   board: ["themes", "board"] as const,
@@ -65,9 +72,22 @@ export function useThemesMutations() {
     onSuccess: invalidateAll,
   });
 
-  const logTrim = useMutation({
-    mutationFn: (payload: TrimEventPayload) => themesApi.logTrim(payload),
-    onSuccess: invalidateAll,
+  const liveTrim = useMutation({
+    mutationFn: async (payload: LiveTrimRequest) => {
+      if (payload.planId) {
+        const res = await liveApi.partialTrim(payload.planId, payload.fraction);
+        return { symbol: payload.symbol, trimmed_quantity: res.trimmed_quantity, surviving_quantity: res.surviving_quantity };
+      }
+      if (payload.conid !== null) {
+        const res = await liveApi.trimHolding(payload.conid, payload.fraction);
+        return { symbol: res.symbol, trimmed_quantity: res.trimmed_quantity, surviving_quantity: res.surviving_quantity };
+      }
+      throw new Error(`Missing IBKR contract ID for ${payload.symbol}`);
+    },
+    onSuccess: () => {
+      invalidateAll();
+      void qc.invalidateQueries({ queryKey: ["live"] });
+    },
   });
 
   const updateThresholds = useMutation({
@@ -75,5 +95,5 @@ export function useThemesMutations() {
     onSuccess: invalidateAll,
   });
 
-  return { refresh, createCustom, updateCustom, deleteCustom, logTrim, updateThresholds };
+  return { refresh, createCustom, updateCustom, deleteCustom, liveTrim, updateThresholds };
 }

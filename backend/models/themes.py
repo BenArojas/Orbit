@@ -49,6 +49,7 @@ class ThemeSummary(BaseModel):
 
 class HeldStockSummary(BaseModel):
     shares: float
+    plan_id: str | None = None
     trims_logged: int = 0
     remaining_pct_estimate: float | None = None
 
@@ -107,6 +108,7 @@ class ThemeDetailResponse(BaseModel):
 class ThemeHoldItem(BaseModel):
     symbol: str
     conid: int | None = None
+    plan_id: str | None = None
     theme_id: str | None = None
     theme_name: str
     theme_rank: int | None = None

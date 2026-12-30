@@ -241,13 +241,17 @@ export const liveApi = {
     ),
   closeHolding: (conid: number) =>
     sidecarRequest<{ conid: number; symbol: string }>("POST", `/engine/live/holdings/${conid}/close`),
+  trimHolding: (conid: number, fraction: "0.25" | "0.30" | "0.50") =>
+    sidecarRequest<{ conid: number; symbol: string; trimmed_quantity: string; surviving_quantity: string }>(
+      "POST", `/engine/live/holdings/${conid}/trim`, { fraction },
+    ),
   stopPresets: (planId: string) =>
     sidecarRequest<{ plan_id: string; presets: StopPreset[] }>("GET", `/engine/live/trades/${planId}/stop-presets`),
   trailingStop: (
     planId: string,
     payload: { order_type: "TRAIL" | "TRAIL LIMIT"; trail_amount?: string; trail_percent?: string; limit_offset?: string },
   ) => sidecarRequest<{ plan_id: string; order_type: string }>("POST", `/engine/live/trades/${planId}/trailing-stop`, payload),
-  partialTrim: (planId: string, fraction: "0.25" | "0.50") =>
+  partialTrim: (planId: string, fraction: "0.25" | "0.30" | "0.50") =>
     sidecarRequest<PartialTrimResult>("POST", `/engine/live/trades/${planId}/trim`, { fraction }),
   protectHolding: (conid: number, stopPrice: string) =>
     sidecarRequest<{ conid: number; symbol: string; stop_price: string }>(

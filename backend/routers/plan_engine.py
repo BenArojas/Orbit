@@ -602,6 +602,11 @@ async def live_close_holding(conid: int, service=Depends(live_service)):
     return await _live_action(lambda: service.close_holding(conid))
 
 
+@router.post("/live/holdings/{conid}/trim")
+async def live_trim_holding(conid: int, request: PartialTrimRequest, service=Depends(live_service)):
+    return await _live_action(lambda: service.trim_holding(conid, request.fraction))
+
+
 @router.post("/live/holdings/{conid}/protect")
 async def live_protect_holding(conid: int, request: ProtectHoldingRequest, service=Depends(live_service)):
     return await _live_action(lambda: service.protect_holding(conid, request.stop_price))

@@ -47,6 +47,7 @@ export interface ThemeSummary {
 
 export interface HeldStockSummary {
   shares: number;
+  plan_id?: string | null;
   trims_logged: number;
   remaining_pct_estimate: number | null;
 }
@@ -105,6 +106,7 @@ export interface ThemeDetailResponse {
 export interface ThemeHoldItem {
   symbol: string;
   conid: number | null;
+  plan_id?: string | null;
   theme_id: string | null;
   theme_name: string;
   theme_rank: number | null;

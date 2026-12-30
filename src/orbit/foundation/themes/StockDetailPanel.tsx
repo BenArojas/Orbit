@@ -1,15 +1,16 @@
 import type { ThemeCoverage, ThemeStockRow, ThemeThresholds } from "@/types/themes";
+import { RiskReducingButton } from "../safety";
 import { actionPresentation } from "./domain/themeFormatters";
 
 interface StockDetailPanelProps {
   stock: ThemeStockRow;
-  themeId: string;
   themeName: string;
   coverage: ThemeCoverage;
   thresholds: ThemeThresholds;
-  loggingTrim: boolean;
+  brokerConnected: boolean;
+  trimming: boolean;
   refreshing: boolean;
-  onLogTrim: (stock: ThemeStockRow, themeId: string) => void;
+  onLiveTrim: (stock: ThemeStockRow) => void;
   onAskAgent: (stock: ThemeStockRow, themeName: string) => void;
   onRefresh: () => void;
 }
@@ -77,13 +78,13 @@ function StockSparklineChart({
 
 export function StockDetailPanel({
   stock,
-  themeId,
   themeName,
   coverage,
   thresholds,
-  loggingTrim,
+  brokerConnected,
+  trimming,
   refreshing,
-  onLogTrim,
+  onLiveTrim,
   onAskAgent,
   onRefresh,
 }: StockDetailPanelProps) {
@@ -91,6 +92,10 @@ export function StockDetailPanel({
   const entryTop = stock.sma50 + thresholds.entry_max_atr * stock.atr14;
   const trimPrice = stock.sma50 + thresholds.trim_min_atr * stock.atr14;
   const showRefresh = coverage === "pending" || stock.sparkline.closes.length < 2;
+  const held = stock.held_summary;
+  const canTrim = Boolean(
+    held && brokerConnected && !trimming && held.shares >= 2 && (held.plan_id || stock.conid !== null),
+  );
 
   return (
     <section className="themes-panel themes-detail-card" aria-label={`${stock.symbol} details`}>
@@ -125,14 +130,13 @@ export function StockDetailPanel({
           </span>
         </div>
         <div className="themes-detail-actions">
-          <button
-            type="button"
-            className="themes-primary-btn"
-            disabled={loggingTrim}
-            onClick={() => onLogTrim(stock, themeId)}
-          >
-            {loggingTrim ? "Logging…" : "Log Partial Trim"}
-          </button>
+          {held && (
+            <RiskReducingButton
+              label={trimming ? "Trimming…" : "Trim 30%"}
+              disabled={!canTrim}
+              onAction={() => onLiveTrim(stock)}
+            />
+          )}
           <button
             type="button"
             className="themes-quiet-btn"

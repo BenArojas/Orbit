@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useOutletContext } from "react-router-dom";
+import { usePaperBrokerStatus } from "@/hooks/usePaperBrokerConnection";
 import type {
   CustomThemePayload,
   EmergingCluster,
@@ -106,8 +107,9 @@ function ThemeBoardView({
   selectedThemeId,
   selectedSymbol,
   filter,
+  brokerConnected,
   refreshing,
-  loggingTrim,
+  trimming,
   onSelectTheme,
   onSelectStock,
   onFilterChange,
@@ -116,15 +118,16 @@ function ThemeBoardView({
   onOpenCreate,
   onEditCustom,
   onDeleteCustom,
-  onLogTrim,
+  onLiveTrim,
   onAskAgent,
 }: {
   board: ThemesBoardResponse;
   selectedThemeId: string | null;
   selectedSymbol: string | null;
   filter: StockFilterMode;
+  brokerConnected: boolean;
   refreshing: boolean;
-  loggingTrim: boolean;
+  trimming: boolean;
   onSelectTheme: (id: string) => void;
   onSelectStock: (symbol: string) => void;
   onFilterChange: (filter: StockFilterMode) => void;
@@ -133,7 +136,7 @@ function ThemeBoardView({
   onOpenCreate: () => void;
   onEditCustom: (theme: ThemeSummary, symbols: string[]) => void;
   onDeleteCustom: (theme: ThemeSummary) => void;
-  onLogTrim: (stock: ThemeStockRow, themeId: string) => void;
+  onLiveTrim: (stock: ThemeStockRow) => void;
   onAskAgent: (stock: ThemeStockRow, themeName: string) => void;
 }) {
   const detail = useThemeDetail(selectedThemeId);
@@ -181,13 +184,13 @@ function ThemeBoardView({
             {activeStock && (
               <StockDetailPanel
                 stock={activeStock}
-                themeId={activeTheme.id}
                 themeName={activeTheme.name}
                 coverage={activeTheme.coverage}
                 thresholds={board.thresholds}
-                loggingTrim={loggingTrim}
+                brokerConnected={brokerConnected}
+                trimming={trimming}
                 refreshing={refreshing}
-                onLogTrim={onLogTrim}
+                onLiveTrim={onLiveTrim}
                 onAskAgent={onAskAgent}
                 onRefresh={() => onRefreshTheme(activeTheme.id)}
               />
@@ -235,6 +238,8 @@ function ThemesBody({
 }) {
   const mutations = useThemesMutations();
   const holds = useThemeHolds(state.tab === "holds");
+  const { status: broker } = usePaperBrokerStatus();
+  const brokerConnected = !broker.isError && broker.data?.connected === true;
   const { openAgentPrompt } = useOutletContext<AgentShellOutletContext | undefined>() ?? {};
   const refreshing = board.refreshing || mutations.refresh.isPending;
 
@@ -245,12 +250,13 @@ function ThemesBody({
       onError: (err) => notify(errorMessage(err, "Refresh failed. Check TWS connection."), "down"),
     });
   };
-  const handleLogTrim = (symbol: string, themeId: string | null, price: number, atr: number) => {
-    mutations.logTrim.mutate(
-      { symbol, theme_id: themeId, trimmed_pct: 30, price, atr_from_sma50: atr },
+  const handleLiveTrim = (symbol: string, conid: number | null, planId: string | null) => {
+    mutations.liveTrim.mutate(
+      { symbol, conid, planId, fraction: "0.30" },
       {
-        onSuccess: () => notify(`Logged 30% partial trim on ${symbol} at $${price.toFixed(2)}.`),
-        onError: (err) => notify(errorMessage(err, "Could not log partial trim."), "down"),
+        onSuccess: (res) =>
+          notify(`Submitted 30% live trim on ${res.symbol} (${res.trimmed_quantity} sh; ${res.surviving_quantity} sh remaining).`),
+        onError: (err) => notify(errorMessage(err, "Could not submit live trim."), "down"),
       },
     );
   };
@@ -311,8 +317,9 @@ function ThemesBody({
           selectedThemeId={state.selectedThemeId}
           selectedSymbol={state.selectedSymbol}
           filter={state.filter}
+          brokerConnected={brokerConnected}
           refreshing={refreshing}
-          loggingTrim={mutations.logTrim.isPending}
+          trimming={mutations.liveTrim.isPending}
           onSelectTheme={(id) => { state.setSelectedThemeId(id); state.setSelectedSymbol(null); }}
           onSelectStock={state.setSelectedSymbol}
           onFilterChange={state.setFilter}
@@ -321,7 +328,7 @@ function ThemesBody({
           onOpenCreate={() => openModal(null)}
           onEditCustom={(theme, symbols) => openModal({ id: theme.id, name: theme.name, benchmark_symbol: theme.benchmark_symbol, symbols })}
           onDeleteCustom={handleDeleteTheme}
-          onLogTrim={(stock, themeId) => handleLogTrim(stock.symbol, themeId, stock.price, stock.atr_from_sma50)}
+          onLiveTrim={(stock) => handleLiveTrim(stock.symbol, stock.conid, stock.held_summary?.plan_id ?? null)}
           onAskAgent={handleAskAgent}
         />
       )}
@@ -329,9 +336,10 @@ function ThemesBody({
         <ThemeHoldsTable
           items={holds.data?.items ?? []}
           thresholds={holds.data?.thresholds ?? board.thresholds}
+          brokerConnected={brokerConnected}
           loading={holds.isLoading}
-          loggingSymbol={mutations.logTrim.isPending ? (mutations.logTrim.variables?.symbol ?? null) : null}
-          onTrim={(item) => handleLogTrim(item.symbol, item.theme_id, item.price, item.atr_from_sma50)}
+          trimmingSymbol={mutations.liveTrim.isPending ? (mutations.liveTrim.variables?.symbol ?? null) : null}
+          onTrim={(item) => handleLiveTrim(item.symbol, item.conid, item.plan_id ?? null)}
           onInspect={handleInspectHold}
         />
       )}

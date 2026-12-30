@@ -204,6 +204,58 @@ class DbThemes:
             return parsed if isinstance(parsed, list) else []
         return await self._run_read(_read)
 
+    async def count_real_sell_trims_by_symbol(self) -> dict[str, int]:
+        """Count distinct real partial-sell orders from broker_executions and engine_events."""
+        def _read() -> dict[str, int]:
+            order_keys: dict[str, set[str]] = {}
+            for row in self._fetchall("SELECT execution_id, payload_json FROM broker_executions"):
+                try:
+                    data = json.loads(row["payload_json"])
+                except (TypeError, ValueError):
+                    continue
+                side = str(data.get("side") or "").upper()
+                sec = str(data.get("sec_type") or data.get("secType") or "STK").upper()
+                sym = str(data.get("symbol") or "").strip().upper()
+                if not sym or sec != "STK" or side not in {"SLD", "SELL"}:
+                    continue
+                oid = data.get("order_id") or data.get("perm_id") or row["execution_id"]
+                order_keys.setdefault(sym, set()).add(f"exec:{oid}")
+            for row in self._fetchall(
+                "SELECT e.event_id, p.payload FROM engine_events e "
+                "JOIN engine_plans p ON p.id = e.plan_id WHERE e.kind = 'partial_trim'"
+            ):
+                try:
+                    sym = str(json.loads(row["payload"]).get("draft", {}).get("symbol") or "").upper()
+                except (TypeError, ValueError):
+                    continue
+                if sym:
+                    order_keys.setdefault(sym, set()).add(f"evt:{row['event_id']}")
+            return {sym: len(keys) for sym, keys in order_keys.items()}
+        return await self._run_read(_read)
+
+    async def active_orbit_plan_by_symbol(self) -> dict[str, str]:
+        """Map active Orbit stock trade symbols to their plan_id for live trim routing."""
+        def _read() -> dict[str, str]:
+            mapping: dict[str, str] = {}
+            rows = self._fetchall(
+                "SELECT t.plan_id, t.payload AS trade_json, p.payload AS plan_json "
+                "FROM engine_trades t JOIN engine_plans p ON p.id = t.plan_id"
+            )
+            for row in rows:
+                try:
+                    trade = json.loads(row["trade_json"])
+                    draft = json.loads(row["plan_json"]).get("draft") or {}
+                except (TypeError, ValueError):
+                    continue
+                status = str(trade.get("status") or "").lower()
+                if status in {"closed", "canceled", "expired"}:
+                    continue
+                sym = str(draft.get("symbol") or "").strip().upper()
+                if sym and draft.get("instrument", "stock") == "stock":
+                    mapping[sym] = str(row["plan_id"])
+            return mapping
+        return await self._run_read(_read)
+
     async def upsert_theme_weekly_snapshot(
         self, iso_week: str, theme_id: str, rank: int, rs_score: int, above_sma50: bool
     ) -> None:

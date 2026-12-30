@@ -94,6 +94,7 @@ POST /engine/live/option-exits/cancel
 POST /engine/live/option-exits/preview
 POST /engine/live/option-exits/submit
 POST /engine/live/holdings/{conid}/close
+POST /engine/live/holdings/{conid}/trim
 POST /engine/live/holdings/{conid}/protect
 POST /engine/live/holdings/{conid}/adopt
 POST /engine/live/trades/{plan_id}/trailing-stop

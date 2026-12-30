@@ -8,7 +8,32 @@ import type {
   ThemeHoldsResponse,
   ThemesBoardResponse,
 } from "@/types/themes";
+import { liveApi } from "../live/api";
 import Themes from "../screens/Themes";
+
+vi.mock("../safety", () => ({
+  RiskReducingButton: ({ label, onAction, disabled = false }: {
+    label: string; onAction: () => void; disabled?: boolean;
+  }) => (
+    <button type="button" data-agent-hidden="" disabled={disabled} onClick={() => { if (!disabled) onAction(); }}>
+      {label}
+    </button>
+  ),
+}));
+
+vi.mock("@/hooks/usePaperBrokerConnection", () => ({
+  usePaperBrokerStatus: () => ({
+    sidecar: { status: "ready" },
+    status: { isError: false, data: { connected: true, account_mode: "paper" } },
+  }),
+}));
+
+vi.mock("../live/api", () => ({
+  liveApi: {
+    partialTrim: vi.fn(),
+    trimHolding: vi.fn(),
+  },
+}));
 
 vi.mock("@/services/themesApi", () => ({
   themesApi: {
@@ -19,7 +44,6 @@ vi.mock("@/services/themesApi", () => ({
     createCustom: vi.fn(),
     updateCustom: vi.fn(),
     deleteCustom: vi.fn(),
-    logTrim: vi.fn(),
     updateThresholds: vi.fn(),
   },
 }));
@@ -212,15 +236,18 @@ beforeEach(() => {
     id === "pending-theme" ? pendingDetail : cyberDetail,
   );
   vi.mocked(themesApi.holds).mockResolvedValue(sampleHolds);
-  vi.mocked(themesApi.logTrim).mockResolvedValue({
-    id: 1,
+  vi.mocked(liveApi.trimHolding).mockResolvedValue({
+    conid: 101,
     symbol: "CRWD",
-    theme_id: "cyber",
-    trimmed_pct: 30,
-    price: 418.4,
-    atr_from_sma50: 1.4,
-    note: "",
-    created_at: "2026-12-29T00:00:00Z",
+    trimmed_quantity: "3",
+    surviving_quantity: "7",
+  });
+  vi.mocked(liveApi.partialTrim).mockResolvedValue({
+    plan_id: "plan-1",
+    trimmed_quantity: "3",
+    surviving_quantity: "7",
+    resized_stops: [],
+    protection_status: "pending_reconcile",
   });
   vi.mocked(themesApi.createCustom).mockResolvedValue({
     id: "custom-optical",
@@ -251,20 +278,22 @@ describe("Themes screen", () => {
     expect(holdLabel).not.toHaveClass("theme-badge");
   });
 
-  it("filters stocks and supports logging partial trims and asking the Agent", async () => {
+  it("filters stocks and supports live Trim 30% on held stocks and asking the Agent", async () => {
     const openAgentPrompt = vi.fn();
     renderThemes(openAgentPrompt);
     await screen.findByRole("heading", { name: "Cybersecurity" });
+    await screen.findByText("NET");
 
     fireEvent.click(screen.getByRole("button", { name: "Actionable only" }));
     expect(screen.queryByText("NET")).not.toBeInTheDocument();
     expect(screen.getAllByText("CRWD").length).toBeGreaterThanOrEqual(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Log Partial Trim" }));
+    const trimBtn = screen.getByRole("button", { name: "Trim 30%" });
+    expect(trimBtn).toBeEnabled();
+    expect(trimBtn).toHaveAttribute("data-agent-hidden", "");
+    fireEvent.click(trimBtn);
     await waitFor(() => {
-      expect(themesApi.logTrim).toHaveBeenCalledWith(
-        expect.objectContaining({ symbol: "CRWD", theme_id: "cyber", trimmed_pct: 30 }),
-      );
+      expect(liveApi.trimHolding).toHaveBeenCalledWith(1, "0.30");
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Ask Agent" }));

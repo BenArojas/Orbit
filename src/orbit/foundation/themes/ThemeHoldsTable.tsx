@@ -1,12 +1,14 @@
 import type { ThemeHoldItem, ThemeThresholds } from "@/types/themes";
+import { RiskReducingButton } from "../safety";
 import { actionPresentation } from "./domain/themeFormatters";
 import { StockExtensionScale } from "./StockExtensionScale";
 
 interface ThemeHoldsTableProps {
   items: ThemeHoldItem[];
   thresholds: ThemeThresholds;
+  brokerConnected: boolean;
   loading: boolean;
-  loggingSymbol: string | null;
+  trimmingSymbol: string | null;
   onTrim: (item: ThemeHoldItem) => void;
   onInspect: (item: ThemeHoldItem) => void;
 }
@@ -14,12 +16,14 @@ interface ThemeHoldsTableProps {
 function HoldRow({
   item,
   thresholds,
+  brokerConnected,
   busy,
   onTrim,
   onInspect,
 }: {
   item: ThemeHoldItem;
   thresholds: ThemeThresholds;
+  brokerConnected: boolean;
   busy: boolean;
   onTrim: (item: ThemeHoldItem) => void;
   onInspect: (item: ThemeHoldItem) => void;
@@ -32,6 +36,9 @@ function HoldRow({
     item.theme_weeks_leading > 0
       ? `Holding ${item.theme_weeks_leading}w · ${breadthLabel}`
       : breadthLabel;
+  const canTrim = Boolean(
+    brokerConnected && !busy && item.shares >= 2 && (item.plan_id || item.conid !== null),
+  );
 
   return (
     <tr>
@@ -68,16 +75,12 @@ function HoldRow({
         )}
       </td>
       <td>
-        {item.action_signal === "trim_strength" ? (
-          <button
-            type="button"
-            className="themes-primary-btn"
-            disabled={busy}
-            onClick={() => onTrim(item)}
-          >
-            {busy ? "Logging…" : "Trim 30%"}
-          </button>
-        ) : (
+        <div className="themes-hold-actions">
+          <RiskReducingButton
+            label={busy ? "Trimming…" : "Trim 30%"}
+            disabled={!canTrim}
+            onAction={() => onTrim(item)}
+          />
           <button
             type="button"
             className="themes-link-btn"
@@ -85,7 +88,7 @@ function HoldRow({
           >
             Inspect →
           </button>
-        )}
+        </div>
       </td>
     </tr>
   );
@@ -94,8 +97,9 @@ function HoldRow({
 export function ThemeHoldsTable({
   items,
   thresholds,
+  brokerConnected,
   loading,
-  loggingSymbol,
+  trimmingSymbol,
   onTrim,
   onInspect,
 }: ThemeHoldsTableProps) {
@@ -134,7 +138,8 @@ export function ThemeHoldsTable({
                     key={item.symbol}
                     item={item}
                     thresholds={thresholds}
-                    busy={loggingSymbol === item.symbol}
+                    brokerConnected={brokerConnected}
+                    busy={trimmingSymbol === item.symbol}
                     onTrim={onTrim}
                     onInspect={onInspect}
                   />

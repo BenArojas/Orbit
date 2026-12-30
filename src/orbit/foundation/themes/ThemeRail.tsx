@@ -134,23 +134,25 @@ export function ThemeRail({
   const rest = themes.filter((theme) => theme.rank > 3);
 
   return (
-    <aside className="themes-panel" aria-label="Tracked themes">
-      {top3.length > 0 && (
+    <aside className="themes-panel themes-rail" aria-label="Tracked themes">
+      <div className="themes-rail-scroll">
+        {top3.length > 0 && (
+          <RailSection
+            title="Top 3 Leading"
+            meta="Tenure · RS"
+            items={top3}
+            selectedThemeId={selectedThemeId}
+            onSelect={onSelect}
+          />
+        )}
         <RailSection
-          title="Top 3 Leading"
-          meta="Tenure · RS"
-          items={top3}
+          title="Rest of Market"
+          meta={`${themes.length} tracked`}
+          items={rest}
           selectedThemeId={selectedThemeId}
           onSelect={onSelect}
         />
-      )}
-      <RailSection
-        title="Rest of Market"
-        meta={`${themes.length} tracked`}
-        items={rest}
-        selectedThemeId={selectedThemeId}
-        onSelect={onSelect}
-      />
+      </div>
       <EmergingClustersFooter
         clusters={emergingClusters}
         onTrackCluster={onTrackCluster}

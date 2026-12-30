@@ -60,7 +60,21 @@
 .themes-right-stack { display: grid; gap: 16px; min-width: 0; }
 
 /* Left rail */
+.themes-rail {
+  position: sticky;
+  top: 16px;
+  max-height: calc(100dvh - 190px);
+  display: flex;
+  flex-direction: column;
+}
+.themes-rail-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .themes-rail-header {
+  position: sticky; top: 0; z-index: 1;
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 10px 14px; border-bottom: 1px solid var(--edge);
   background: color-mix(in srgb, var(--raise) 42%, var(--card));
@@ -87,7 +101,7 @@
 .themes-rail-stats { text-align: right; font-family: var(--font-mono); font-size: 11px; font-variant-numeric: tabular-nums; display: grid; gap: 1px; }
 .themes-rail-stats strong { color: var(--ink); font-weight: 600; }
 .themes-rail-stats span { color: var(--ink3); }
-.themes-rail-footer { border-top: 1px solid var(--edge); background: color-mix(in srgb, var(--raise) 32%, var(--card)); }
+.themes-rail-footer { flex-shrink: 0; border-top: 1px solid var(--edge); background: color-mix(in srgb, var(--raise) 32%, var(--card)); }
 .themes-cluster-row {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 10px 14px; border-bottom: 1px solid color-mix(in srgb, var(--edge) 60%, transparent); font-size: 12px;
@@ -159,6 +173,7 @@
 .themes-detail-levels { display: flex; flex-wrap: wrap; gap: 6px 18px; font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink2); }
 .themes-detail-levels strong { color: var(--ink); font-weight: 600; }
 .themes-detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 2px; }
+.themes-hold-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 10px; }
 
 /* Empty, notice, thresholds, modal */
 .themes-empty { padding: 28px 20px; text-align: center; display: grid; justify-items: center; gap: 10px; color: var(--ink2); }
@@ -191,6 +206,7 @@
 
 @media (max-width: 980px) {
   .themes-board-grid { grid-template-columns: minmax(0, 1fr); }
+  .themes-rail { position: static; max-height: 420px; }
   .themes-detail-card { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 600px) {

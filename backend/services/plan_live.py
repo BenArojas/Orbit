@@ -458,6 +458,40 @@ class LiveTradeService:
         )
         return {"conid": conid, "symbol": holding["symbol"], "result": result}
 
+    async def trim_holding(self, conid: int, fraction: str) -> dict:
+        if not self._connected():
+            raise IBKRConnectionError("Gateway is disconnected. Reconnect before trimming a holding.")
+        account = verify_trading_identity(self.adapter)
+        snapshot = await self.live_snapshot()
+        holding = next((h for h in snapshot["holdings"] if h["conid"] == conid), None)
+        metadata = await self.adapter.contract_metadata(conid) if holding is not None else None
+        scope = await load_exit_scope(self.engine)
+        _check_scope_account(self.adapter, scope, account)
+        if metadata and metadata.get("secType") in {"OPT", "FOP", "BAG"}:
+            raise PlanConflict("Partial trim is supported for stock holdings only")
+        blocked = exit_block(scope, conid, None)
+        if blocked:
+            raise PlanConflict(blocked)
+        quantity = scope.signed_positions.get(conid)
+        if holding is None or quantity is None:
+            raise KeyError("Holding not found")
+        if holding["is_orbit"]:
+            raise PlanConflict("This position belongs to an Orbit trade; use Orbit partial trim instead")
+        if quantity < 2:
+            raise PlanConflict("Need at least 2 open shares to perform a partial trim")
+        open_qty = int(quantity)
+        trim_qty = min(open_qty - 1, max(1, int(Decimal(open_qty) * Decimal(fraction))))
+        cancel_ids = scope.external_working_orders.get(conid, [])
+        result = await self.adapter.exit_engine_position(
+            conid=conid, metadata=metadata, quantity=float(trim_qty),
+            order_ref=f"ORBIT:HOLD:{conid}:trim", cancel_order_ids=cancel_ids,
+        )
+        return {
+            "conid": conid, "symbol": holding["symbol"],
+            "trimmed_quantity": str(trim_qty), "surviving_quantity": str(open_qty - trim_qty),
+            "result": result,
+        }
+
     async def protect_holding(self, conid: int, stop_price: Decimal) -> dict:
         if not self._connected():
             raise IBKRConnectionError("Gateway is disconnected. Reconnect before placing a protective stop.")

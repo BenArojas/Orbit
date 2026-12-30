@@ -279,7 +279,7 @@ class TrailingStopRequest(BaseModel):
 
 class PartialTrimRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    fraction: Literal["0.25", "0.50"]
+    fraction: Literal["0.25", "0.30", "0.50"]
 
 
 class AdoptHoldingRequest(BaseModel):

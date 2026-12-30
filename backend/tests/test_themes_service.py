@@ -88,10 +88,15 @@ async def test_themes_board_detail_holds_and_crud(tmp_path) -> None:
         assert len(detail.stocks) == 2
         assert detail.stocks[0].symbol in {"CRWD", "PANW"}
 
-        trim = await svc.record_trim(TrimEventCreateRequest(
-            symbol="CRWD", theme_id="cybersecurity", trimmed_pct=30.0, price=370.0, atr_from_sma50=5.5
-        ))
-        assert trim.symbol == "CRWD"
+        # Record two partial-fill executions for the same sell order_id -> counts as 1 real trim
+        await db.record_broker_execution("exec-1", {
+            "symbol": "CRWD", "conid": 3, "sec_type": "STK", "side": "SLD",
+            "order_id": 777, "quantity": "3", "price": "370.0",
+        })
+        await db.record_broker_execution("exec-2", {
+            "symbol": "CRWD", "conid": 3, "sec_type": "STK", "side": "SLD",
+            "order_id": 777, "quantity": "3", "price": "370.2",
+        })
 
         holds = await svc.get_holds()
         by_sym = {h.symbol: h for h in holds.items}
